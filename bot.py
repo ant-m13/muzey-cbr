@@ -1,0 +1,417 @@
+"""Telegram watcher for the Bank of Russia Museum excursion booking pages."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import html
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+
+MOSCOW = ZoneInfo("Europe/Moscow")
+POLL_SECONDS = 30
+QUIET_POLL_SECONDS = 15 * 60
+WATCH_START = (9, 50)
+WATCH_END = (12, 0)
+STATE_FILE = Path(__file__).with_name("state.json")
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
+
+EXCURSIONS = {
+    "Занимательные истории из жизни денег": {
+        "individual": "https://museum.cbr.ru/excursions/zanimatelnye-istorii-iz-zhizni-deneg_nizhniy_novgorod/reservation-individual/",
+        "group": "https://museum.cbr.ru/excursions/zanimatelnye-istorii-iz-zhizni-deneg_nizhniy_novgorod/reservation-group/",
+    },
+    "Мастер-класс «Нескучное деньговедение»": {
+        "individual": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie/reservation-individual/",
+        "group": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie/reservation-group/",
+    },
+    "Музейная игра «Карманные деньги»": {
+        "individual": "https://museum.cbr.ru/excursions/muzeynaya-igra-karmannye-dengi/reservation-individual/",
+        "group": "https://museum.cbr.ru/excursions/muzeynaya-igra-karmannye-dengi/reservation-group/",
+    },
+    "История русских денег: от монет до пластиковых карт": {
+        "individual": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/reservation-individual/",
+        "group": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/reservation-group/",
+    },
+    "Банковский терем: дом на Покровке": {
+        "individual": "https://museum.cbr.ru/excursions/bankovskiy-terem-dom-na-pokrovke/reservation-individual/",
+        "group": "https://museum.cbr.ru/excursions/bankovskiy-terem-dom-na-pokrovke/reservation-group/",
+    },
+    "История банковского дела в Нижнем Новгороде": {
+        "individual": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-nizhnem-novgorode/reservation-individual/",
+        "group": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-nizhnem-novgorode/reservation-group/",
+    },
+}
+
+NO_SLOTS = "К сожалению, нет доступного времени для записи в этом месяце"
+
+
+def load_state() -> dict:
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        state = {}
+    state.setdefault("statuses", {})
+    state.setdefault("subscribers", {})
+    if state.get("chat_id") is not None and not state["subscribers"]:
+        selected = [f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes]
+        state["subscribers"][str(state["chat_id"])] = selected
+    state.pop("chat_id", None)
+    return state
+
+
+def save_state(state: dict) -> None:
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
+    encoded = {
+        key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
+        for key, value in (data or {}).items()
+    }
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{TOKEN}/{method}",
+        data=urllib.parse.urlencode(encoded).encode("utf-8"),
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def send_message(
+    chat_id: int | str,
+    message: str,
+    parse_mode: str | None = None,
+    reply_markup: dict | None = None,
+) -> None:
+    data = {"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}
+    if parse_mode:
+        data["parse_mode"] = parse_mode
+    if reply_markup:
+        data["reply_markup"] = reply_markup
+    telegram("sendMessage", data)
+
+
+def subscription_keyboard(subscriptions: set[str]) -> dict:
+    all_keys = {f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes}
+    group_keys = {f"{name}|group" for name in EXCURSIONS}
+    individual_keys = {f"{name}|individual" for name in EXCURSIONS}
+    rows = [
+        [
+            {"text": f"{'✅ ' if all_keys.issubset(subscriptions) else ''}Все 12", "callback_data": "p:all"},
+            {"text": f"{'✅ ' if group_keys.issubset(subscriptions) else ''}Только группы", "callback_data": "p:group"},
+        ],
+        [
+            {"text": f"{'✅ ' if individual_keys.issubset(subscriptions) else ''}Только индивидуальные", "callback_data": "p:individual"},
+            {"text": "Выключить все", "callback_data": "p:none"},
+        ],
+    ]
+    for index, name in enumerate(EXCURSIONS):
+        group_key = f"{name}|group"
+        individual_key = f"{name}|individual"
+        group_mark = "✅" if group_key in subscriptions else "▫️"
+        individual_mark = "✅" if individual_key in subscriptions else "▫️"
+        rows.append([
+            {"text": f"{index + 1}. Группы {group_mark}", "callback_data": f"t:{index}:g"},
+            {"text": f"Индив. {individual_mark}", "callback_data": f"t:{index}:i"},
+        ])
+    rows.append([{"text": "Готово", "callback_data": "close"}])
+    return {"inline_keyboard": rows}
+
+
+def subscription_panel_text(subscriptions: set[str]) -> str:
+    selected_count = len(subscriptions)
+    if selected_count == 0:
+        summary = "Уведомления выключены"
+    elif selected_count == 12:
+        summary = "Включены все уведомления"
+    else:
+        summary = f"Включено: {selected_count} из 12"
+    excursion_list = "\n".join(
+        f"{index + 1}. {html.escape(name)}" for index, name in enumerate(EXCURSIONS)
+    )
+    return (
+        "<b>Настройка уведомлений</b>\n"
+        f"{summary}\n\n"
+        f"{excursion_list}\n\n"
+        "Переключатели ниже: для каждой экскурсии отдельно включаются групповые и индивидуальные уведомления. "
+        "Выбор сохраняется сразу."
+    )
+
+
+def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
+    send_message(
+        chat_id,
+        subscription_panel_text(subscriptions),
+        parse_mode="HTML",
+        reply_markup=subscription_keyboard(subscriptions),
+    )
+
+
+def admin_panel_text(state: dict) -> str:
+    subscribers = state.get("subscribers", {})
+    active = {chat_id: set(keys) for chat_id, keys in subscribers.items() if keys}
+    lines = [
+        "<b>Статистика подписок</b>",
+        f"Пользователей с включёнными уведомлениями: {len(active)}",
+        f"Всего включённых подписок: {sum(len(keys) for keys in active.values())}",
+        "",
+        "Экскурсия | Группы | Индивидуальная",
+    ]
+    for name in EXCURSIONS:
+        group_count = sum(f"{name}|group" in keys for keys in active.values())
+        individual_count = sum(f"{name}|individual" in keys for keys in active.values())
+        lines.append(f"{html.escape(name)} | {group_count} | {individual_count}")
+    return "\n".join(lines)
+
+
+def show_admin_panel(chat_id: int, state: dict) -> None:
+    send_message(
+        chat_id,
+        admin_panel_text(state),
+        parse_mode="HTML",
+        reply_markup={"inline_keyboard": [[{"text": "Обновить статистику", "callback_data": "admin:refresh"}]]},
+    )
+
+
+def edit_subscription_panel(chat_id: int, message_id: int, subscriptions: set[str]) -> None:
+    telegram("editMessageText", {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": subscription_panel_text(subscriptions),
+        "parse_mode": "HTML",
+        "reply_markup": subscription_keyboard(subscriptions),
+    })
+
+
+def handle_callback(state: dict, callback: dict) -> None:
+    message = callback.get("message", {})
+    chat_id = str(message.get("chat", {}).get("id", ""))
+    if not chat_id or message.get("chat", {}).get("type") != "private":
+        telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Откройте настройки в личном чате с ботом."})
+        return
+
+    if callback.get("data") == "admin:refresh":
+        if str(callback.get("from", {}).get("id", "")) not in ADMIN_IDS:
+            telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Нет доступа."})
+            return
+        telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
+        telegram("editMessageText", {
+            "chat_id": chat_id,
+            "message_id": message["message_id"],
+            "text": admin_panel_text(state),
+            "parse_mode": "HTML",
+            "reply_markup": {"inline_keyboard": [[{"text": "Обновить статистику", "callback_data": "admin:refresh"}]]},
+        })
+        return
+
+    subscriptions = set(state.setdefault("subscribers", {}).get(chat_id, []))
+    data = callback.get("data", "")
+    if data == "p:all":
+        subscriptions = {f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes}
+    elif data == "p:group":
+        subscriptions = {f"{name}|group" for name in EXCURSIONS}
+    elif data == "p:individual":
+        subscriptions = {f"{name}|individual" for name in EXCURSIONS}
+    elif data == "p:none":
+        subscriptions.clear()
+    elif data.startswith("t:"):
+        _, index, short_mode = data.split(":")
+        name = list(EXCURSIONS)[int(index)]
+        key = f"{name}|{'group' if short_mode == 'g' else 'individual'}"
+        if key in subscriptions:
+            subscriptions.remove(key)
+        else:
+            subscriptions.add(key)
+    elif data == "close":
+        telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
+        telegram("editMessageText", {
+            "chat_id": chat_id,
+            "message_id": message["message_id"],
+            "text": "Настройки сохранены. Изменить их можно командой /settings.",
+        })
+        return
+
+    state.setdefault("subscribers", {})[chat_id] = sorted(subscriptions)
+    save_state(state)
+    telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
+    edit_subscription_panel(chat_id, message["message_id"], subscriptions)
+
+
+def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict]:
+    key, url = item
+    name, mode = key
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; MuseumExcursionWatcher/1.0)"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            raw = response.read().decode(response.headers.get_content_charset() or "utf-8", errors="replace")
+        plain = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if NO_SLOTS.casefold() in plain.casefold():
+            return key, {"state": "none", "detail": "Нет доступного времени"}
+
+        seat_counts = re.findall(r"Осталось\s+мест\s*:?\s*(\d+)", plain, re.IGNORECASE)
+        has_calendar = bool(
+            re.search(r"reservation-form__(?:day|time|month)|Выберите дату и\s*время экскурсии", raw, re.I)
+        )
+        if seat_counts or has_calendar:
+            counts = sorted({int(value) for value in seat_counts})
+            detail = "Доступно расписание"
+            if counts:
+                detail += "; мест по слотам: " + ", ".join(map(str, counts))
+            return key, {"state": "available", "detail": detail}
+
+        if response.getcode() == 200 and "museum.cbr.ru" in response.url:
+            return key, {"state": "unknown", "detail": "Формат статуса пока не распознан"}
+        return key, {"state": "error", "detail": f"Неожиданный ответ HTTP {response.getcode()}"}
+    except (OSError, urllib.error.URLError, TimeoutError) as error:
+        return key, {"state": "error", "detail": f"Ошибка запроса: {error}"}
+
+
+def status_cell(result: dict | None, url: str) -> str:
+    if not result:
+        return "проверка…"
+    if result["state"] == "available":
+        counts = re.search(r"мест по слотам: (.+)$", result["detail"])
+        label = "есть" + (f" ({counts.group(1)})" if counts else "")
+        return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
+    if result["state"] == "none":
+        return "нет мест"
+    if result["state"] == "error":
+        return "ошибка"
+    return "не распознано"
+
+
+def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
+    lines = ["<b>Экскурсия | Группы | Индивидуальная</b>"]
+    for name, modes in EXCURSIONS.items():
+        group_key = f"{name}|group"
+        individual_key = f"{name}|individual"
+        if subscriptions is not None and not ({group_key, individual_key} & subscriptions):
+            continue
+        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
+        group = status_cell(statuses.get(group_key), modes["group"]) if subscriptions is None or group_key in subscriptions else "—"
+        individual = status_cell(statuses.get(individual_key), modes["individual"]) if subscriptions is None or individual_key in subscriptions else "—"
+        title = f'<a href="{html.escape(description_url, quote=True)}">{html.escape(name)}</a>'
+        lines.append(f"{title} | {group} | {individual}")
+    return "<b>Доступность записи (Москва)</b>\n" + "\n".join(lines)
+
+
+def check_all(state: dict) -> None:
+    subscribers = state.get("subscribers", {})
+    selected_keys = {key for selections in subscribers.values() for key in selections}
+    if not selected_keys:
+        return
+    pages = [
+        ((name, mode), url)
+        for name, modes in EXCURSIONS.items()
+        for mode, url in modes.items()
+        if f"{name}|{mode}" in selected_keys
+    ]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+        results = dict(pool.map(fetch_page, pages))
+
+    previous = state.setdefault("statuses", {})
+    now = datetime.now(MOSCOW).strftime("%H:%M:%S")
+    changed_keys = set()
+    for (name, mode), result in results.items():
+        key = f"{name}|{mode}"
+        old = previous.get(key, {}).get("state")
+        current = result["state"]
+        if current != old:
+            changed_keys.add(key)
+        previous[key] = {**result, "checked_at": now}
+    for chat_id, selected_list in subscribers.items():
+        selected = set(selected_list)
+        if selected & changed_keys:
+            send_message(chat_id, status_table(previous, selected), parse_mode="HTML")
+    save_state(state)
+
+
+def second_tuesday(year: int, month: int) -> datetime:
+    first = datetime(year, month, 1, tzinfo=MOSCOW)
+    days_until_tuesday = (1 - first.weekday()) % 7
+    return first + timedelta(days=days_until_tuesday + 7)
+
+
+def is_watch_time(now: datetime) -> bool:
+    opening = second_tuesday(now.year, now.month).replace(hour=WATCH_START[0], minute=WATCH_START[1])
+    closing = opening.replace(hour=WATCH_END[0], minute=WATCH_END[1])
+    return opening <= now <= closing
+
+
+def handle_updates(state: dict, offset: int) -> int:
+    updates = telegram("getUpdates", {"offset": offset, "timeout": 1}, timeout=5).get("result", [])
+    for update in updates:
+        offset = max(offset, update["update_id"] + 1)
+        callback = update.get("callback_query")
+        if callback:
+            handle_callback(state, callback)
+            continue
+        message = update.get("message", {})
+        text = message.get("text", "").strip().split("@", 1)[0].split()
+        if not text:
+            continue
+        chat_id = message["chat"]["id"]
+        chat_key = str(chat_id)
+        command = text[0].lower()
+        if message["chat"].get("type") != "private":
+            send_message(chat_id, "Настраивать уведомления можно в личном чате с ботом.")
+        elif command in ("/start", "/watch", "/settings", "/subscribe"):
+            state.setdefault("subscribers", {}).setdefault(chat_key, [])
+            save_state(state)
+            show_subscription_panel(chat_id, set(state["subscribers"][chat_key]))
+        elif command == "/myid":
+            send_message(chat_id, f"Ваш Telegram ID: {message.get('from', {}).get('id', 'не найден')}")
+        elif command == "/status":
+            statuses = state.get("statuses", {})
+            selected = set(state.get("subscribers", {}).get(chat_key, []))
+            if selected:
+                send_message(chat_id, status_table(statuses, selected), parse_mode="HTML")
+            else:
+                send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
+        elif command == "/admin":
+            if str(message.get("from", {}).get("id", "")) in ADMIN_IDS:
+                show_admin_panel(chat_id, state)
+            else:
+                send_message(chat_id, "Команда доступна только администратору бота.")
+        elif command in ("/stop", "/unsubscribe"):
+            state.setdefault("subscribers", {})[chat_key] = []
+            save_state(state)
+            show_subscription_panel(chat_id, set())
+    return offset
+
+
+def main() -> None:
+    if not TOKEN:
+        raise SystemExit("Задайте переменную окружения TELEGRAM_BOT_TOKEN с токеном Telegram-бота.")
+    state = load_state()
+    offset = 0
+    last_check = 0.0
+    while True:
+        try:
+            offset = handle_updates(state, offset)
+        except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+            print(f"Ошибка Telegram API: {error}", flush=True)
+            time.sleep(3)
+        now = datetime.now(MOSCOW)
+        poll_seconds = POLL_SECONDS if is_watch_time(now) else QUIET_POLL_SECONDS
+        has_subscriptions = any(state.get("subscribers", {}).values())
+        if has_subscriptions and time.monotonic() - last_check >= poll_seconds:
+            check_all(state)
+            last_check = time.monotonic()
+
+
+if __name__ == "__main__":
+    main()
