@@ -258,7 +258,9 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
             raw = response.read().decode(response.headers.get_content_charset() or "utf-8", errors="replace")
         plain = html.unescape(re.sub(r"<[^>]+>", " ", raw))
         plain = re.sub(r"\s+", " ", plain).strip()
-        if NO_SLOTS.casefold() in plain.casefold():
+        normalized_plain = "".join(plain.casefold().split())
+        normalized_no_slots = "".join(NO_SLOTS.casefold().split())
+        if normalized_no_slots in normalized_plain:
             return key, {"state": "none", "detail": "Нет доступного времени"}
 
         seat_counts = re.findall(r"Осталось\s+мест\s*:?\s*(\d+)", plain, re.IGNORECASE)
@@ -281,31 +283,36 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
 
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
-        return "проверка…"
+        return "⏳ Ожидаю проверку"
     if result["state"] == "available":
         counts = re.search(r"мест по слотам: (.+)$", result["detail"])
-        label = "есть" + (f" ({counts.group(1)})" if counts else "")
+        label = "✅ Есть" + (f" · мест на слотах: {counts.group(1)}" if counts else "")
         return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
     if result["state"] == "none":
-        return "нет мест"
+        return "⛔ Мест нет"
     if result["state"] == "error":
-        return "ошибка"
-    return "не распознано"
+        return "⚠️ Ошибка проверки"
+    return "❔ Статус не распознан"
 
 
 def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
-    lines = ["<b>Экскурсия | Группы | Индивидуальная</b>"]
-    for name, modes in EXCURSIONS.items():
+    sections = ["<b>Доступность записи</b> · <i>Москва</i>"]
+    for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
         group_key = f"{name}|group"
         individual_key = f"{name}|individual"
-        if subscriptions is not None and not ({group_key, individual_key} & subscriptions):
+        show_group = subscriptions is None or group_key in subscriptions
+        show_individual = subscriptions is None or individual_key in subscriptions
+        if not (show_group or show_individual):
             continue
         description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
-        group = status_cell(statuses.get(group_key), modes["group"]) if subscriptions is None or group_key in subscriptions else "—"
-        individual = status_cell(statuses.get(individual_key), modes["individual"]) if subscriptions is None or individual_key in subscriptions else "—"
-        title = f'<a href="{html.escape(description_url, quote=True)}">{html.escape(name)}</a>'
-        lines.append(f"{title} | {group} | {individual}")
-    return "<b>Доступность записи (Москва)</b>\n" + "\n".join(lines)
+        title = f'<a href="{html.escape(description_url, quote=True)}"><b>{index}. {html.escape(name)}</b></a>'
+        section = [title]
+        if show_group:
+            section.append(f"👥 Группы: {status_cell(statuses.get(group_key), modes['group'])}")
+        if show_individual:
+            section.append(f"🧍 Индивидуальная: {status_cell(statuses.get(individual_key), modes['individual'])}")
+        sections.append("\n".join(section))
+    return "\n\n".join(sections)
 
 
 def check_all(state: dict) -> None:
