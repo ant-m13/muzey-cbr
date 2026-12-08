@@ -43,6 +43,11 @@
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 10px; }
     .checked { color: var(--muted); font-size: 13px; }
     .checked strong { color: var(--ink); font-weight: 650; }
+    .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+    .city-selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+    .monitoring-note { margin: 0 0 10px; border-radius: 10px; padding: 10px 13px; background: var(--amber-soft); color: var(--amber); font-size: 13px; line-height: 1.45; }
+    .excursion-meta { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.4; }
     .refresh {
       border: 1px solid var(--yellow); border-radius: 999px; padding: 9px 14px; background: var(--yellow);
       color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
@@ -103,10 +108,16 @@
     <h1>Экскурсии</h1>
     <p class="lead">Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
     <section class="toolbar" aria-live="polite">
-      <div class="checked">Последняя проверка: <strong id="checked-at">Загружаю данные…</strong></div>
-      <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
+      <div class="checked" id="checked-at">Загружаю данные…</div>
+      <div class="toolbar-actions">
+        <label class="city-selector" for="city-select">Город
+          <select id="city-select" aria-label="Выбрать город"></select>
+        </label>
+        <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
+      </div>
     </section>
     <div class="error-banner" id="error" role="status">Не удалось загрузить статусы. Попробуйте обновить страницу.</div>
+    <p class="monitoring-note" id="monitoring-note" hidden></p>
     <div class="table-shell">
       <table>
         <thead><tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr></thead>
@@ -120,6 +131,12 @@
     const checkedAt = document.getElementById("checked-at");
     const errorBanner = document.getElementById("error");
     const refreshButton = document.getElementById("refresh");
+    const citySelect = document.getElementById("city-select");
+    const monitoringNote = document.getElementById("monitoring-note");
+
+    function selectedCity() {
+      return new URLSearchParams(window.location.search).get("branch") || "nizhniy-novgorod";
+    }
 
     function makeBadge(text, kind) {
       const badge = document.createElement("span");
@@ -159,6 +176,8 @@
         status.append(makeBadge("Мест нет", "none"));
       } else if (result.state === "error") {
         status.append(makeBadge("Ошибка проверки", "error"));
+      } else if (result.state === "unmonitored") {
+        status.append(makeBadge("Пока без мониторинга", "waiting"));
       } else {
         status.append(makeBadge("Ожидает проверки", "waiting"));
       }
@@ -167,7 +186,22 @@
     }
 
     function render(data) {
-      checkedAt.textContent = data.checked_at;
+      checkedAt.textContent = data.monitored
+        ? `Последняя проверка: ${data.checked_at}`
+        : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;
+      citySelect.replaceChildren(...data.cities.map((city) => {
+        const option = document.createElement("option");
+        option.value = city.code;
+        option.textContent = `${city.name} · ${city.excursion_count}`;
+        if (city.suspended) option.textContent += " · временно не проводятся";
+        return option;
+      }));
+      citySelect.value = data.city_code;
+      monitoringNote.hidden = data.monitored;
+      monitoringNote.textContent = data.monitored
+        ? ""
+        : "Для этого города экскурсии загружены с сайта музея. Проверка свободных мест и уведомления пока настроены только для Нижнего Новгорода.";
+      document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
       rows.replaceChildren();
       for (const excursion of data.excursions) {
         const row = document.createElement("tr");
@@ -179,8 +213,23 @@
         title.rel = "noopener noreferrer";
         title.textContent = excursion.name;
         titleCell.append(title);
+        const details = [excursion.target_audience.join(", "), excursion.duration].filter(Boolean).join(" · ");
+        if (details) {
+          const meta = document.createElement("span");
+          meta.className = "excursion-meta";
+          meta.textContent = details;
+          titleCell.append(meta);
+        }
         row.append(titleCell, availabilityCell(excursion.availability.group), availabilityCell(excursion.availability.individual));
         rows.append(row);
+      }
+      if (!data.excursions.length) {
+        const emptyRow = document.createElement("tr");
+        const emptyCell = document.createElement("td");
+        emptyCell.colSpan = 3;
+        emptyCell.textContent = "На сайте музея сейчас нет опубликованных экскурсий для этого города.";
+        emptyRow.append(emptyCell);
+        rows.append(emptyRow);
       }
       errorBanner.classList.remove("show");
     }
@@ -188,7 +237,8 @@
     async function loadStatus() {
       refreshButton.disabled = true;
       try {
-        const response = await fetch(`/api/status?ts=${Date.now()}`, { cache: "no-store" });
+        const branch = encodeURIComponent(citySelect.value || selectedCity());
+        const response = await fetch(`/api/status?branch=${branch}&ts=${Date.now()}`, { cache: "no-store" });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         render(await response.json());
       } catch (error) {
@@ -199,6 +249,12 @@
     }
 
     refreshButton.addEventListener("click", loadStatus);
+    citySelect.addEventListener("change", () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set("branch", citySelect.value);
+      window.history.replaceState({}, "", url);
+      loadStatus();
+    });
     loadStatus();
     window.setInterval(loadStatus, 30000);
   </script>

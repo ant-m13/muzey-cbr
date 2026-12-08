@@ -17,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from catalog import fetch_catalog, write_catalog
+
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 POLL_SECONDS = 30
@@ -26,6 +28,8 @@ WATCH_END = (18, 0)
 STATE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "state.json"
 STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
 STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
+CATALOG_CACHE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "catalog.json"
+CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
@@ -58,6 +62,22 @@ EXCURSIONS = {
 }
 
 NO_SLOTS = "К сожалению, нет доступного времени для записи в этом месяце"
+CATALOG_REFRESH_SECONDS = 24 * 60 * 60
+CATALOG_LOCK = threading.Lock()
+
+
+def load_catalog_snapshot() -> dict:
+    for path in (CATALOG_CACHE_FILE, CATALOG_BUNDLED_FILE):
+        try:
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(catalog.get("cities"), list) and catalog["cities"]:
+            return catalog
+    return {"updated_at": "", "cities": []}
+
+
+CATALOG = load_catalog_snapshot()
 
 
 def load_state() -> dict:
@@ -428,26 +448,72 @@ def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
     return "\n\n".join(sections)
 
 
-def web_status_payload() -> dict:
+def web_status_payload(city_code: str | None = None) -> dict:
     state = load_state()
     statuses = state.get("statuses", {})
-    excursions = []
+    with CATALOG_LOCK:
+        catalog = CATALOG
+    cities = catalog.get("cities", [])
+    if not city_code:
+        city_code = "nizhniy-novgorod"
+    city = next((item for item in cities if item.get("code") == city_code), None)
+    if city is None:
+        city = next((item for item in cities if item.get("code") == "nizhniy-novgorod"), None)
+    if city is None:
+        city = {"code": city_code, "name": "", "excursions": []}
+
+    tracked_excursions = {}
     for name, modes in EXCURSIONS.items():
-        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
+        path_parts = urllib.parse.urlsplit(modes["individual"]).path.strip("/").split("/")
+        if len(path_parts) >= 2:
+            tracked_excursions[path_parts[1]] = (name, modes)
+
+    excursions = []
+    for item in city.get("excursions", []):
+        description_url = item.get("description_url", "")
+        path_parts = urllib.parse.urlsplit(description_url).path.strip("/").split("/")
+        slug = path_parts[1] if len(path_parts) >= 2 else ""
+        tracked = tracked_excursions.get(slug)
         availability = {}
-        for mode, url in modes.items():
-            result = statuses.get(f"{name}|{mode}", {})
+        for mode in ("group", "individual"):
+            url = tracked[1].get(mode, "") if tracked else ""
+            result = statuses.get(f"{tracked[0]}|{mode}", {}) if tracked else {}
             availability[mode] = {
-                "state": result.get("state", "unknown"),
+                "state": result.get("state", "unknown") if tracked else "unmonitored",
                 "slots": result.get("slots", []),
                 "booking_url": url,
             }
         excursions.append({
-            "name": name,
+            "id": item.get("id", ""),
+            "name": item.get("name", ""),
             "description_url": description_url,
+            "target_audience": item.get("target_audience", []),
+            "duration": item.get("duration", ""),
             "availability": availability,
         })
+    catalog_updated_at = catalog.get("updated_at", "")
+    try:
+        parsed_catalog_time = datetime.fromisoformat(catalog_updated_at)
+        if parsed_catalog_time.tzinfo is None:
+            parsed_catalog_time = parsed_catalog_time.replace(tzinfo=MOSCOW)
+        catalog_updated_at = parsed_catalog_time.astimezone(MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
+    except ValueError:
+        pass
     return {
+        "cities": [
+            {
+                "code": item.get("code", ""),
+                "name": item.get("name", ""),
+                "excursion_count": item.get("excursion_count", 0),
+                "suspended": item.get("suspended", False),
+            }
+            for item in cities
+        ],
+        "city_code": city.get("code", ""),
+        "city_name": city.get("name", ""),
+        "suspended": city.get("suspended", False),
+        "catalog_updated_at": catalog_updated_at,
+        "monitored": city.get("code") == "nizhniy-novgorod",
         "checked_at": status_checked_label(statuses, None),
         "excursions": excursions,
     }
@@ -455,9 +521,12 @@ def web_status_payload() -> dict:
 
 class StatusRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        path = urllib.parse.urlsplit(self.path).path
+        parsed_url = urllib.parse.urlsplit(self.path)
+        path = parsed_url.path
         if path == "/api/status":
-            payload = json.dumps(web_status_payload(), ensure_ascii=False).encode("utf-8")
+            query = urllib.parse.parse_qs(parsed_url.query)
+            branch = query.get("branch", [""])[0]
+            payload = json.dumps(web_status_payload(branch), ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -486,6 +555,25 @@ def start_status_server() -> None:
     thread = threading.Thread(target=server.serve_forever, name="status-web", daemon=True)
     thread.start()
     print(f"Страница экскурсий запущена на порту {STATUS_WEB_PORT}.", flush=True)
+
+
+def refresh_catalog_loop() -> None:
+    global CATALOG
+    while True:
+        try:
+            catalog = fetch_catalog()
+            write_catalog(CATALOG_CACHE_FILE, catalog)
+            with CATALOG_LOCK:
+                CATALOG = catalog
+            excursion_count = sum(city["excursion_count"] for city in catalog["cities"])
+            print(
+                f"Каталог музея обновлён: {len(catalog['cities'])} городов, "
+                f"{excursion_count} экскурсий ({catalog['updated_at']}).",
+                flush=True,
+            )
+        except Exception as error:
+            print(f"Не удалось обновить каталог музея; используется последний сохранённый: {error}", flush=True)
+        time.sleep(CATALOG_REFRESH_SECONDS)
 
 
 def check_all(state: dict) -> None:
@@ -601,6 +689,7 @@ def main() -> None:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
     start_status_server()
+    threading.Thread(target=refresh_catalog_loop, name="catalog-refresh", daemon=True).start()
     offset = 0
     last_check = 0.0
     while True:

@@ -1,0 +1,2603 @@
+{
+  "source_url": "https://museum.cbr.ru/excursions/",
+  "updated_at": "2026-12-08T13:25:27+00:00",
+  "cities": [
+    {
+      "id": "13037",
+      "code": "arkhangelsk_",
+      "name": "Архангельск",
+      "url": "https://museum.cbr.ru/excursions/?branch=arkhangelsk_",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-stranitsy-istorii-denezhnogo-obrashcheniya-v-rossii",
+          "name": "Экскурсия «Страницы истории денежного обращения в России»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=arkhangelsk_",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-stranitsy-istorii-denezhnogo-obrashcheniya-v-rossii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-stranitsy-istorii-denezhnogo-obrashcheniya-v-rossii/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-bankovskogo-dela-na-arkhangelskom-severe",
+          "name": "Экскурсия «История банковского дела на Архангельском Севере»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=arkhangelsk_",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-arkhangelskom-severe/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-arkhangelskom-severe/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-zhizn-i-priklyucheniya-monetki",
+          "name": "Экскурсия «Жизнь и приключения монетки»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=arkhangelsk_",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-zhizn-i-priklyucheniya-monetki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-zhizn-i-priklyucheniya-monetki/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "331",
+      "code": "barnaul",
+      "name": "Барнаул",
+      "url": "https://museum.cbr.ru/excursions/?branch=barnaul",
+      "info": "5 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 5,
+      "excursions": [
+        {
+          "id": "752",
+          "name": "Мастер-класс «Как отличить настоящие деньги от подделок»",
+          "description_url": "https://museum.cbr.ru/excursions/master-klass-kak-otlichit-nastoyashchie-dengi-ot-poddelok/?branch=barnaul",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "750",
+          "name": "Как менялись советские деньги: история реформ второй половины XX века",
+          "description_url": "https://museum.cbr.ru/excursions/kak-menyali-i-kak-menyalis-sovetskie-dengi-istoriya-denezhnykh-reform-vtoroy-poloviny-xx-veka/?branch=barnaul",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "748",
+          "name": "История развития банковского дела на Алтае",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-razvitiya-bankovskogo-dela-na-altae/?branch=barnaul",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14371",
+          "name": "Когда-то деньги были пушистыми…",
+          "description_url": "https://museum.cbr.ru/excursions/kogda-to-dengi-byli-pushistymi/?branch=barnaul",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14366",
+          "name": "Нескучное деньговедение",
+          "description_url": "https://museum.cbr.ru/excursions/neskuchnoe-dengovedenie-1/?branch=barnaul",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "1395",
+      "code": "blagoveshchensk",
+      "name": "Благовещенск",
+      "url": "https://museum.cbr.ru/excursions/?branch=blagoveshchensk",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "14156",
+          "name": "Музейная программа «Путешествие в страну денег»",
+          "description_url": "https://museum.cbr.ru/excursions/muzeynaya-programma-puteshestvie-v-stranu-deneg/?branch=blagoveshchensk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14155",
+          "name": "Музейная программа «Деньги как зеркало государства»",
+          "description_url": "https://museum.cbr.ru/excursions/muzeynaya-programma-dengi-kak-zerkalo-gosudarstva/?branch=blagoveshchensk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14154",
+          "name": "Музейная программа «Тайны и загадки денег»",
+          "description_url": "https://museum.cbr.ru/excursions/muzeynaya-programma-tayny-i-zagadki-deneg/?branch=blagoveshchensk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "332",
+      "code": "vladivostok",
+      "name": "Владивосток",
+      "url": "https://museum.cbr.ru/excursions/?branch=vladivostok",
+      "info": "8 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 8,
+      "excursions": [
+        {
+          "id": "109256",
+          "name": "Операция «Секретный рубль»",
+          "description_url": "https://museum.cbr.ru/excursions/operatsiya-sekretnyy-rubl-v-pogone-za-falshivomonetchikami/?branch=vladivostok",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "109245",
+          "name": "Квиз «Время и деньги»",
+          "description_url": "https://museum.cbr.ru/excursions/kviz-vremya-i-dengi/?branch=vladivostok",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "59121",
+          "name": "Мастер-класс «Нескучное деньговедение»",
+          "description_url": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie_vladivostok/?branch=vladivostok",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "11829",
+          "name": "Рубль: путешествие во времени",
+          "description_url": "https://museum.cbr.ru/excursions/rubl-puteshestvie-vo-vremeni/?branch=vladivostok",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "791",
+          "name": "Музейная программа «От денги к деньгам»",
+          "description_url": "https://museum.cbr.ru/excursions/ot-dengi-k-dengam/?branch=vladivostok",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "789",
+          "name": "История главного банка во Владивостоке",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-glavnogo-banka-nashey-strany-vo-vladivostoke/?branch=vladivostok",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "787",
+          "name": "Деньги «города нашенского»",
+          "description_url": "https://museum.cbr.ru/excursions/dengi-goroda-nashenskogo/?branch=vladivostok",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "773",
+          "name": "Деньги — отражение эпохи",
+          "description_url": "https://museum.cbr.ru/excursions/dengi-otrazhenie-epokhi/?branch=vladivostok",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "333",
+      "code": "volgograd",
+      "name": "Волгоград",
+      "url": "https://museum.cbr.ru/excursions/?branch=volgograd",
+      "info": "5 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 5,
+      "excursions": [
+        {
+          "id": "13688",
+          "name": "Ценные бумаги и развитие промышленности в Царицыне",
+          "description_url": "https://museum.cbr.ru/excursions/tsennye-bumagi-i-razvitie-promyshlennosti-v-tsaritsyne/?branch=volgograd",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13686",
+          "name": "Трудности перевозки. История инкассации",
+          "description_url": "https://museum.cbr.ru/excursions/trudnosti-perevozki-istoriya-inkassatsii/?branch=volgograd",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13684",
+          "name": "История эвакуации. Сталинград",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-evakuatsii-stalingrad/?branch=volgograd",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "767",
+          "name": "От первых монет до пластиковых карт: история русских денег",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-pervykh-monet-do-plastikovykh-kart/?branch=volgograd",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "40 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "764",
+          "name": "История банковского дела со времен уездного города Царицына",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-so-vremen-uezdnogo-goroda-tsaritsyna/?branch=volgograd",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "334",
+      "code": "ekaterinburg",
+      "name": "Екатеринбург",
+      "url": "https://museum.cbr.ru/excursions/?branch=ekaterinburg",
+      "info": "5 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 5,
+      "excursions": [
+        {
+          "id": "100048",
+          "name": "Невидимые детали: узоры и символы на банкнотах",
+          "description_url": "https://museum.cbr.ru/excursions/nevidimye-detali-uzory-i-simvoly-na-banknotakh/?branch=ekaterinburg",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "820",
+          "name": "Банковские сейфы: от сундука до хранилища",
+          "description_url": "https://museum.cbr.ru/excursions/bankovskie-seyfy-ot-zheleznogo-sunduka-do-avtomatizirovannogo-khranilishcha/?branch=ekaterinburg",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "100046",
+          "name": "Тайны современных денег",
+          "description_url": "https://museum.cbr.ru/excursions/tayny-sovremennykh-deneg/?branch=ekaterinburg",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13695",
+          "name": "Путешествие в мир денег",
+          "description_url": "https://museum.cbr.ru/excursions/puteshestvie-v-mir-deneg_ekaterinburg/?branch=ekaterinburg",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "100043",
+          "name": "Тайные обитатели: животный мир на банкнотах",
+          "description_url": "https://museum.cbr.ru/excursions/taynye-obitateli-zhivotnyy-mir-na-banknotakh/?branch=ekaterinburg",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "335",
+      "code": "irkutsk",
+      "name": "Иркутск",
+      "url": "https://museum.cbr.ru/excursions/?branch=irkutsk",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "15307",
+          "name": "Деньги — это не скучно",
+          "description_url": "https://museum.cbr.ru/excursions/dengi-eto-ne-skuchno/?branch=irkutsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "45 МИНУТ",
+          "reservation_urls": {}
+        },
+        {
+          "id": "838",
+          "name": "От гривны до рубля: многовековая история русских денег",
+          "description_url": "https://museum.cbr.ru/excursions/ot-grivny-do-rublya-mnogovekovaya-istoriya-russkikh-deneg/?branch=irkutsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "835",
+          "name": "Как Госбанк Сибирь от «лихорадки» вылечил",
+          "description_url": "https://museum.cbr.ru/excursions/kak-gosudarstvennyy-bank-sibir-ot-likhoradki-vylechil/?branch=irkutsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "336",
+      "code": "kazan",
+      "name": "Казань",
+      "url": "https://museum.cbr.ru/excursions/?branch=kazan",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "109159",
+          "name": "Хранители ценностей",
+          "description_url": "https://museum.cbr.ru/excursions/khraniteli-tsennostey/?branch=kazan",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "109153",
+          "name": "От пушистых к звонким и шуршащим: удивительная история денег",
+          "description_url": "https://museum.cbr.ru/excursions/ot-pushistykh-k-zvonkim-i-shurshashchim-udivitelnaya-istoriya-deneg/?branch=kazan",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "739",
+          "name": "Денежное обращение в России: от империи до федерации",
+          "description_url": "https://museum.cbr.ru/excursions/denezhnoe-obrashchenie-v-rossii-ot-imperii-do-federatsii/?branch=kazan",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "734",
+          "name": "История Казанского отделения",
+          "description_url": "https://museum.cbr.ru/excursions/po-stranitsam-istorii-kazanskogo-otdeleniya/?branch=kazan",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "587",
+      "code": "kaliningrad",
+      "name": "Калининград",
+      "url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+      "info": "7 экскурсий",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 7,
+      "excursions": [
+        {
+          "id": "ekskursiya-istoriya-otdeleniya-kaliningrad-v-litsakh-i-sobytiyakh",
+          "name": "Экскурсия «История Отделения Калининград в лицах и событиях»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-otdeleniya-kaliningrad-v-litsakh-i-sobytiyakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-otdeleniya-kaliningrad-v-litsakh-i-sobytiyakh/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-rossiyskikh-banknot-ot-assignatsiy-ekateriny-ii-do-sovremennykh-denezhnykh-znako",
+          "name": "Экскурсия «История российских банкнот: от ассигнаций Екатерины II до современных денежных знаков»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-rossiyskikh-banknot-ot-assignatsiy-ekateriny-ii-do-sovremennykh-denezhnykh-znako/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-rossiyskikh-banknot-ot-assignatsiy-ekateriny-ii-do-sovremennykh-denezhnykh-znako/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-denezhnye-reformy-khkh-veka",
+          "name": "Экскурсия «Денежные реформы ХХ века»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-denezhnye-reformy-khkh-veka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-denezhnye-reformy-khkh-veka/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-kenigsbergskiy-monetnyy-dvor-v-epokhu-i-kanta",
+          "name": "Экскурсия-квест в картинках «Кенигсбергский монетный двор в эпоху И. Канта»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-kenigsbergskiy-monetnyy-dvor-v-epokhu-i-kanta/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-kenigsbergskiy-monetnyy-dvor-v-epokhu-i-kanta/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-yantarnyy-put",
+          "name": "Экскурсия «Янтарный путь»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-yantarnyy-put/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-yantarnyy-put/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-denezhnaya-reforma-petra-velikogo",
+          "name": "Экскурсия «Денежная реформа Петра Великого»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-denezhnaya-reforma-petra-velikogo/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-denezhnaya-reforma-petra-velikogo/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-kakoy-kopeyke-490-let-",
+          "name": "Экскурсия «Какой копейке 490 лет?»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kaliningrad",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-kakoy-kopeyke-490-let-/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-kakoy-kopeyke-490-let-/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "591",
+      "code": "kirov",
+      "name": "Киров",
+      "url": "https://museum.cbr.ru/excursions/?branch=kirov",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-istoriya-bankovskogo-dela-na-vyatskoy-zemle",
+          "name": "Экскурсия «История банковского дела на Вятской земле»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kirov",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-vyatskoy-zemle/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-vyatskoy-zemle/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-banknoty-rossii-cherez-veka-ot-assignatsiy-do-polimernykh-deneg",
+          "name": "Экскурсия «Банкноты России через века: от ассигнаций до полимерных денег»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kirov",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-banknoty-rossii-cherez-veka-ot-assignatsiy-do-polimernykh-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-banknoty-rossii-cherez-veka-ot-assignatsiy-do-polimernykh-deneg/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-chto-ya-znayu-o-dengakh",
+          "name": "Экскурсия «Что я знаю о деньгах»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kirov",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-chto-ya-znayu-o-dengakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-chto-ya-znayu-o-dengakh/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "338",
+      "code": "krasnoyarsk",
+      "name": "Красноярск",
+      "url": "https://museum.cbr.ru/excursions/?branch=krasnoyarsk",
+      "info": "6 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 6,
+      "excursions": [
+        {
+          "id": "15320",
+          "name": "Когда-то деньги были пушистыми",
+          "description_url": "https://museum.cbr.ru/excursions/kogda-to-dengi-byli-pushistymi_krasnoyarsk/?branch=krasnoyarsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "869",
+          "name": "От наличных к электронным: правила цифровой безопасности",
+          "description_url": "https://museum.cbr.ru/excursions/ot-nalichnykh-k-elektronnym-pravila-tsifrovoy-bezopasnosti/?branch=krasnoyarsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "863",
+          "name": "Картины на металле: история российских памятных монет",
+          "description_url": "https://museum.cbr.ru/excursions/kartiny-na-metalle-istoriya-rossiyskikh-pamyatnykh-monet/?branch=krasnoyarsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "861",
+          "name": "«FINишная прямая»",
+          "description_url": "https://museum.cbr.ru/excursions/finishnaya-pryamaya/?branch=krasnoyarsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "859",
+          "name": "Защита тайная и явная: как отличить настоящие деньги от подделки",
+          "description_url": "https://museum.cbr.ru/excursions/zashchita-taynaya-i-yavnaya-kak-otlichit-nastoyashchie-dengi-ot-poddelki/?branch=krasnoyarsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "856",
+          "name": "Время. Деньги. Банки",
+          "description_url": "https://museum.cbr.ru/excursions/vremya-dengi-banki/?branch=krasnoyarsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "597",
+      "code": "kursk",
+      "name": "Курск",
+      "url": "https://museum.cbr.ru/excursions/?branch=kursk",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "legendy-starogo-doma-istoriya-doma-dlya-banka",
+          "name": "Экскурсия «Легенды старого дома. История дома для банка»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kursk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/legendy-starogo-doma-istoriya-doma-dlya-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/legendy-starogo-doma-istoriya-doma-dlya-banka/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-glavnogo-banka-strany",
+          "name": "Экскурсия «История главного банка страны»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kursk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-glavnogo-banka-strany/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-glavnogo-banka-strany/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-eksperimentarium",
+          "name": "Экскурсия «Экспериментариум»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kursk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-eksperimentarium/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-eksperimentarium/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-dengi-i-vremya",
+          "name": "Экскурсия «Деньги и время»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=kursk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-dengi-i-vremya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-dengi-i-vremya/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "603",
+      "code": "magadan",
+      "name": "Магадан",
+      "url": "https://museum.cbr.ru/excursions/?branch=magadan",
+      "info": "Временно не проводятся",
+      "suspended": true,
+      "list_format": "branch-events",
+      "excursion_count": 0,
+      "excursions": []
+    },
+    {
+      "id": "231",
+      "code": "moscow",
+      "name": "Москва",
+      "url": "https://museum.cbr.ru/excursions/?branch=moscow",
+      "info": "14 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 14,
+      "excursions": [
+        {
+          "id": "133736",
+          "name": "От полушки до новогодней игрушки",
+          "description_url": "https://museum.cbr.ru/excursions/ot-polushki-do-novogodney-igrushki/",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "133439",
+          "name": "Операция «Антискам»: перехитри мошенника",
+          "description_url": "https://museum.cbr.ru/excursions/operatsiya-antiskam-perekhitri-moshennika/",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "489",
+          "name": "Олимпиада «Музеи. Парки. Усадьбы»",
+          "description_url": "https://museum.cbr.ru/excursions/olimpiada-muzei-parki-usadby/",
+          "target_audience": [
+            "1-2 классы",
+            "3-4 классы",
+            "5-7 классы",
+            "8-9 классы",
+            "10-11 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "137127",
+          "name": "Олимпиада «Музеи. Парки. Усадьбы» в музее на Балчуге",
+          "description_url": "https://museum.cbr.ru/excursions/olimpiada-muzei-parki-usadby-v-muzee-na-balchuge/",
+          "target_audience": [
+            "1-2 классы",
+            "3-4 классы",
+            "5-7 классы",
+            "8-9 классы",
+            "10-11 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14339",
+          "name": "Рисунки, символы и надписи на деньгах",
+          "description_url": "https://museum.cbr.ru/excursions/risunki-simvoly-i-nadpisi-na-dengakh/",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14337",
+          "name": "Денежные реформы: уроки истории",
+          "description_url": "https://museum.cbr.ru/excursions/denezhnye-reformy-uroki-istorii/",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "415",
+          "name": "Страницы истории Банка России",
+          "description_url": "https://museum.cbr.ru/excursions/stranitsy-istorii-banka-rossii/",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "355",
+          "name": "Купюры под микроскопом, или Как распознать фальшивку",
+          "description_url": "https://museum.cbr.ru/excursions/kupyury-pod-mikroskopom-ili-kak-raspoznat-falshivku/",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "357",
+          "name": "Жизнь денег",
+          "description_url": "https://museum.cbr.ru/excursions/zhizn-deneg/",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1802",
+          "name": "Ручной счет и машины-помощники: как менялась банковская техника",
+          "description_url": "https://museum.cbr.ru/excursions/ruchnoy-schet-i-mashiny-pomoshchniki-kak-menyalas-bankovskaya-tekhnika/",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1800",
+          "name": "Истории обмана: финансовые пирамиды в России",
+          "description_url": "https://museum.cbr.ru/excursions/istorii-obmana-finansovye-piramidy-v-rossii/",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час 30 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1798",
+          "name": "Дом рубля",
+          "description_url": "https://museum.cbr.ru/excursions/dom-rublya/",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1792",
+          "name": "История, люди, деньги: главный банк страны и его московская контора",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-glavnogo-banka-strany-i-ego-moskovskoy-kontory/",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час 20 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "353",
+          "name": "Что я знаю о деньгах",
+          "description_url": "https://museum.cbr.ru/excursions/chto-ya-znayu-o-dengakh/",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "607",
+      "code": "murmansk",
+      "name": "Мурманск",
+      "url": "https://museum.cbr.ru/excursions/?branch=murmansk",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "ekskursiya-takie-raznye-dengi",
+          "name": "Экскурсия «Такие разные деньги»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=murmansk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-takie-raznye-dengi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-takie-raznye-dengi/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-rossiyskikh-deneg",
+          "name": "Экскурсия «История российских денег»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=murmansk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-rossiyskikh-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-rossiyskikh-deneg/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-bankovskogo-dela_murmansk",
+          "name": "Экскурсия «История банковского дела»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=murmansk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela_murmansk/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela_murmansk/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-znakomstvo-s-dengami-neobychnoe-v-obychnom",
+          "name": "Экскурсия «Знакомство с деньгами. Необычное в обычном»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=murmansk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-znakomstvo-s-dengami-neobychnoe-v-obychnom/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-znakomstvo-s-dengami-neobychnoe-v-obychnom/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "339",
+      "code": "nizhniy-novgorod",
+      "name": "Нижний Новгород",
+      "url": "https://museum.cbr.ru/excursions/?branch=nizhniy-novgorod",
+      "info": "6 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 6,
+      "excursions": [
+        {
+          "id": "15364",
+          "name": "Занимательные истории из жизни денег",
+          "description_url": "https://museum.cbr.ru/excursions/zanimatelnye-istorii-iz-zhizni-deneg_nizhniy_novgorod/?branch=nizhniy-novgorod",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "70 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "902",
+          "name": "Мастер-класс «Нескучное деньговедение»",
+          "description_url": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie/?branch=nizhniy-novgorod",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "70 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "900",
+          "name": "Музейная игра «Карманные деньги»",
+          "description_url": "https://museum.cbr.ru/excursions/muzeynaya-igra-karmannye-dengi/?branch=nizhniy-novgorod",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "70 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "898",
+          "name": "История русских денег: от монет до пластиковых карт",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/?branch=nizhniy-novgorod",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "70 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "880",
+          "name": "Банковский терем: дом на Покровке",
+          "description_url": "https://museum.cbr.ru/excursions/bankovskiy-terem-dom-na-pokrovke/?branch=nizhniy-novgorod",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "70 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "876",
+          "name": "История банковского дела в Нижнем Новгороде",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-nizhnem-novgorode/?branch=nizhniy-novgorod",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "70 минут",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "340",
+      "code": "novosibirsk",
+      "name": "Новосибирск",
+      "url": "https://museum.cbr.ru/excursions/?branch=novosibirsk",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "15330",
+          "name": "Деньги любят счет",
+          "description_url": "https://museum.cbr.ru/excursions/dengi-lyubyat-schet/?branch=novosibirsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "15325",
+          "name": "Истории на металле",
+          "description_url": "https://museum.cbr.ru/excursions/istorii-na-metalle/?branch=novosibirsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "15323",
+          "name": "А когда-то деньги были пушистыми…",
+          "description_url": "https://museum.cbr.ru/excursions/a-kogda-to-dengi-byli-pushistymi/?branch=novosibirsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "914",
+          "name": "Сибирская история главного банка страны",
+          "description_url": "https://museum.cbr.ru/excursions/sibirskaya-istoriya-glavnogo-banka-strany/?branch=novosibirsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "341",
+      "code": "omsk",
+      "name": "Омск",
+      "url": "https://museum.cbr.ru/excursions/?branch=omsk",
+      "info": "5 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 5,
+      "excursions": [
+        {
+          "id": "15315",
+          "name": "Путешествие в страну финансов",
+          "description_url": "https://museum.cbr.ru/excursions/puteshestvie-v-stranu-finansov/?branch=omsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1143",
+          "name": "Деревянные счеты и электронные кассиры: эволюция банковских операций",
+          "description_url": "https://museum.cbr.ru/excursions/derevyannye-schety-i-elektronnye-kassiry-evolyutsiya-bankovskikh-operatsiy/?branch=omsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1139",
+          "name": "Квадратный рубль и сибирская монета: история российского денежного обращения",
+          "description_url": "https://museum.cbr.ru/excursions/kvadratnyy-rubl-i-sibirskaya-moneta/?branch=omsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "923",
+          "name": "Золотые тайны банковского дома",
+          "description_url": "https://museum.cbr.ru/excursions/zolotye-tayny-bankovskogo-doma/?branch=omsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "921",
+          "name": "Транссиб и золото Российской империи",
+          "description_url": "https://museum.cbr.ru/excursions/transsib-i-zoloto-rossiyskoy-imperii-istoriya-nashego-otdeleniya-i-bankovskoy-otrasli-omska/?branch=omsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "342",
+      "code": "orel",
+      "name": "Орел",
+      "url": "https://museum.cbr.ru/excursions/?branch=orel",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "1212",
+          "name": "Дом для банка: сокровище архитектуры в городе Орле",
+          "description_url": "https://museum.cbr.ru/excursions/dom-dlya-banka-sokrovishche-arkhitektury-v-gorode-orle/?branch=orel",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1209",
+          "name": "Деревянные счеты и электронные кассиры: как считали и упаковывали деньги",
+          "description_url": "https://museum.cbr.ru/excursions/derevyannye-schety-i-elektronnye-kassiry-kak-schitali-i-upakovyvali-dengi/?branch=orel",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1207",
+          "name": "Военные будни и подвиги работников Орловского отделения Государственного банка",
+          "description_url": "https://museum.cbr.ru/excursions/voennye-budni-i-podvigi-rabotnikov-orlovskogo-gosudarstvennogo-banka/?branch=orel",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1205",
+          "name": "Главный банк губернии: летопись Орловской конторы",
+          "description_url": "https://museum.cbr.ru/excursions/glavnyy-bank-v-gubernii-iz-istorii-zhizni-nashego-otdeleniya/?branch=orel",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "608",
+      "code": "orenburg",
+      "name": "Оренбург",
+      "url": "https://museum.cbr.ru/excursions/?branch=orenburg",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "14121",
+          "name": "От купцов до «Штирлица»: история Оренбургского отделения Госбанка",
+          "description_url": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-orenburgskogo-otdeleniya-gosudarstvennogo-banka/?branch=orenburg",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14119",
+          "name": "Нескучное деньговедение",
+          "description_url": "https://museum.cbr.ru/excursions/ekskursiya-neskuchnoe-dengovedenie_orenburg/?branch=orenburg",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14120",
+          "name": "Российские деньги: от копейки к цифровому рублю",
+          "description_url": "https://museum.cbr.ru/excursions/ekskursiya-rossiyskie-dengi-ot-kopeyki-k-tsifrovomu-rublyu/?branch=orenburg",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "609",
+      "code": "penza",
+      "name": "Пенза",
+      "url": "https://museum.cbr.ru/excursions/?branch=penza",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "ekskursiya-istoriya-bankovskogo-dela-v-penzenskoy-oblasti",
+          "name": "Экскурсия «История банковского дела в Пензенской области»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=penza",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-v-penzenskoy-oblasti/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-v-penzenskoy-oblasti/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-rossii-v-denezhnykh-znakakh",
+          "name": "Экскурсия «История России в денежных знаках»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=penza",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-rossii-v-denezhnykh-znakakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-rossii-v-denezhnykh-znakakh/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-beseda-tayny-banknot-i-monet",
+          "name": "Экскурсия-беседа «Тайны банкнот и монет»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=penza",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-beseda-tayny-banknot-i-monet/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-beseda-tayny-banknot-i-monet/reservation-individual/"
+          }
+        },
+        {
+          "id": "master-klass--neskuchnoe-dengovedenie",
+          "name": "Мастер-класс «Нескучное деньговедение»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=penza",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/master-klass--neskuchnoe-dengovedenie/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/master-klass--neskuchnoe-dengovedenie/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "613",
+      "code": "perm",
+      "name": "Пермь",
+      "url": "https://museum.cbr.ru/excursions/?branch=perm",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "14127",
+          "name": "Рубль: история создания",
+          "description_url": "https://museum.cbr.ru/excursions/ekskursiya-rubl-istoriya-sozdaniya/?branch=perm",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14126",
+          "name": "Загадки денег",
+          "description_url": "https://museum.cbr.ru/excursions/zagadki-deneg/?branch=perm",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "14125",
+          "name": "Пермь банковская",
+          "description_url": "https://museum.cbr.ru/excursions/ekskursiya-perm-bankovskaya/?branch=perm",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "614",
+      "code": "petrozavodsk",
+      "name": "Петрозаводск",
+      "url": "https://museum.cbr.ru/excursions/?branch=petrozavodsk",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-istoriya-gosudarstvennogo-banka-v-karelii",
+          "name": "Экскурсия «История Государственного банка в Карелии»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=petrozavodsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-gosudarstvennogo-banka-v-karelii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-gosudarstvennogo-banka-v-karelii/reservation-individual/"
+          }
+        },
+        {
+          "id": "vyezdnaya-ekskursiya-muzey-v-chemodane",
+          "name": "Выездная экскурсия «Музей в чемодане»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=petrozavodsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "45 минут",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/vyezdnaya-ekskursiya-muzey-v-chemodane/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/vyezdnaya-ekskursiya-muzey-v-chemodane/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-bank-vremya-i-dengi",
+          "name": "Экскурсия «Банк: время и деньги»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=petrozavodsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-bank-vremya-i-dengi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-bank-vremya-i-dengi/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "615",
+      "code": "petropavlovsk-kamchatskiy",
+      "name": "Петропавловск-Камчатский",
+      "url": "https://museum.cbr.ru/excursions/?branch=petropavlovsk-kamchatskiy",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-istoriya-bankovskogo-dela-na-poluostrove",
+          "name": "Экскурсия «История банковского дела на полуострове»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=petropavlovsk-kamchatskiy",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-poluostrove/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-poluostrove/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-teleportatsiya-v-istoriyu-finansovoy-sistemy",
+          "name": "Экскурсия «Телепортация в историю финансовой системы»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=petropavlovsk-kamchatskiy",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-teleportatsiya-v-istoriyu-finansovoy-sistemy/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-teleportatsiya-v-istoriyu-finansovoy-sistemy/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-po-stranitsam-velikoy-istorii-glavnogo-banka-kamchatki",
+          "name": "Экскурсия «По страницам великой истории главного банка Камчатки»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=petropavlovsk-kamchatskiy",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-po-stranitsam-velikoy-istorii-glavnogo-banka-kamchatki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-po-stranitsam-velikoy-istorii-glavnogo-banka-kamchatki/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "616",
+      "code": "pskov",
+      "name": "Псков",
+      "url": "https://museum.cbr.ru/excursions/?branch=pskov",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-ot-polushki-do-vandamki",
+          "name": "Экскурсия «От полушки до «вандамки»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=pskov",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "45 мин",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-ot-polushki-do-vandamki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-ot-polushki-do-vandamki/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-tayny-zemskogo-banka",
+          "name": "Экскурсия «Тайны Земского банка»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=pskov",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-tayny-zemskogo-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-tayny-zemskogo-banka/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-pskovskoe-otdelenie-gosudarstvennogo-banka-v-voennoe-vremya",
+          "name": "Экскурсия «Псковское отделение Государственного банка в военное время»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=pskov",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-pskovskoe-otdelenie-gosudarstvennogo-banka-v-voennoe-vremya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-pskovskoe-otdelenie-gosudarstvennogo-banka-v-voennoe-vremya/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "343",
+      "code": "rostov-na-donu",
+      "name": "Ростов-на-Дону",
+      "url": "https://museum.cbr.ru/excursions/?branch=rostov-na-donu",
+      "info": "6 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 6,
+      "excursions": [
+        {
+          "id": "13664",
+          "name": "Приазовье: на пересечении торговых путей",
+          "description_url": "https://museum.cbr.ru/excursions/priazove-na-peresechenii-torgovykh-putey/?branch=rostov-na-donu",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1391",
+          "name": "Донские рубли: денежные суррогаты времен Гражданской войны",
+          "description_url": "https://museum.cbr.ru/excursions/donskie-rubli-yuga-rossii-denezhnye-surrogaty-vremen-grazhdanskoy-voyny/?branch=rostov-na-donu",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1360",
+          "name": "Ростовская контора в годы Великой Отечественной войны",
+          "description_url": "https://museum.cbr.ru/excursions/rostovskaya-kontora-v-gody-velikoy-otechestvennoy-voyny/?branch=rostov-na-donu",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1341",
+          "name": "Античный храм: история здания Ростовской конторы Государственного банка",
+          "description_url": "https://museum.cbr.ru/excursions/antichnyy-khram-so-lvami-i-orlom-istoriya-zdaniya-rostovskoy-kontory-gosudarstvennogo-banka/?branch=rostov-na-donu",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1333",
+          "name": "Ростов банковский: легенды и факты из жизни конторы",
+          "description_url": "https://museum.cbr.ru/excursions/rostov-bankovskiy-legendy-i-nbsp-fakty-iz-nbsp-zhizni-rostovskoy-kontory/?branch=rostov-na-donu",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13669",
+          "name": "Путешествие в мир денег",
+          "description_url": "https://museum.cbr.ru/excursions/puteshestvie-v-mir-deneg_rostov-na-donu/?branch=rostov-na-donu",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "344",
+      "code": "ryazan",
+      "name": "Рязань",
+      "url": "https://museum.cbr.ru/excursions/?branch=ryazan",
+      "info": "5 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 5,
+      "excursions": [
+        {
+          "id": "1419",
+          "name": "Банковские учреждения Рязани",
+          "description_url": "https://museum.cbr.ru/excursions/bankovskoe-delo-na-ryazanskoy-zemle/?branch=ryazan",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1421",
+          "name": "Скопинский банк — первая в России финансовая пирамида",
+          "description_url": "https://museum.cbr.ru/excursions/skopinskiy-bank-pervaya-v-rossii-finansovaya-piramida/?branch=ryazan",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13250",
+          "name": "От беличьих шкурок до банковских карт",
+          "description_url": "https://museum.cbr.ru/excursions/ot-belichikh-shkurok-do-bankovskikh-kart/?branch=ryazan",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13252",
+          "name": "Увлекательная история денег",
+          "description_url": "https://museum.cbr.ru/excursions/uvlekatelnaya-istoriya-deneg/?branch=ryazan",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "45 МИНУТ",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1423",
+          "name": "Экскурсия-беседа + интерактивная игра «Нескучное деньговедение»",
+          "description_url": "https://museum.cbr.ru/excursions/ekskursiya-beseda-interaktivnaya-igra-neskuchnoe-dengovedenie/?branch=ryazan",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "345",
+      "code": "samara",
+      "name": "Самара",
+      "url": "https://museum.cbr.ru/excursions/?branch=samara",
+      "info": "8 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 8,
+      "excursions": [
+        {
+          "id": "109024",
+          "name": "Квест «Сам себе экскурсовод»",
+          "description_url": "https://museum.cbr.ru/excursions/kvest-sam-sebe-ekskursovod/?branch=samara",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1461",
+          "name": "Детская игра «Звонкие загадки про рубли и копейки»",
+          "description_url": "https://museum.cbr.ru/excursions/detskaya-igra-zvonkie-zagadki-pro-rubli-i-kopeyki/?branch=samara",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1458",
+          "name": "Детская игра «Нескучное деньговедение»",
+          "description_url": "https://museum.cbr.ru/excursions/detskaya-igra-neskuchnoe-dengovedenie/?branch=samara",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1456",
+          "name": "Мастер-класс «Как отличить подлинные деньги от подделки»",
+          "description_url": "https://museum.cbr.ru/excursions/master-klass-kak-otlichit-podlinnye-dengi-ot-poddelki/?branch=samara",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1452",
+          "name": "Картины на купюрах: что изображают на бумажных деньгах",
+          "description_url": "https://museum.cbr.ru/excursions/kartiny-na-kupyurakh-chto-izobrazhayut-na-bumazhnykh-dengakh/?branch=samara",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1450",
+          "name": "Подвиги фронтовых кассиров: работа в окопах и в тылу",
+          "description_url": "https://museum.cbr.ru/excursions/podvigi-frontovykh-bankirov-rabota-v-okopakh-i-v-tylu/?branch=samara",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1446",
+          "name": "Большой театр и Госбанк в Куйбышеве: история одной эвакуации",
+          "description_url": "https://museum.cbr.ru/excursions/bolshoy-teatr-i-gosbank-v-samare-istoriya-odnoy-evakuatsii/?branch=samara",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1444",
+          "name": "Самарская история Государственного банка",
+          "description_url": "https://museum.cbr.ru/excursions/samarskaya-istoriya-gosudarstvennogo-banka/?branch=samara",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "232",
+      "code": "spb",
+      "name": "Санкт-Петербург",
+      "url": "https://museum.cbr.ru/excursions/?branch=spb",
+      "info": "9 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 9,
+      "excursions": [
+        {
+          "id": "75718",
+          "name": "Экскурсия и мастер-класс «Что я знаю о деньгах»",
+          "description_url": "https://museum.cbr.ru/excursions/ekskursiya-i-master-klass-chto-ya-znayu-o-dengakh/?branch=spb",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13298",
+          "name": "Вход в мир финансов — на Фонтанке",
+          "description_url": "https://museum.cbr.ru/excursions/vkhod-v-mir-finansov-na-fontanke/?branch=spb",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час 30 минут",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13286",
+          "name": "Квест «Тайна барона Штиглица — первого управляющего»",
+          "description_url": "https://museum.cbr.ru/excursions/kvest-tayna-barona-shtiglitsa-pervogo-upravlyayushchego/?branch=spb",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13292",
+          "name": "Знания рубль берегут",
+          "description_url": "https://museum.cbr.ru/excursions/znaniya-rubl-beregut/?branch=spb",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1495",
+          "name": "От Госбанка до Центробанка",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-banka-rossii-ot-osnovaniya-do-nashikh-dney/?branch=spb",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "48234",
+          "name": "Игра по станциям «Путь к финансовому успеху»",
+          "description_url": "https://museum.cbr.ru/excursions/igra-po-stantsiyam-put-k-finansovomu-uspekhu/?branch=spb",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1501",
+          "name": "Время и деньги",
+          "description_url": "https://museum.cbr.ru/excursions/vremya-i-dengi/?branch=spb",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13288",
+          "name": "Игра-экскурсия «История любит счёт»",
+          "description_url": "https://museum.cbr.ru/excursions/igra-ekskursiya-istoriya-lyubit-schyet/?branch=spb",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13290",
+          "name": "Игра-экскурсия «Каждый рубль имеет значение»",
+          "description_url": "https://museum.cbr.ru/excursions/igra-ekskursiya-kazhdyy-rubl-imeet-znachenie/?branch=spb",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "346",
+      "code": "saratov",
+      "name": "Саратов",
+      "url": "https://museum.cbr.ru/excursions/?branch=saratov",
+      "info": "6 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 6,
+      "excursions": [
+        {
+          "id": "108973",
+          "name": "Многовековая история российских банкнот: путешествие во времени",
+          "description_url": "https://museum.cbr.ru/excursions/mnogovekovaya-istoriya-rossiyskikh-banknot-puteshestvie-vo-vremeni/?branch=saratov",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1480",
+          "name": "История развития банковского дела на Саратовской земле",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-razvitiya-bankovskogo-dela-na-saratovskoy-zemle/?branch=saratov",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1483",
+          "name": "Русский рубль: о чем расскажут полушка, денга и копейка",
+          "description_url": "https://museum.cbr.ru/excursions/o-chem-rasskazhut-dengi-mnogovekovaya-istoriya-kopeyki-i-rublya/?branch=saratov",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1489",
+          "name": "Жизнь и приключения русской монеты: многовековая история копейки и рубля",
+          "description_url": "https://museum.cbr.ru/excursions/katenki-i-petenki-v-karmane-mnogovekovaya-istoriya-russkikh-deneg/?branch=saratov",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "108963",
+          "name": "«Катеньки», «петеньки», «керенки» и другие прозвища русских бумажных денег",
+          "description_url": "https://museum.cbr.ru/excursions/katenki-petenki-kerenki-i-drugie-prozvishcha-russkikh-bumazhnykh-deneg/?branch=saratov",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1485",
+          "name": "Сейфы, счеты, сундуки: как считали и хранили деньги первые банкиры",
+          "description_url": "https://museum.cbr.ru/excursions/seyfy-schety-sunduki-kak-schitali-i-khranili-dengi-pervye-bankiry/?branch=saratov",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "347",
+      "code": "stavropol",
+      "name": "Ставрополь",
+      "url": "https://museum.cbr.ru/excursions/?branch=stavropol",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "109637",
+          "name": "Путешествие копейки",
+          "description_url": "https://museum.cbr.ru/excursions/puteshestvie-kopeyki/?branch=stavropol",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13654",
+          "name": "Как появились деньги",
+          "description_url": "https://museum.cbr.ru/excursions/kak-poyavilis-dengi_stavropol/?branch=stavropol",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1477",
+          "name": "От гривен с полтинами к рублям с копейками: история русских денег",
+          "description_url": "https://museum.cbr.ru/excursions/ot-griven-s-poltinami-k-rublyam-s-kopeykami-istoriya-russkikh-deneg/?branch=stavropol",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1475",
+          "name": "История главного банка Ставрополья",
+          "description_url": "https://museum.cbr.ru/excursions/gosudarstvennyy-bank-dlya-vsey-gubernii-istoriya-nashego-otdeleniya-i-bankovskogo-dela-stavropolya/?branch=stavropol",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "619",
+      "code": "syktyvkar",
+      "name": "Сыктывкар",
+      "url": "https://museum.cbr.ru/excursions/?branch=syktyvkar",
+      "info": "5 экскурсий",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 5,
+      "excursions": [
+        {
+          "id": "ekskursiya-istoriya-denezhnogo-obrashcheniya-i-falshivomonetnichestva",
+          "name": "Экскурсия «История денежного обращения и фальшивомонетничества»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=syktyvkar",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-denezhnogo-obrashcheniya-i-falshivomonetnichestva/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-denezhnogo-obrashcheniya-i-falshivomonetnichestva/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-kak-schitayut-dengi-",
+          "name": "Экскурсия «Как считают деньги?»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=syktyvkar",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-kak-schitayut-dengi-/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-kak-schitayut-dengi-/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-ugolok-kassovogo-rabotnika",
+          "name": "Экскурсия «Уголок кассового работника»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=syktyvkar",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-ugolok-kassovogo-rabotnika/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-ugolok-kassovogo-rabotnika/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-otdelenie-banka-rossii-po-respublike-komi-vekhi-istorii",
+          "name": "Экскурсия «Отделение Банка России по Республике Коми: вехи истории»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=syktyvkar",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-otdelenie-banka-rossii-po-respublike-komi-vekhi-istorii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-otdelenie-banka-rossii-po-respublike-komi-vekhi-istorii/reservation-individual/"
+          }
+        },
+        {
+          "id": "master-klass-po-opredeleniyu-priznakov-podlinnosti-banknot",
+          "name": "Мастер-класс по определению признаков подлинности банкнот",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=syktyvkar",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/master-klass-po-opredeleniyu-priznakov-podlinnosti-banknot/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/master-klass-po-opredeleniyu-priznakov-podlinnosti-banknot/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "620",
+      "code": "tver",
+      "name": "Тверь",
+      "url": "https://museum.cbr.ru/excursions/?branch=tver",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-stranitsy-istorii-otdeleniya-tver",
+          "name": "Экскурсия «Страницы истории Отделения Тверь»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=tver",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-stranitsy-istorii-otdeleniya-tver/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-stranitsy-istorii-otdeleniya-tver/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-o-prototipakh-geroev-povesti-borisa-polevogo-zoloto",
+          "name": "Экскурсия «О прототипах героев повести Бориса Полевого «Золото»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=tver",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-o-prototipakh-geroev-povesti-borisa-polevogo-zoloto/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-o-prototipakh-geroev-povesti-borisa-polevogo-zoloto/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-puteshestvie-v-mir-finansov",
+          "name": "Экскурсия «Путешествие в мир финансов»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=tver",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "45 МИНУТ",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-puteshestvie-v-mir-finansov/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-puteshestvie-v-mir-finansov/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "348",
+      "code": "tula",
+      "name": "Тула",
+      "url": "https://museum.cbr.ru/excursions/?branch=tula",
+      "info": "5 экскурсий",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 5,
+      "excursions": [
+        {
+          "id": "1522",
+          "name": "Инфляция и ее последствия: как росли цены и дешевели деньги",
+          "description_url": "https://museum.cbr.ru/excursions/inflyatsiya-i-ee-posledstviya-kak-rosli-tseny-i-desheveli-dengi/?branch=tula",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1516",
+          "name": "Денежные знаки — документы истории",
+          "description_url": "https://museum.cbr.ru/excursions/denezhnye-znaki-dokumenty-istorii/?branch=tula",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1503",
+          "name": "Главный банк губернии: история развития банковского дела в Тульской области",
+          "description_url": "https://museum.cbr.ru/excursions/glavnyy-bank-gubernii-istoriya-razvitiya-bankovskogo-dela-v-tulskoy-oblasti/?branch=tula",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1520",
+          "name": "Big Data: финтех в Банке России",
+          "description_url": "https://museum.cbr.ru/excursions/big-data-i-mastercheyn-fintekh-v-banke-rossii/?branch=tula",
+          "target_audience": [
+            "5-8 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13260",
+          "name": "Нескучное деньговедение",
+          "description_url": "https://museum.cbr.ru/excursions/neskuchnoe-dengovedenie/?branch=tula",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "636",
+      "code": "tyumen",
+      "name": "Тюмень",
+      "url": "https://museum.cbr.ru/excursions/?branch=tyumen",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "99192",
+          "name": "История банковского дела в Тюменском крае",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-tyumenskom-krae/?branch=tyumen",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "99197",
+          "name": "Банковское дело: вчера, сегодня, завтра",
+          "description_url": "https://museum.cbr.ru/excursions/bankovskoe-delo-vchera-segodnya-zavtra/?branch=tyumen",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "99199",
+          "name": "Деньги любят счет",
+          "description_url": "https://museum.cbr.ru/excursions/dengi-lyubyat-schet_tyumen/?branch=tyumen",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "641",
+      "code": "ulyanovsk",
+      "name": "Ульяновск",
+      "url": "https://museum.cbr.ru/excursions/?branch=ulyanovsk",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-etapy-razvitiya-bankovskoy-sistemy-simbirska-ulyanovska",
+          "name": "Экскурсия «Этапы развития банковской системы Симбирска-Ульяновска»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=ulyanovsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-etapy-razvitiya-bankovskoy-sistemy-simbirska-ulyanovska/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-etapy-razvitiya-bankovskoy-sistemy-simbirska-ulyanovska/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-khranenie-deneg",
+          "name": "Экскурсия «Хранение денег»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=ulyanovsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-khranenie-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-khranenie-deneg/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-chto-ya-znayu-o--dengakh",
+          "name": "Экскурсия «Что я знаю о деньгах»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=ulyanovsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-chto-ya-znayu-o--dengakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-chto-ya-znayu-o--dengakh/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "349",
+      "code": "ufa",
+      "name": "Уфа",
+      "url": "https://museum.cbr.ru/excursions/?branch=ufa",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "1472",
+          "name": "Главный банк губернии: история Уфимского отделения",
+          "description_url": "https://museum.cbr.ru/excursions/glavnyy-bank-molodoy-gubernii-istoriya-ufimskogo-otdeleniya-gosudarstvennogo-banka/?branch=ufa",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "13703",
+          "name": "В гостях у банка",
+          "description_url": "https://museum.cbr.ru/excursions/v-gostyakh-u-banka/?branch=ufa",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1470",
+          "name": "Зачем придумали банки?",
+          "description_url": "https://museum.cbr.ru/excursions/chto-takoe-dengi-i-zachem-pridumali-banki/?branch=ufa",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "350",
+      "code": "khabarovsk",
+      "name": "Хабаровск",
+      "url": "https://museum.cbr.ru/excursions/?branch=khabarovsk",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "109315",
+          "name": "Море денег",
+          "description_url": "https://museum.cbr.ru/excursions/more-deneg/?branch=khabarovsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "109312",
+          "name": "Клад монет: тайны древности",
+          "description_url": "https://museum.cbr.ru/excursions/klad-monet-tayny-drevnosti/?branch=khabarovsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1468",
+          "name": "Воробьи с рублями: история денег восточной окраины России",
+          "description_url": "https://museum.cbr.ru/excursions/vorobi-s-rublyami-istoriya-deneg-vostochnoy-okrainy-rossii/?branch=khabarovsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "1465",
+          "name": "Дело № 122: история о том, как появилось Хабаровское отделение",
+          "description_url": "https://museum.cbr.ru/excursions/delo-122-istoriya-o-tom-kak-poyavilos-khabarovskoe-otdelenie-gosudarstvennogo-banka/?branch=khabarovsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "640",
+      "code": "chelyabinsk",
+      "name": "Челябинск",
+      "url": "https://museum.cbr.ru/excursions/?branch=chelyabinsk",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "excursions-list",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "14150",
+          "name": "История банковского дела на Южном Урале",
+          "description_url": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-na-yuzhnom-urale/?branch=chelyabinsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 ЧАС",
+          "reservation_urls": {}
+        },
+        {
+          "id": "90033",
+          "name": "Копейка рубль бережет",
+          "description_url": "https://museum.cbr.ru/excursions/kopeyka-rubl-berezhet/?branch=chelyabinsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        },
+        {
+          "id": "15388",
+          "name": "Что я знаю о деньгах",
+          "description_url": "https://museum.cbr.ru/excursions/chto-ya-znayu-o-dengakh_chelyabinsk/?branch=chelyabinsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {}
+        }
+      ]
+    },
+    {
+      "id": "15074",
+      "code": "yuzhno-sakhalinsk",
+      "name": "Южно-Сахалинск",
+      "url": "https://museum.cbr.ru/excursions/?branch=yuzhno-sakhalinsk",
+      "info": "4 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 4,
+      "excursions": [
+        {
+          "id": "ekskursiya-istoriya-bankovskogo-dela-na-ostrovnoy-zemle",
+          "name": "Экскурсия «История банковского дела на островной земле»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=yuzhno-sakhalinsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-ostrovnoy-zemle/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-bankovskogo-dela-na-ostrovnoy-zemle/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-deneg-gosudarstva-rossiyskogo",
+          "name": "Экскурсия «История денег Государства Российского»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=yuzhno-sakhalinsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-deneg-gosudarstva-rossiyskogo/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-deneg-gosudarstva-rossiyskogo/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-istoriya-deneg-ili-pochemu-ot-topora-do-rublya-odin-vzmakh",
+          "name": "Экскурсия «История денег, или почему от топора до рубля один взмах»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=yuzhno-sakhalinsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-deneg-ili-pochemu-ot-topora-do-rublya-odin-vzmakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-deneg-ili-pochemu-ot-topora-do-rublya-odin-vzmakh/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-kopeyka-rubl-berezhyet-uvlekatelnye-priklyucheniya-monetki-na-stranitsakh-istorii",
+          "name": "Экскурсия «Копейка рубль бережет: увлекательные приключения монетки на страницах истории»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=yuzhno-sakhalinsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "45 мин",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-kopeyka-rubl-berezhyet-uvlekatelnye-priklyucheniya-monetki-na-stranitsakh-istorii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-kopeyka-rubl-berezhyet-uvlekatelnye-priklyucheniya-monetki-na-stranitsakh-istorii/reservation-individual/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "51544",
+      "code": "yakutsk",
+      "name": "Якутск",
+      "url": "https://museum.cbr.ru/excursions/?branch=yakutsk",
+      "info": "3 экскурсии",
+      "suspended": false,
+      "list_format": "branch-events",
+      "excursion_count": 3,
+      "excursions": [
+        {
+          "id": "ekskursiya-interesnye-istorii-o-dengakh",
+          "name": "Экскурсия «Интересные истории о деньгах»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=yakutsk",
+          "target_audience": [
+            "1-4 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-interesnye-istorii-o-dengakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-interesnye-istorii-o-dengakh/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-dengi-puteshestvie-vo-vremeni",
+          "name": "Экскурсия «Деньги: путешествие во времени»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=yakutsk",
+          "target_audience": [
+            "5-8 классы"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-dengi-puteshestvie-vo-vremeni/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-dengi-puteshestvie-vo-vremeni/reservation-individual/"
+          }
+        },
+        {
+          "id": "ekskursiya-vremya-i-dengi_",
+          "name": "Экскурсия «Время и деньги»",
+          "description_url": "https://museum.cbr.ru/excursions/?branch=yakutsk",
+          "target_audience": [
+            "9-11 классы",
+            "Взрослые"
+          ],
+          "duration": "1 час",
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-vremya-i-dengi_/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-vremya-i-dengi_/reservation-individual/"
+          }
+        }
+      ]
+    }
+  ]
+}
