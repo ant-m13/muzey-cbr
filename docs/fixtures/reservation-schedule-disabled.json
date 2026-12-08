@@ -1,0 +1,31 @@
+{
+  "captured_url": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/reservation-group/",
+  "excursion": {
+    "id": "898",
+    "linkExcursion": "/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/"
+  },
+  "reservation_type": "group",
+  "month": {
+    "id": "12",
+    "month": "Декабрь",
+    "disabledAll": true,
+    "disabledForeigners": true
+  },
+  "week": {
+    "titleDays": "07.12 - 13.12",
+    "disabledAll": true,
+    "disabledForeigners": true
+  },
+  "day": {
+    "date": "08 декабря",
+    "disabledAll": true,
+    "disabledForeigners": true
+  },
+  "time": {
+    "time": "14:00",
+    "seats": 1,
+    "disabledSeats": null,
+    "dateTS": 1796677200
+  },
+  "_interpretation": "Not bookable: disabledAll is true at month, week, and day levels, even though seats is positive."
+}

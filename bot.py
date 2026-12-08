@@ -279,7 +279,15 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
                     for day in week.get("days", []):
                         for slot in day.get("times", []):
                             seats = int(slot.get("seats") or 0)
-                            if seats > 0 and slot.get("disabledSeats") is not True:
+                            enabled_calendar = all(
+                                level.get("disabledAll") is not True
+                                for level in (month, week, day)
+                            )
+                            if (
+                                seats > 0
+                                and slot.get("disabledSeats") is not True
+                                and enabled_calendar
+                            ):
                                 date = datetime.fromtimestamp(slot["dateTS"], MOSCOW)
                                 slots.append({
                                     "date": date.strftime("%d.%m.%Y"),
@@ -309,31 +317,46 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
 
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
-        return "⏳ ещё не проверялось"
-    checked_at = result.get("checked_at", "")
-    if re.fullmatch(r"\d{2}:\d{2}:\d{2}", checked_at):
-        checked_label = f" · проверено в {checked_at[:5]}"
-    else:
-        try:
-            checked_datetime = datetime.strptime(checked_at, "%d.%m.%Y %H:%M:%S")
-            checked_label = f" · проверено {checked_datetime:%d.%m %H:%M:%S}"
-        except ValueError:
-            checked_label = ""
+        return "⏳"
     if result["state"] == "available":
         label = " · ".join(
             f'{slot["date"]} {slot["time"]} · {slot["seats"]}м.'
             for slot in result.get("slots", [])
         )
-        return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>{checked_label}'
+        return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
     if result["state"] == "none":
-        return f"—{checked_label}"
+        return "—"
     if result["state"] == "error":
-        return f"⚠️{checked_label}"
-    return f"❔{checked_label}"
+        return "⚠️"
+    return "❔"
+
+
+def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
+    keys = [
+        f"{name}|{mode}"
+        for name, modes in EXCURSIONS.items()
+        for mode in modes
+        if subscriptions is None or f"{name}|{mode}" in subscriptions
+    ]
+    checked_at = [statuses[key].get("checked_at", "") for key in keys if key in statuses]
+    dated_checks = []
+    time_only_checks = []
+    for value in checked_at:
+        try:
+            dated_checks.append(datetime.strptime(value, "%d.%m.%Y %H:%M:%S"))
+        except (TypeError, ValueError):
+            if re.fullmatch(r"\d{2}:\d{2}:\d{2}", value or ""):
+                time_only_checks.append(value)
+    if dated_checks:
+        latest = max(dated_checks)
+        return f"Проверено {latest:%d.%m %H:%M:%S}"
+    if time_only_checks:
+        return f"Проверено в {max(time_only_checks)}"
+    return "Проверка ещё не выполнялась"
 
 
 def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
-    sections = ["<b>Экскурсии</b>"]
+    sections = [f"<b>Экскурсии</b>\n{status_checked_label(statuses, subscriptions)}"]
     for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
         group_key = f"{name}|group"
         individual_key = f"{name}|individual"
