@@ -4,6 +4,10 @@ venv/
 __pycache__/
 *.py[cod]
 state.json
+state.json.pre-sqlite-*
+bot.sqlite3
+bot.sqlite3-shm
+bot.sqlite3-wal
 *.log
 .idea/
 .vscode/

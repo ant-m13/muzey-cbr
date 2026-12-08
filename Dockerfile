@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY bot.py ./
 COPY catalog.py ./
+COPY storage.py ./
 COPY catalog.json ./
 COPY web ./web
 

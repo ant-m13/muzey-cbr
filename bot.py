@@ -18,6 +18,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from catalog import fetch_catalog, write_catalog
+import storage
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -25,7 +26,9 @@ POLL_SECONDS = 30
 QUIET_POLL_SECONDS = 15 * 60
 WATCH_START = (10, 0)
 WATCH_END = (18, 0)
-STATE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "state.json"
+BOT_DATA_DIR = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent))
+STATE_FILE = BOT_DATA_DIR / "state.json"
+DATABASE_FILE = BOT_DATA_DIR / "bot.sqlite3"
 STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
 STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
 CATALOG_CACHE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "catalog.json"
@@ -81,21 +84,11 @@ CATALOG = load_catalog_snapshot()
 
 
 def load_state() -> dict:
-    try:
-        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        state = {}
-    state.setdefault("statuses", {})
-    state.setdefault("subscribers", {})
-    if state.get("chat_id") is not None and not state["subscribers"]:
-        selected = [f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes]
-        state["subscribers"][str(state["chat_id"])] = selected
-    state.pop("chat_id", None)
-    return state
+    return {"statuses": storage.get_statuses(DATABASE_FILE)}
 
 
 def save_state(state: dict) -> None:
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    storage.save_statuses(DATABASE_FILE, state.get("statuses", {}))
 
 
 def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
@@ -229,17 +222,16 @@ def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
     )
 
 
-def admin_panel_text(state: dict) -> str:
-    subscribers = state.get("subscribers", {})
-    active = {chat_id: set(keys) for chat_id, keys in subscribers.items() if keys}
+def admin_panel_text() -> str:
+    stats = storage.get_subscription_statistics(DATABASE_FILE)
     sections = [
         "<b>Статистика подписок</b>",
-        f"👤 Активных пользователей: <b>{len(active)}</b>",
-        f"🔔 Выбранных подписок: <b>{sum(len(keys) for keys in active.values())}</b>",
+        f"👤 Активных пользователей: <b>{stats['active_users']}</b>",
+        f"🔔 Выбранных подписок: <b>{stats['subscription_count']}</b>",
     ]
     for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
-        group_count = sum(f"{name}|group" in keys for keys in active.values())
-        individual_count = sum(f"{name}|individual" in keys for keys in active.values())
+        group_count = stats["by_excursion_mode"].get((name, "group"), 0)
+        individual_count = stats["by_excursion_mode"].get((name, "individual"), 0)
         description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
         title = f'<a href="{html.escape(description_url, quote=True)}"><b>{index}. {html.escape(name)}</b></a>'
         sections.append(
@@ -249,10 +241,10 @@ def admin_panel_text(state: dict) -> str:
     return "\n\n".join(sections)
 
 
-def show_admin_panel(chat_id: int, state: dict) -> None:
+def show_admin_panel(chat_id: int) -> None:
     send_message(
         chat_id,
-        admin_panel_text(state),
+        admin_panel_text(),
         parse_mode="HTML",
         reply_markup={"inline_keyboard": [[{"text": "Обновить статистику", "callback_data": "admin:refresh"}]]},
     )
@@ -283,30 +275,31 @@ def handle_callback(state: dict, callback: dict) -> None:
         telegram("editMessageText", {
             "chat_id": chat_id,
             "message_id": message["message_id"],
-            "text": admin_panel_text(state),
+            "text": admin_panel_text(),
             "parse_mode": "HTML",
             "reply_markup": {"inline_keyboard": [[{"text": "Обновить статистику", "callback_data": "admin:refresh"}]]},
         })
         return
 
-    subscriptions = set(state.setdefault("subscribers", {}).get(chat_id, []))
+    storage.ensure_user(DATABASE_FILE, chat_id)
+    subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_id)
     data = callback.get("data", "")
     if data == "p:all":
         subscriptions = {f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes}
+        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, subscriptions)
     elif data == "p:group":
         subscriptions = {f"{name}|group" for name in EXCURSIONS}
+        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, subscriptions)
     elif data == "p:individual":
         subscriptions = {f"{name}|individual" for name in EXCURSIONS}
+        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, subscriptions)
     elif data == "p:none":
-        subscriptions.clear()
+        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, set())
     elif data.startswith("t:"):
         _, index, short_mode = data.split(":")
         name = list(EXCURSIONS)[int(index)]
         key = f"{name}|{'group' if short_mode == 'g' else 'individual'}"
-        if key in subscriptions:
-            subscriptions.remove(key)
-        else:
-            subscriptions.add(key)
+        subscriptions = storage.toggle_subscription(DATABASE_FILE, chat_id, key)
     elif data == "close":
         telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
         telegram("editMessageText", {
@@ -316,8 +309,6 @@ def handle_callback(state: dict, callback: dict) -> None:
         })
         return
 
-    state.setdefault("subscribers", {})[chat_id] = sorted(subscriptions)
-    save_state(state)
     telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
     edit_subscription_panel(chat_id, message["message_id"], subscriptions)
 
@@ -449,8 +440,7 @@ def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
 
 
 def web_status_payload(city_code: str | None = None) -> dict:
-    state = load_state()
-    statuses = state.get("statuses", {})
+    statuses = storage.get_statuses(DATABASE_FILE)
     with CATALOG_LOCK:
         catalog = CATALOG
     cities = catalog.get("cities", [])
@@ -577,8 +567,6 @@ def refresh_catalog_loop() -> None:
 
 
 def check_all(state: dict) -> None:
-    subscribers = state.get("subscribers", {})
-    selected_keys = {key for selections in subscribers.values() for key in selections}
     pages = [
         ((name, mode), url)
         for name, modes in EXCURSIONS.items()
@@ -599,6 +587,7 @@ def check_all(state: dict) -> None:
         if current != old or availability_changed:
             changed_keys.add(key)
         previous[key] = {**result, "checked_at": now}
+    subscribers = storage.get_subscribers_for_keys(DATABASE_FILE, changed_keys)
     for chat_id, selected_list in subscribers.items():
         selected = set(selected_list)
         if selected & changed_keys:
@@ -644,21 +633,21 @@ def handle_updates(state: dict, offset: int) -> int:
             user_id = message.get("from", {}).get("id", "не удалось определить")
             send_message(chat_id, f"Ваш Telegram ID: {user_id}")
         elif command == "/start":
-            state.setdefault("subscribers", {}).setdefault(chat_key, [])
-            save_state(state)
+            storage.ensure_user(DATABASE_FILE, chat_key)
+            subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
             send_message(
                 chat_id,
                 "Быстрые команды доступны на клавиатуре ниже.",
                 reply_markup=command_keyboard(chat_id),
             )
-            show_subscription_panel(chat_id, set(state["subscribers"][chat_key]))
+            show_subscription_panel(chat_id, subscriptions)
         elif command in ("/watch", "/settings", "/subscribe"):
-            state.setdefault("subscribers", {}).setdefault(chat_key, [])
-            save_state(state)
-            show_subscription_panel(chat_id, set(state["subscribers"][chat_key]))
+            storage.ensure_user(DATABASE_FILE, chat_key)
+            subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
+            show_subscription_panel(chat_id, subscriptions)
         elif command == "/status":
             statuses = state.get("statuses", {})
-            selected = set(state.get("subscribers", {}).get(chat_key, []))
+            selected = storage.get_subscriptions(DATABASE_FILE, chat_key)
             if selected:
                 send_message(
                     chat_id,
@@ -670,12 +659,11 @@ def handle_updates(state: dict, offset: int) -> int:
                 send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
         elif command == "/admin":
             if str(message.get("from", {}).get("id", "")) in ADMIN_IDS:
-                show_admin_panel(chat_id, state)
+                show_admin_panel(chat_id)
             else:
                 send_message(chat_id, "Команда доступна только администратору бота.")
         elif command in ("/stop", "/unsubscribe"):
-            state.setdefault("subscribers", {})[chat_key] = []
-            save_state(state)
+            storage.set_subscriptions(DATABASE_FILE, chat_key, set())
             show_subscription_panel(chat_id, set())
     return offset
 
@@ -683,6 +671,20 @@ def handle_updates(state: dict, offset: int) -> int:
 def main() -> None:
     if not TOKEN:
         raise SystemExit("Задайте переменную окружения TELEGRAM_BOT_TOKEN с токеном Telegram-бота.")
+    migration = storage.initialize_database(
+        DATABASE_FILE,
+        STATE_FILE,
+        [f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes],
+    )
+    if migration is not None:
+        print(
+            "SQLite готова; перенесено: "
+            f"пользователей {migration['users']}, подписок {migration['subscriptions']}, "
+            f"статусов {migration['statuses']}.",
+            flush=True,
+        )
+        if migration.get("backup_path"):
+            print(f"Резервная копия старого файла состояния: {migration['backup_path']}", flush=True)
     try:
         configure_bot_commands()
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
