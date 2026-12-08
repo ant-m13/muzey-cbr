@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import html
 import json
 import os
@@ -23,6 +24,7 @@ import storage
 MOSCOW = ZoneInfo("Europe/Moscow")
 POLL_SECONDS = 30
 QUIET_POLL_SECONDS = 15 * 60
+SITE_REFRESH_SECONDS = 15 * 60
 WATCH_START = (10, 0)
 WATCH_END = (18, 0)
 BOT_DATA_DIR = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent))
@@ -64,6 +66,9 @@ EXCURSIONS = {
 
 NO_SLOTS = "К сожалению, нет доступного времени для записи в этом месяце"
 CATALOG_LOCK = threading.Lock()
+SITE_CHECK_LOCK = threading.Lock()
+SITE_IN_PROGRESS: set[str] = set()
+SITE_LAST_CHECKED: dict[str, float] = {}
 
 
 def load_catalog_snapshot() -> dict:
@@ -79,12 +84,48 @@ def load_catalog_snapshot() -> dict:
 CATALOG = load_catalog_snapshot()
 
 
+def site_status_key(url: str, mode: str) -> str:
+    route_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    return f"site:{route_hash}|{mode}"
+
+
+def catalog_booking_routes(catalog: dict | None = None) -> list[dict]:
+    if catalog is None:
+        with CATALOG_LOCK:
+            catalog = CATALOG
+    routes = {}
+    for city in catalog.get("cities", []):
+        if city.get("suspended"):
+            continue
+        for excursion in city.get("excursions", []):
+            for mode, url in (excursion.get("reservation_urls") or {}).items():
+                if mode not in ("group", "individual") or not url:
+                    continue
+                parsed_url = urllib.parse.urlsplit(url)
+                if parsed_url.scheme != "https" or parsed_url.netloc != "museum.cbr.ru":
+                    continue
+                if not re.search(rf"/reservation-{mode}/?$", parsed_url.path):
+                    continue
+                routes.setdefault(url, {
+                    "url": url,
+                    "mode": mode,
+                    "status_key": site_status_key(url, mode),
+                })
+    return list(routes.values())
+
+
+def selected_bot_urls() -> set[str]:
+    subscriptions = storage.get_all_subscription_keys(DATABASE_FILE)
+    return {
+        url
+        for name, modes in EXCURSIONS.items()
+        for mode, url in modes.items()
+        if f"{name}|{mode}" in subscriptions
+    }
+
+
 def load_state() -> dict:
     return {"statuses": storage.get_statuses(DATABASE_FILE)}
-
-
-def save_state(state: dict) -> None:
-    storage.save_statuses(DATABASE_FILE, state.get("statuses", {}))
 
 
 def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
@@ -388,11 +429,10 @@ def status_cell(result: dict | None, url: str) -> str:
 
 
 def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
-    keys = [
+    keys = list(subscriptions) if subscriptions is not None else [
         f"{name}|{mode}"
         for name, modes in EXCURSIONS.items()
         for mode in modes
-        if subscriptions is None or f"{name}|{mode}" in subscriptions
     ]
     checked_at = [statuses[key].get("checked_at", "") for key in keys if key in statuses]
     dated_checks = []
@@ -448,24 +488,20 @@ def web_status_payload(city_code: str | None = None) -> dict:
     if city is None:
         city = {"code": city_code, "name": "", "excursions": []}
 
-    tracked_excursions = {}
-    for name, modes in EXCURSIONS.items():
-        path_parts = urllib.parse.urlsplit(modes["individual"]).path.strip("/").split("/")
-        if len(path_parts) >= 2:
-            tracked_excursions[path_parts[1]] = (name, modes)
-
     excursions = []
+    city_status_keys = set()
     for item in city.get("excursions", []):
         description_url = item.get("description_url", "")
-        path_parts = urllib.parse.urlsplit(description_url).path.strip("/").split("/")
-        slug = path_parts[1] if len(path_parts) >= 2 else ""
-        tracked = tracked_excursions.get(slug)
+        reservation_urls = item.get("reservation_urls") or {}
         availability = {}
         for mode in ("group", "individual"):
-            url = tracked[1].get(mode, "") if tracked else ""
-            result = statuses.get(f"{tracked[0]}|{mode}", {}) if tracked else {}
+            url = reservation_urls.get(mode, "")
+            key = site_status_key(url, mode) if url else ""
+            if key:
+                city_status_keys.add(key)
+            result = statuses.get(key, {}) if key else {}
             availability[mode] = {
-                "state": result.get("state", "unknown") if tracked else "unmonitored",
+                "state": result.get("state", "unknown") if key else "no_route",
                 "slots": result.get("slots", []),
                 "booking_url": url,
             }
@@ -499,8 +535,8 @@ def web_status_payload(city_code: str | None = None) -> dict:
         "city_name": city.get("name", ""),
         "suspended": city.get("suspended", False),
         "catalog_updated_at": catalog_updated_at,
-        "monitored": city.get("code") == "nizhniy-novgorod",
-        "checked_at": status_checked_label(statuses, None),
+        "monitored": bool(city_status_keys),
+        "checked_at": status_checked_label(statuses, city_status_keys),
         "excursions": excursions,
     }
 
@@ -543,27 +579,50 @@ def start_status_server() -> None:
     print(f"Страница экскурсий запущена на порту {STATUS_WEB_PORT}.", flush=True)
 
 
-def check_all(state: dict) -> None:
-    pages = [
-        ((name, mode), url)
-        for name, modes in EXCURSIONS.items()
-        for mode, url in modes.items()
+def check_all(state: dict, selected_only: bool = False) -> None:
+    selected_keys = storage.get_all_subscription_keys(DATABASE_FILE) if selected_only else set()
+    pages_by_url: dict[str, list[tuple[str, str]]] = {}
+    for name, modes in EXCURSIONS.items():
+        for mode, url in modes.items():
+            key = f"{name}|{mode}"
+            if selected_only and key not in selected_keys:
+                continue
+            pages_by_url.setdefault(url, []).append((name, mode))
+    if not pages_by_url:
+        return
+
+    representatives = [
+        ((keys[0][0], keys[0][1]), url)
+        for url, keys in pages_by_url.items()
     ]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
-        results = dict(pool.map(fetch_page, pages))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(representatives))) as pool:
+        fetched = dict(pool.map(fetch_page, representatives))
 
     previous = state.setdefault("statuses", {})
     now = datetime.now(MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
+    checked_epoch = time.time()
     changed_keys = set()
-    for (name, mode), result in results.items():
-        key = f"{name}|{mode}"
-        old_result = previous.get(key, {})
-        old = old_result.get("state")
-        current = result["state"]
-        availability_changed = current == "available" and result.get("slots") != old_result.get("slots")
-        if current != old or availability_changed:
-            changed_keys.add(key)
-        previous[key] = {**result, "checked_at": now}
+    status_updates = {}
+    for url, keys in pages_by_url.items():
+        result = fetched[keys[0]]
+        payload = {**result, "checked_at": now, "checked_epoch": checked_epoch}
+        for name, mode in keys:
+            key = f"{name}|{mode}"
+            old_result = previous.get(key, {})
+            old = old_result.get("state")
+            current = result["state"]
+            availability_changed = current == "available" and result.get("slots") != old_result.get("slots")
+            if current != old or availability_changed:
+                changed_keys.add(key)
+            previous[key] = payload
+            status_updates[key] = payload
+        mode = keys[0][1]
+        site_key = site_status_key(url, mode)
+        previous[site_key] = payload
+        status_updates[site_key] = payload
+        with SITE_CHECK_LOCK:
+            SITE_LAST_CHECKED[url] = time.monotonic()
+
     subscribers = storage.get_subscribers_for_keys(DATABASE_FILE, changed_keys)
     for chat_id, selected_list in subscribers.items():
         selected = set(selected_list)
@@ -575,7 +634,95 @@ def check_all(state: dict) -> None:
                 parse_mode="HTML",
                 reply_markup=website_button_markup(),
             )
-    save_state(state)
+    storage.save_statuses(DATABASE_FILE, status_updates)
+
+
+def _check_site_route(route: dict, minimum_age_seconds: float) -> str:
+    url = route["url"]
+    now = time.monotonic()
+    with SITE_CHECK_LOCK:
+        if url in SITE_IN_PROGRESS:
+            return "skipped"
+        last_checked = SITE_LAST_CHECKED.get(url)
+        if last_checked is not None and now - last_checked < minimum_age_seconds:
+            return "skipped"
+        SITE_IN_PROGRESS.add(url)
+
+    try:
+        status_name = route["status_key"].rsplit("|", 1)[0]
+        _, result = fetch_page(((status_name, route["mode"]), url))
+        payload = {
+            **result,
+            "checked_at": datetime.now(MOSCOW).strftime("%d.%m.%Y %H:%M:%S"),
+            "checked_epoch": time.time(),
+        }
+        storage.save_statuses(DATABASE_FILE, {route["status_key"]: payload})
+        with SITE_CHECK_LOCK:
+            SITE_LAST_CHECKED[url] = time.monotonic()
+        return result["state"]
+    except Exception as error:
+        print(f"Не удалось обновить страницу записи {url}: {error}", flush=True)
+        return "error"
+    finally:
+        with SITE_CHECK_LOCK:
+            SITE_IN_PROGRESS.discard(url)
+
+
+def _run_full_site_scan(routes: list[dict], scan_running: threading.Event) -> None:
+    started = time.monotonic()
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda route: _check_site_route(route, 10), routes))
+        available = sum(result == "available" for result in results)
+        errors = sum(result == "error" for result in results)
+        checked = sum(result != "skipped" for result in results)
+        print(
+            f"Сайт: проверены страницы записи {checked}/{len(routes)}, доступные: {available}, "
+            f"ошибки: {errors}; заняло {int(time.monotonic() - started)} с.",
+            flush=True,
+        )
+    finally:
+        scan_running.clear()
+
+
+def site_availability_loop() -> None:
+    routes = catalog_booking_routes()
+    if not routes:
+        print("Проверка сайта: в catalog.json нет ссылок на страницы записи.", flush=True)
+        return
+
+    saved_statuses = storage.get_statuses(DATABASE_FILE)
+    now_epoch = time.time()
+    now_monotonic = time.monotonic()
+    for route in routes:
+        checked_epoch = saved_statuses.get(route["status_key"], {}).get("checked_epoch")
+        try:
+            age = max(0, now_epoch - float(checked_epoch))
+        except (TypeError, ValueError):
+            continue
+        with SITE_CHECK_LOCK:
+            SITE_LAST_CHECKED[route["url"]] = now_monotonic - age
+
+    print(f"Проверка сайта запущена: {len(routes)} уникальных страниц записи.", flush=True)
+    scan_running = threading.Event()
+    next_full_scan = 0.0
+    while True:
+        now = time.monotonic()
+        if now >= next_full_scan and not scan_running.is_set():
+            watch_time = is_watch_time(datetime.now(MOSCOW))
+            bot_urls = selected_bot_urls() if watch_time else {
+                url for modes in EXCURSIONS.values() for url in modes.values()
+            }
+            full_routes = [route for route in routes if route["url"] not in bot_urls]
+            scan_running.set()
+            threading.Thread(
+                target=_run_full_site_scan,
+                args=(full_routes, scan_running),
+                name="site-availability-scan",
+                daemon=True,
+            ).start()
+            next_full_scan = now + SITE_REFRESH_SECONDS
+        time.sleep(1)
 
 
 def second_tuesday(year: int, month: int) -> datetime:
@@ -669,6 +816,7 @@ def main() -> None:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
     start_status_server()
+    threading.Thread(target=site_availability_loop, name="site-availability", daemon=True).start()
     offset = 0
     last_check = 0.0
     while True:
@@ -678,9 +826,10 @@ def main() -> None:
             print(f"Ошибка Telegram API: {error}", flush=True)
             time.sleep(3)
         now = datetime.now(MOSCOW)
-        poll_seconds = POLL_SECONDS if is_watch_time(now) else QUIET_POLL_SECONDS
+        watch_time = is_watch_time(now)
+        poll_seconds = POLL_SECONDS if watch_time else QUIET_POLL_SECONDS
         if time.monotonic() - last_check >= poll_seconds:
-            check_all(state)
+            check_all(state, selected_only=watch_time)
             last_check = time.monotonic()
 
 

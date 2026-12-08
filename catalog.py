@@ -18,6 +18,7 @@ SOURCE_URL = "https://museum.cbr.ru/excursions/"
 USER_AGENT = "ExcursionsCBR-NN-Bot/1.0 (public excursion catalog refresh)"
 REQUEST_TIMEOUT = 20
 BRANCH_DELAY_SECONDS = 0.5
+DETAIL_DELAY_SECONDS = 0.25
 
 
 class CatalogPageParser(HTMLParser):
@@ -25,6 +26,7 @@ class CatalogPageParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.cities: list[dict] = []
         self.excursions: list[dict] = []
+        self.reservation_urls: dict[str, str] = {}
         self.source_html = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -33,6 +35,11 @@ class CatalogPageParser(HTMLParser):
             self.cities = json.loads(attributes[":cities-data"] or "[]")
         elif tag == "excursions-list" and attributes.get(":items"):
             self.excursions = json.loads(attributes[":items"] or "[]")
+        elif tag == "a":
+            href = attributes.get("href") or ""
+            match = re.search(r"/reservation-(group|individual)/?$", urlsplit(href).path)
+            if match:
+                self.reservation_urls[match.group(1)] = urljoin(SOURCE_URL, href)
 
 
 class LegacyExcursionsParser(HTMLParser):
@@ -146,6 +153,7 @@ def fetch_catalog(delay_seconds: float = BRANCH_DELAY_SECONDS) -> dict:
 
     cities = []
     seen_codes: set[str] = set()
+    detail_pages_fetched = 0
     for source_city in source_page.cities:
         code = str(source_city.get("code", "")).strip()
         if not code or code in seen_codes:
@@ -176,7 +184,13 @@ def fetch_catalog(delay_seconds: float = BRANCH_DELAY_SECONDS) -> dict:
                 continue
             audience = item.get("targetAudience", {}).get("value", [])
             duration = item.get("duration", {}).get("value", "")
-            reservation_urls = item.get("reservation_urls", {})
+            reservation_urls = dict(item.get("reservation_urls", {}))
+            if list_format == "excursions-list":
+                if detail_pages_fetched and DETAIL_DELAY_SECONDS > 0:
+                    time.sleep(DETAIL_DELAY_SECONDS)
+                detail_page = fetch_page(urljoin(SOURCE_URL, relative_url))
+                detail_pages_fetched += 1
+                reservation_urls.update(detail_page.reservation_urls)
             excursions.append({
                 "id": excursion_id,
                 "name": name,

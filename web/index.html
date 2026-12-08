@@ -178,6 +178,8 @@
         status.append(makeBadge("Ошибка проверки", "error"));
       } else if (result.state === "unmonitored") {
         status.append(makeBadge("Пока без мониторинга", "waiting"));
+      } else if (result.state === "no_route") {
+        status.append(makeBadge("Нет страницы записи", "waiting"));
       } else {
         status.append(makeBadge("Ожидает проверки", "waiting"));
       }
@@ -197,10 +199,14 @@
         return option;
       }));
       citySelect.value = data.city_code;
-      monitoringNote.hidden = data.monitored;
-      monitoringNote.textContent = data.monitored
-        ? ""
-        : "Для этого города экскурсии загружены с сайта музея. Проверка свободных мест и уведомления пока настроены только для Нижнего Новгорода.";
+      monitoringNote.hidden = false;
+      if (data.suspended) {
+        monitoringNote.textContent = "В этом филиале экскурсии временно не проводятся.";
+      } else if (!data.monitored) {
+        monitoringNote.textContent = "Для экскурсий этого города пока не опубликованы страницы записи.";
+      } else {
+        monitoringNote.textContent = "Страницы записи обновляются каждые 15 минут. Во второй вторник месяца с 10:00 до 18:00 по Москве экскурсии, выбранные пользователями бота, проверяются каждые 30 секунд.";
+      }
       document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
       rows.replaceChildren();
       for (const excursion of data.excursions) {

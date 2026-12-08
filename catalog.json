@@ -1,6 +1,6 @@
 {
   "source_url": "https://museum.cbr.ru/excursions/",
-  "updated_at": "2026-12-08T13:25:27+00:00",
+  "updated_at": "2026-12-08T14:22:55+00:00",
   "cities": [
     {
       "id": "13037",
@@ -73,7 +73,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/master-klass-kak-otlichit-nastoyashchie-dengi-ot-poddelok/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/master-klass-kak-otlichit-nastoyashchie-dengi-ot-poddelok/reservation-individual/"
+          }
         },
         {
           "id": "750",
@@ -84,7 +87,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kak-menyali-i-kak-menyalis-sovetskie-dengi-istoriya-denezhnykh-reform-vtoroy-poloviny-xx-veka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kak-menyali-i-kak-menyalis-sovetskie-dengi-istoriya-denezhnykh-reform-vtoroy-poloviny-xx-veka/reservation-individual/"
+          }
         },
         {
           "id": "748",
@@ -95,7 +101,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-razvitiya-bankovskogo-dela-na-altae/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-razvitiya-bankovskogo-dela-na-altae/reservation-individual/"
+          }
         },
         {
           "id": "14371",
@@ -105,7 +114,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kogda-to-dengi-byli-pushistymi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kogda-to-dengi-byli-pushistymi/reservation-individual/"
+          }
         },
         {
           "id": "14366",
@@ -115,7 +127,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/neskuchnoe-dengovedenie-1/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/neskuchnoe-dengovedenie-1/reservation-individual/"
+          }
         }
       ]
     },
@@ -137,7 +152,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/muzeynaya-programma-puteshestvie-v-stranu-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/muzeynaya-programma-puteshestvie-v-stranu-deneg/reservation-individual/"
+          }
         },
         {
           "id": "14155",
@@ -148,7 +166,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/muzeynaya-programma-dengi-kak-zerkalo-gosudarstva/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/muzeynaya-programma-dengi-kak-zerkalo-gosudarstva/reservation-individual/"
+          }
         },
         {
           "id": "14154",
@@ -158,7 +179,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/muzeynaya-programma-tayny-i-zagadki-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/muzeynaya-programma-tayny-i-zagadki-deneg/reservation-individual/"
+          }
         }
       ]
     },
@@ -180,7 +204,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/operatsiya-sekretnyy-rubl-v-pogone-za-falshivomonetchikami/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/operatsiya-sekretnyy-rubl-v-pogone-za-falshivomonetchikami/reservation-individual/"
+          }
         },
         {
           "id": "109245",
@@ -190,7 +217,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kviz-vremya-i-dengi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kviz-vremya-i-dengi/reservation-individual/"
+          }
         },
         {
           "id": "59121",
@@ -200,7 +230,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie_vladivostok/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie_vladivostok/reservation-individual/"
+          }
         },
         {
           "id": "11829",
@@ -210,7 +243,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/rubl-puteshestvie-vo-vremeni/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/rubl-puteshestvie-vo-vremeni/reservation-individual/"
+          }
         },
         {
           "id": "791",
@@ -220,7 +256,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ot-dengi-k-dengam/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ot-dengi-k-dengam/reservation-individual/"
+          }
         },
         {
           "id": "789",
@@ -231,7 +270,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-glavnogo-banka-nashey-strany-vo-vladivostoke/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-glavnogo-banka-nashey-strany-vo-vladivostoke/reservation-individual/"
+          }
         },
         {
           "id": "787",
@@ -242,7 +284,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/dengi-goroda-nashenskogo/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/dengi-goroda-nashenskogo/reservation-individual/"
+          }
         },
         {
           "id": "773",
@@ -253,7 +298,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/dengi-otrazhenie-epokhi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/dengi-otrazhenie-epokhi/reservation-individual/"
+          }
         }
       ]
     },
@@ -276,7 +324,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/tsennye-bumagi-i-razvitie-promyshlennosti-v-tsaritsyne/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/tsennye-bumagi-i-razvitie-promyshlennosti-v-tsaritsyne/reservation-individual/"
+          }
         },
         {
           "id": "13686",
@@ -286,7 +337,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/trudnosti-perevozki-istoriya-inkassatsii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/trudnosti-perevozki-istoriya-inkassatsii/reservation-individual/"
+          }
         },
         {
           "id": "13684",
@@ -296,7 +350,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-evakuatsii-stalingrad/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-evakuatsii-stalingrad/reservation-individual/"
+          }
         },
         {
           "id": "767",
@@ -306,7 +363,10 @@
             "1-4 классы"
           ],
           "duration": "40 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-pervykh-monet-do-plastikovykh-kart/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-pervykh-monet-do-plastikovykh-kart/reservation-individual/"
+          }
         },
         {
           "id": "764",
@@ -317,7 +377,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-so-vremen-uezdnogo-goroda-tsaritsyna/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-so-vremen-uezdnogo-goroda-tsaritsyna/reservation-individual/"
+          }
         }
       ]
     },
@@ -340,7 +403,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/nevidimye-detali-uzory-i-simvoly-na-banknotakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/nevidimye-detali-uzory-i-simvoly-na-banknotakh/reservation-individual/"
+          }
         },
         {
           "id": "820",
@@ -351,7 +417,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/bankovskie-seyfy-ot-zheleznogo-sunduka-do-avtomatizirovannogo-khranilishcha/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/bankovskie-seyfy-ot-zheleznogo-sunduka-do-avtomatizirovannogo-khranilishcha/reservation-individual/"
+          }
         },
         {
           "id": "100046",
@@ -361,7 +430,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/tayny-sovremennykh-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/tayny-sovremennykh-deneg/reservation-individual/"
+          }
         },
         {
           "id": "13695",
@@ -371,7 +443,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/puteshestvie-v-mir-deneg_ekaterinburg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/puteshestvie-v-mir-deneg_ekaterinburg/reservation-individual/"
+          }
         },
         {
           "id": "100043",
@@ -381,7 +456,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/taynye-obitateli-zhivotnyy-mir-na-banknotakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/taynye-obitateli-zhivotnyy-mir-na-banknotakh/reservation-individual/"
+          }
         }
       ]
     },
@@ -403,7 +481,10 @@
             "1-4 классы"
           ],
           "duration": "45 МИНУТ",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/dengi-eto-ne-skuchno/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/dengi-eto-ne-skuchno/reservation-individual/"
+          }
         },
         {
           "id": "838",
@@ -413,7 +494,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ot-grivny-do-rublya-mnogovekovaya-istoriya-russkikh-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ot-grivny-do-rublya-mnogovekovaya-istoriya-russkikh-deneg/reservation-individual/"
+          }
         },
         {
           "id": "835",
@@ -424,7 +508,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kak-gosudarstvennyy-bank-sibir-ot-likhoradki-vylechil/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kak-gosudarstvennyy-bank-sibir-ot-likhoradki-vylechil/reservation-individual/"
+          }
         }
       ]
     },
@@ -446,7 +533,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/khraniteli-tsennostey/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/khraniteli-tsennostey/reservation-individual/"
+          }
         },
         {
           "id": "109153",
@@ -456,7 +546,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ot-pushistykh-k-zvonkim-i-shurshashchim-udivitelnaya-istoriya-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ot-pushistykh-k-zvonkim-i-shurshashchim-udivitelnaya-istoriya-deneg/reservation-individual/"
+          }
         },
         {
           "id": "739",
@@ -466,7 +559,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/denezhnoe-obrashchenie-v-rossii-ot-imperii-do-federatsii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/denezhnoe-obrashchenie-v-rossii-ot-imperii-do-federatsii/reservation-individual/"
+          }
         },
         {
           "id": "734",
@@ -477,7 +573,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/po-stranitsam-istorii-kazanskogo-otdeleniya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/po-stranitsam-istorii-kazanskogo-otdeleniya/reservation-individual/"
+          }
         }
       ]
     },
@@ -658,7 +757,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kogda-to-dengi-byli-pushistymi_krasnoyarsk/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kogda-to-dengi-byli-pushistymi_krasnoyarsk/reservation-individual/"
+          }
         },
         {
           "id": "869",
@@ -669,7 +771,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ot-nalichnykh-k-elektronnym-pravila-tsifrovoy-bezopasnosti/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ot-nalichnykh-k-elektronnym-pravila-tsifrovoy-bezopasnosti/reservation-individual/"
+          }
         },
         {
           "id": "863",
@@ -680,7 +785,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kartiny-na-metalle-istoriya-rossiyskikh-pamyatnykh-monet/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kartiny-na-metalle-istoriya-rossiyskikh-pamyatnykh-monet/reservation-individual/"
+          }
         },
         {
           "id": "861",
@@ -701,7 +809,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/zashchita-taynaya-i-yavnaya-kak-otlichit-nastoyashchie-dengi-ot-poddelki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/zashchita-taynaya-i-yavnaya-kak-otlichit-nastoyashchie-dengi-ot-poddelki/reservation-individual/"
+          }
         },
         {
           "id": "856",
@@ -712,7 +823,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/vremya-dengi-banki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/vremya-dengi-banki/reservation-individual/"
+          }
         }
       ]
     },
@@ -811,7 +925,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ot-polushki-do-novogodney-igrushki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ot-polushki-do-novogodney-igrushki/reservation-individual/"
+          }
         },
         {
           "id": "133439",
@@ -821,7 +938,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/operatsiya-antiskam-perekhitri-moshennika/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/operatsiya-antiskam-perekhitri-moshennika/reservation-individual/"
+          }
         },
         {
           "id": "489",
@@ -835,7 +955,9 @@
             "10-11 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "individual": "https://museum.cbr.ru/excursions/olimpiada-muzei-parki-usadby/reservation-individual/"
+          }
         },
         {
           "id": "137127",
@@ -849,7 +971,9 @@
             "10-11 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "individual": "https://museum.cbr.ru/excursions/olimpiada-muzei-parki-usadby-v-muzee-na-balchuge/reservation-individual/"
+          }
         },
         {
           "id": "14339",
@@ -860,7 +984,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/risunki-simvoly-i-nadpisi-na-dengakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/risunki-simvoly-i-nadpisi-na-dengakh/reservation-individual/"
+          }
         },
         {
           "id": "14337",
@@ -871,7 +998,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/denezhnye-reformy-uroki-istorii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/denezhnye-reformy-uroki-istorii/reservation-individual/"
+          }
         },
         {
           "id": "415",
@@ -882,7 +1012,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/stranitsy-istorii-banka-rossii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/stranitsy-istorii-banka-rossii/reservation-individual/"
+          }
         },
         {
           "id": "355",
@@ -892,7 +1025,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kupyury-pod-mikroskopom-ili-kak-raspoznat-falshivku/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kupyury-pod-mikroskopom-ili-kak-raspoznat-falshivku/reservation-individual/"
+          }
         },
         {
           "id": "357",
@@ -902,7 +1038,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/zhizn-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/zhizn-deneg/reservation-individual/"
+          }
         },
         {
           "id": "1802",
@@ -912,7 +1051,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ruchnoy-schet-i-mashiny-pomoshchniki-kak-menyalas-bankovskaya-tekhnika/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ruchnoy-schet-i-mashiny-pomoshchniki-kak-menyalas-bankovskaya-tekhnika/reservation-individual/"
+          }
         },
         {
           "id": "1800",
@@ -923,7 +1065,10 @@
             "Взрослые"
           ],
           "duration": "1 час 30 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istorii-obmana-finansovye-piramidy-v-rossii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istorii-obmana-finansovye-piramidy-v-rossii/reservation-individual/"
+          }
         },
         {
           "id": "1798",
@@ -933,7 +1078,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/dom-rublya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/dom-rublya/reservation-individual/"
+          }
         },
         {
           "id": "1792",
@@ -944,7 +1092,10 @@
             "Взрослые"
           ],
           "duration": "1 час 20 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-glavnogo-banka-strany-i-ego-moskovskoy-kontory/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-glavnogo-banka-strany-i-ego-moskovskoy-kontory/reservation-individual/"
+          }
         },
         {
           "id": "353",
@@ -954,7 +1105,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/chto-ya-znayu-o-dengakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/chto-ya-znayu-o-dengakh/reservation-individual/"
+          }
         }
       ]
     },
@@ -1042,7 +1196,10 @@
             "1-4 классы"
           ],
           "duration": "70 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/zanimatelnye-istorii-iz-zhizni-deneg_nizhniy_novgorod/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/zanimatelnye-istorii-iz-zhizni-deneg_nizhniy_novgorod/reservation-individual/"
+          }
         },
         {
           "id": "902",
@@ -1052,7 +1209,10 @@
             "1-4 классы"
           ],
           "duration": "70 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/master-klass-neskuchnoe-dengovedenie/reservation-individual/"
+          }
         },
         {
           "id": "900",
@@ -1062,7 +1222,10 @@
             "5-8 классы"
           ],
           "duration": "70 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/muzeynaya-igra-karmannye-dengi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/muzeynaya-igra-karmannye-dengi/reservation-individual/"
+          }
         },
         {
           "id": "898",
@@ -1072,7 +1235,10 @@
             "5-8 классы"
           ],
           "duration": "70 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/reservation-individual/"
+          }
         },
         {
           "id": "880",
@@ -1083,7 +1249,10 @@
             "Взрослые"
           ],
           "duration": "70 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/bankovskiy-terem-dom-na-pokrovke/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/bankovskiy-terem-dom-na-pokrovke/reservation-individual/"
+          }
         },
         {
           "id": "876",
@@ -1094,7 +1263,10 @@
             "Взрослые"
           ],
           "duration": "70 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-nizhnem-novgorode/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-nizhnem-novgorode/reservation-individual/"
+          }
         }
       ]
     },
@@ -1116,7 +1288,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/dengi-lyubyat-schet/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/dengi-lyubyat-schet/reservation-individual/"
+          }
         },
         {
           "id": "15325",
@@ -1127,7 +1302,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istorii-na-metalle/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istorii-na-metalle/reservation-individual/"
+          }
         },
         {
           "id": "15323",
@@ -1137,7 +1315,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/a-kogda-to-dengi-byli-pushistymi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/a-kogda-to-dengi-byli-pushistymi/reservation-individual/"
+          }
         },
         {
           "id": "914",
@@ -1148,7 +1329,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/sibirskaya-istoriya-glavnogo-banka-strany/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/sibirskaya-istoriya-glavnogo-banka-strany/reservation-individual/"
+          }
         }
       ]
     },
@@ -1170,7 +1354,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/puteshestvie-v-stranu-finansov/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/puteshestvie-v-stranu-finansov/reservation-individual/"
+          }
         },
         {
           "id": "1143",
@@ -1180,7 +1367,10 @@
             "5-8 классы"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/derevyannye-schety-i-elektronnye-kassiry-evolyutsiya-bankovskikh-operatsiy/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/derevyannye-schety-i-elektronnye-kassiry-evolyutsiya-bankovskikh-operatsiy/reservation-individual/"
+          }
         },
         {
           "id": "1139",
@@ -1191,7 +1381,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kvadratnyy-rubl-i-sibirskaya-moneta/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kvadratnyy-rubl-i-sibirskaya-moneta/reservation-individual/"
+          }
         },
         {
           "id": "923",
@@ -1202,7 +1395,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/zolotye-tayny-bankovskogo-doma/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/zolotye-tayny-bankovskogo-doma/reservation-individual/"
+          }
         },
         {
           "id": "921",
@@ -1213,7 +1409,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/transsib-i-zoloto-rossiyskoy-imperii-istoriya-nashego-otdeleniya-i-bankovskoy-otrasli-omska/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/transsib-i-zoloto-rossiyskoy-imperii-istoriya-nashego-otdeleniya-i-bankovskoy-otrasli-omska/reservation-individual/"
+          }
         }
       ]
     },
@@ -1236,7 +1435,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/dom-dlya-banka-sokrovishche-arkhitektury-v-gorode-orle/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/dom-dlya-banka-sokrovishche-arkhitektury-v-gorode-orle/reservation-individual/"
+          }
         },
         {
           "id": "1209",
@@ -1246,7 +1448,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/derevyannye-schety-i-elektronnye-kassiry-kak-schitali-i-upakovyvali-dengi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/derevyannye-schety-i-elektronnye-kassiry-kak-schitali-i-upakovyvali-dengi/reservation-individual/"
+          }
         },
         {
           "id": "1207",
@@ -1257,7 +1462,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/voennye-budni-i-podvigi-rabotnikov-orlovskogo-gosudarstvennogo-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/voennye-budni-i-podvigi-rabotnikov-orlovskogo-gosudarstvennogo-banka/reservation-individual/"
+          }
         },
         {
           "id": "1205",
@@ -1267,7 +1475,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/glavnyy-bank-v-gubernii-iz-istorii-zhizni-nashego-otdeleniya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/glavnyy-bank-v-gubernii-iz-istorii-zhizni-nashego-otdeleniya/reservation-individual/"
+          }
         }
       ]
     },
@@ -1290,7 +1501,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-orenburgskogo-otdeleniya-gosudarstvennogo-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-istoriya-orenburgskogo-otdeleniya-gosudarstvennogo-banka/reservation-individual/"
+          }
         },
         {
           "id": "14119",
@@ -1300,7 +1514,10 @@
             "1-4 классы"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-neskuchnoe-dengovedenie_orenburg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-neskuchnoe-dengovedenie_orenburg/reservation-individual/"
+          }
         },
         {
           "id": "14120",
@@ -1310,7 +1527,10 @@
             "5-8 классы"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-rossiyskie-dengi-ot-kopeyki-k-tsifrovomu-rublyu/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-rossiyskie-dengi-ot-kopeyki-k-tsifrovomu-rublyu/reservation-individual/"
+          }
         }
       ]
     },
@@ -1398,7 +1618,10 @@
             "1-4 классы"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-rubl-istoriya-sozdaniya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-rubl-istoriya-sozdaniya/reservation-individual/"
+          }
         },
         {
           "id": "14126",
@@ -1408,7 +1631,10 @@
             "5-8 классы"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/zagadki-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/zagadki-deneg/reservation-individual/"
+          }
         },
         {
           "id": "14125",
@@ -1419,7 +1645,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-perm-bankovskaya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-perm-bankovskaya/reservation-individual/"
+          }
         }
       ]
     },
@@ -1598,7 +1827,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/priazove-na-peresechenii-torgovykh-putey/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/priazove-na-peresechenii-torgovykh-putey/reservation-individual/"
+          }
         },
         {
           "id": "1391",
@@ -1609,7 +1841,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/donskie-rubli-yuga-rossii-denezhnye-surrogaty-vremen-grazhdanskoy-voyny/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/donskie-rubli-yuga-rossii-denezhnye-surrogaty-vremen-grazhdanskoy-voyny/reservation-individual/"
+          }
         },
         {
           "id": "1360",
@@ -1620,7 +1855,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/rostovskaya-kontora-v-gody-velikoy-otechestvennoy-voyny/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/rostovskaya-kontora-v-gody-velikoy-otechestvennoy-voyny/reservation-individual/"
+          }
         },
         {
           "id": "1341",
@@ -1630,7 +1868,10 @@
             "5-8 классы"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/antichnyy-khram-so-lvami-i-orlom-istoriya-zdaniya-rostovskoy-kontory-gosudarstvennogo-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/antichnyy-khram-so-lvami-i-orlom-istoriya-zdaniya-rostovskoy-kontory-gosudarstvennogo-banka/reservation-individual/"
+          }
         },
         {
           "id": "1333",
@@ -1640,7 +1881,10 @@
             "5-8 классы"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/rostov-bankovskiy-legendy-i-nbsp-fakty-iz-nbsp-zhizni-rostovskoy-kontory/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/rostov-bankovskiy-legendy-i-nbsp-fakty-iz-nbsp-zhizni-rostovskoy-kontory/reservation-individual/"
+          }
         },
         {
           "id": "13669",
@@ -1650,7 +1894,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/puteshestvie-v-mir-deneg_rostov-na-donu/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/puteshestvie-v-mir-deneg_rostov-na-donu/reservation-individual/"
+          }
         }
       ]
     },
@@ -1673,7 +1920,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/bankovskoe-delo-na-ryazanskoy-zemle/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/bankovskoe-delo-na-ryazanskoy-zemle/reservation-individual/"
+          }
         },
         {
           "id": "1421",
@@ -1684,7 +1934,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/skopinskiy-bank-pervaya-v-rossii-finansovaya-piramida/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/skopinskiy-bank-pervaya-v-rossii-finansovaya-piramida/reservation-individual/"
+          }
         },
         {
           "id": "13250",
@@ -1694,7 +1947,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ot-belichikh-shkurok-do-bankovskikh-kart/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ot-belichikh-shkurok-do-bankovskikh-kart/reservation-individual/"
+          }
         },
         {
           "id": "13252",
@@ -1704,7 +1960,10 @@
             "1-4 классы"
           ],
           "duration": "45 МИНУТ",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/uvlekatelnaya-istoriya-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/uvlekatelnaya-istoriya-deneg/reservation-individual/"
+          }
         },
         {
           "id": "1423",
@@ -1714,7 +1973,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-beseda-interaktivnaya-igra-neskuchnoe-dengovedenie/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-beseda-interaktivnaya-igra-neskuchnoe-dengovedenie/reservation-individual/"
+          }
         }
       ]
     },
@@ -1737,7 +1999,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kvest-sam-sebe-ekskursovod/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kvest-sam-sebe-ekskursovod/reservation-individual/"
+          }
         },
         {
           "id": "1461",
@@ -1747,7 +2012,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/detskaya-igra-zvonkie-zagadki-pro-rubli-i-kopeyki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/detskaya-igra-zvonkie-zagadki-pro-rubli-i-kopeyki/reservation-individual/"
+          }
         },
         {
           "id": "1458",
@@ -1757,7 +2025,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/detskaya-igra-neskuchnoe-dengovedenie/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/detskaya-igra-neskuchnoe-dengovedenie/reservation-individual/"
+          }
         },
         {
           "id": "1456",
@@ -1767,7 +2038,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/master-klass-kak-otlichit-podlinnye-dengi-ot-poddelki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/master-klass-kak-otlichit-podlinnye-dengi-ot-poddelki/reservation-individual/"
+          }
         },
         {
           "id": "1452",
@@ -1777,7 +2051,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kartiny-na-kupyurakh-chto-izobrazhayut-na-bumazhnykh-dengakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kartiny-na-kupyurakh-chto-izobrazhayut-na-bumazhnykh-dengakh/reservation-individual/"
+          }
         },
         {
           "id": "1450",
@@ -1788,7 +2065,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/podvigi-frontovykh-bankirov-rabota-v-okopakh-i-v-tylu/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/podvigi-frontovykh-bankirov-rabota-v-okopakh-i-v-tylu/reservation-individual/"
+          }
         },
         {
           "id": "1446",
@@ -1799,7 +2079,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/bolshoy-teatr-i-gosbank-v-samare-istoriya-odnoy-evakuatsii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/bolshoy-teatr-i-gosbank-v-samare-istoriya-odnoy-evakuatsii/reservation-individual/"
+          }
         },
         {
           "id": "1444",
@@ -1810,7 +2093,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/samarskaya-istoriya-gosudarstvennogo-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/samarskaya-istoriya-gosudarstvennogo-banka/reservation-individual/"
+          }
         }
       ]
     },
@@ -1832,7 +2118,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ekskursiya-i-master-klass-chto-ya-znayu-o-dengakh/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ekskursiya-i-master-klass-chto-ya-znayu-o-dengakh/reservation-individual/"
+          }
         },
         {
           "id": "13298",
@@ -1843,7 +2132,10 @@
             "Взрослые"
           ],
           "duration": "1 час 30 минут",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/vkhod-v-mir-finansov-na-fontanke/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/vkhod-v-mir-finansov-na-fontanke/reservation-individual/"
+          }
         },
         {
           "id": "13286",
@@ -1853,7 +2145,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kvest-tayna-barona-shtiglitsa-pervogo-upravlyayushchego/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kvest-tayna-barona-shtiglitsa-pervogo-upravlyayushchego/reservation-individual/"
+          }
         },
         {
           "id": "13292",
@@ -1863,7 +2158,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/znaniya-rubl-beregut/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/znaniya-rubl-beregut/reservation-individual/"
+          }
         },
         {
           "id": "1495",
@@ -1874,7 +2172,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-banka-rossii-ot-osnovaniya-do-nashikh-dney/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-banka-rossii-ot-osnovaniya-do-nashikh-dney/reservation-individual/"
+          }
         },
         {
           "id": "48234",
@@ -1884,7 +2185,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/igra-po-stantsiyam-put-k-finansovomu-uspekhu/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/igra-po-stantsiyam-put-k-finansovomu-uspekhu/reservation-individual/"
+          }
         },
         {
           "id": "1501",
@@ -1895,7 +2199,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/vremya-i-dengi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/vremya-i-dengi/reservation-individual/"
+          }
         },
         {
           "id": "13288",
@@ -1905,7 +2212,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/igra-ekskursiya-istoriya-lyubit-schyet/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/igra-ekskursiya-istoriya-lyubit-schyet/reservation-individual/"
+          }
         },
         {
           "id": "13290",
@@ -1915,7 +2225,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/igra-ekskursiya-kazhdyy-rubl-imeet-znachenie/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/igra-ekskursiya-kazhdyy-rubl-imeet-znachenie/reservation-individual/"
+          }
         }
       ]
     },
@@ -1938,7 +2251,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/mnogovekovaya-istoriya-rossiyskikh-banknot-puteshestvie-vo-vremeni/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/mnogovekovaya-istoriya-rossiyskikh-banknot-puteshestvie-vo-vremeni/reservation-individual/"
+          }
         },
         {
           "id": "1480",
@@ -1949,7 +2265,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-razvitiya-bankovskogo-dela-na-saratovskoy-zemle/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-razvitiya-bankovskogo-dela-na-saratovskoy-zemle/reservation-individual/"
+          }
         },
         {
           "id": "1483",
@@ -1960,7 +2279,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/o-chem-rasskazhut-dengi-mnogovekovaya-istoriya-kopeyki-i-rublya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/o-chem-rasskazhut-dengi-mnogovekovaya-istoriya-kopeyki-i-rublya/reservation-individual/"
+          }
         },
         {
           "id": "1489",
@@ -1970,7 +2292,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/katenki-i-petenki-v-karmane-mnogovekovaya-istoriya-russkikh-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/katenki-i-petenki-v-karmane-mnogovekovaya-istoriya-russkikh-deneg/reservation-individual/"
+          }
         },
         {
           "id": "108963",
@@ -1980,7 +2305,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/katenki-petenki-kerenki-i-drugie-prozvishcha-russkikh-bumazhnykh-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/katenki-petenki-kerenki-i-drugie-prozvishcha-russkikh-bumazhnykh-deneg/reservation-individual/"
+          }
         },
         {
           "id": "1485",
@@ -1990,7 +2318,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/seyfy-schety-sunduki-kak-schitali-i-khranili-dengi-pervye-bankiry/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/seyfy-schety-sunduki-kak-schitali-i-khranili-dengi-pervye-bankiry/reservation-individual/"
+          }
         }
       ]
     },
@@ -2012,7 +2343,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/puteshestvie-kopeyki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/puteshestvie-kopeyki/reservation-individual/"
+          }
         },
         {
           "id": "13654",
@@ -2022,7 +2356,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kak-poyavilis-dengi_stavropol/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kak-poyavilis-dengi_stavropol/reservation-individual/"
+          }
         },
         {
           "id": "1477",
@@ -2033,7 +2370,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/ot-griven-s-poltinami-k-rublyam-s-kopeykami-istoriya-russkikh-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/ot-griven-s-poltinami-k-rublyam-s-kopeykami-istoriya-russkikh-deneg/reservation-individual/"
+          }
         },
         {
           "id": "1475",
@@ -2044,7 +2384,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/gosudarstvennyy-bank-dlya-vsey-gubernii-istoriya-nashego-otdeleniya-i-bankovskogo-dela-stavropolya/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/gosudarstvennyy-bank-dlya-vsey-gubernii-istoriya-nashego-otdeleniya-i-bankovskogo-dela-stavropolya/reservation-individual/"
+          }
         }
       ]
     },
@@ -2199,7 +2542,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/inflyatsiya-i-ee-posledstviya-kak-rosli-tseny-i-desheveli-dengi/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/inflyatsiya-i-ee-posledstviya-kak-rosli-tseny-i-desheveli-dengi/reservation-individual/"
+          }
         },
         {
           "id": "1516",
@@ -2210,7 +2556,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/denezhnye-znaki-dokumenty-istorii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/denezhnye-znaki-dokumenty-istorii/reservation-individual/"
+          }
         },
         {
           "id": "1503",
@@ -2221,7 +2570,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/glavnyy-bank-gubernii-istoriya-razvitiya-bankovskogo-dela-v-tulskoy-oblasti/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/glavnyy-bank-gubernii-istoriya-razvitiya-bankovskogo-dela-v-tulskoy-oblasti/reservation-individual/"
+          }
         },
         {
           "id": "1520",
@@ -2232,7 +2584,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/big-data-i-mastercheyn-fintekh-v-banke-rossii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/big-data-i-mastercheyn-fintekh-v-banke-rossii/reservation-individual/"
+          }
         },
         {
           "id": "13260",
@@ -2242,7 +2597,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/neskuchnoe-dengovedenie/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/neskuchnoe-dengovedenie/reservation-individual/"
+          }
         }
       ]
     },
@@ -2265,7 +2623,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-tyumenskom-krae/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-v-tyumenskom-krae/reservation-individual/"
+          }
         },
         {
           "id": "99197",
@@ -2275,7 +2636,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/bankovskoe-delo-vchera-segodnya-zavtra/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/bankovskoe-delo-vchera-segodnya-zavtra/reservation-individual/"
+          }
         },
         {
           "id": "99199",
@@ -2285,7 +2649,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/dengi-lyubyat-schet_tyumen/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/dengi-lyubyat-schet_tyumen/reservation-individual/"
+          }
         }
       ]
     },
@@ -2360,7 +2727,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/glavnyy-bank-molodoy-gubernii-istoriya-ufimskogo-otdeleniya-gosudarstvennogo-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/glavnyy-bank-molodoy-gubernii-istoriya-ufimskogo-otdeleniya-gosudarstvennogo-banka/reservation-individual/"
+          }
         },
         {
           "id": "13703",
@@ -2370,7 +2740,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/v-gostyakh-u-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/v-gostyakh-u-banka/reservation-individual/"
+          }
         },
         {
           "id": "1470",
@@ -2380,7 +2753,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/chto-takoe-dengi-i-zachem-pridumali-banki/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/chto-takoe-dengi-i-zachem-pridumali-banki/reservation-individual/"
+          }
         }
       ]
     },
@@ -2402,7 +2778,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/more-deneg/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/more-deneg/reservation-individual/"
+          }
         },
         {
           "id": "109312",
@@ -2412,7 +2791,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/klad-monet-tayny-drevnosti/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/klad-monet-tayny-drevnosti/reservation-individual/"
+          }
         },
         {
           "id": "1468",
@@ -2423,7 +2805,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/vorobi-s-rublyami-istoriya-deneg-vostochnoy-okrainy-rossii/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/vorobi-s-rublyami-istoriya-deneg-vostochnoy-okrainy-rossii/reservation-individual/"
+          }
         },
         {
           "id": "1465",
@@ -2434,7 +2819,10 @@
             "Взрослые"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/delo-122-istoriya-o-tom-kak-poyavilos-khabarovskoe-otdelenie-gosudarstvennogo-banka/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/delo-122-istoriya-o-tom-kak-poyavilos-khabarovskoe-otdelenie-gosudarstvennogo-banka/reservation-individual/"
+          }
         }
       ]
     },
@@ -2457,7 +2845,10 @@
             "Взрослые"
           ],
           "duration": "1 ЧАС",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-na-yuzhnom-urale/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/istoriya-bankovskogo-dela-na-yuzhnom-urale/reservation-individual/"
+          }
         },
         {
           "id": "90033",
@@ -2467,7 +2858,10 @@
             "5-8 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/kopeyka-rubl-berezhet/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/kopeyka-rubl-berezhet/reservation-individual/"
+          }
         },
         {
           "id": "15388",
@@ -2477,7 +2871,10 @@
             "1-4 классы"
           ],
           "duration": "1 час",
-          "reservation_urls": {}
+          "reservation_urls": {
+            "group": "https://museum.cbr.ru/excursions/chto-ya-znayu-o-dengakh_chelyabinsk/reservation-group/",
+            "individual": "https://museum.cbr.ru/excursions/chto-ya-znayu-o-dengakh_chelyabinsk/reservation-individual/"
+          }
         }
       ]
     },

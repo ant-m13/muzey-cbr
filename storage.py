@@ -234,6 +234,14 @@ def get_subscribers_for_keys(database_path: Path, selections: set[str]) -> dict[
     return subscribers
 
 
+def get_all_subscription_keys(database_path: Path) -> set[str]:
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            "SELECT DISTINCT excursion_key, mode FROM subscriptions"
+        ).fetchall()
+    return {f"{row['excursion_key']}|{row['mode']}" for row in rows}
+
+
 def get_subscription_statistics(database_path: Path) -> dict:
     with _connection(database_path) as connection, _read_transaction(connection):
         totals = connection.execute(
