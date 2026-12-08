@@ -100,6 +100,42 @@ def send_message(
     telegram("sendMessage", data)
 
 
+def command_keyboard(chat_id: int | str) -> dict:
+    rows = [
+        [{"text": "/settings"}, {"text": "/status"}],
+        [{"text": "/stop"}, {"text": "/myid"}],
+    ]
+    if str(chat_id) in ADMIN_IDS:
+        rows[1].append({"text": "/admin"})
+    return {
+        "keyboard": rows,
+        "resize_keyboard": True,
+        "is_persistent": True,
+        "input_field_placeholder": "Выберите команду",
+    }
+
+
+def configure_bot_commands() -> None:
+    commands = [
+        {"command": "start", "description": "Открыть настройки уведомлений"},
+        {"command": "settings", "description": "Настроить уведомления"},
+        {"command": "status", "description": "Показать доступность и время проверки"},
+        {"command": "stop", "description": "Выключить уведомления"},
+        {"command": "myid", "description": "Показать ваш Telegram ID"},
+    ]
+    telegram("setMyCommands", {"commands": commands})
+    admin_commands = commands + [{"command": "admin", "description": "Статистика бота"}]
+    for admin_id in sorted(ADMIN_IDS):
+        try:
+            chat_id = int(admin_id)
+        except ValueError:
+            continue
+        telegram("setMyCommands", {
+            "commands": admin_commands,
+            "scope": {"type": "chat", "chat_id": chat_id},
+        })
+
+
 def subscription_keyboard(subscriptions: set[str]) -> dict:
     all_keys = {f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes}
     group_keys = {f"{name}|group" for name in EXCURSIONS}
@@ -441,7 +477,16 @@ def handle_updates(state: dict, offset: int) -> int:
         command = text[0].lower()
         if message["chat"].get("type") != "private":
             send_message(chat_id, "Настраивать уведомления можно в личном чате с ботом.")
-        elif command in ("/start", "/watch", "/settings", "/subscribe"):
+        elif command == "/start":
+            state.setdefault("subscribers", {}).setdefault(chat_key, [])
+            save_state(state)
+            send_message(
+                chat_id,
+                "Быстрые команды доступны на клавиатуре ниже.",
+                reply_markup=command_keyboard(chat_id),
+            )
+            show_subscription_panel(chat_id, set(state["subscribers"][chat_key]))
+        elif command in ("/watch", "/settings", "/subscribe"):
             state.setdefault("subscribers", {}).setdefault(chat_key, [])
             save_state(state)
             show_subscription_panel(chat_id, set(state["subscribers"][chat_key]))
@@ -469,6 +514,10 @@ def handle_updates(state: dict, offset: int) -> int:
 def main() -> None:
     if not TOKEN:
         raise SystemExit("Задайте переменную окружения TELEGRAM_BOT_TOKEN с токеном Telegram-бота.")
+    try:
+        configure_bot_commands()
+    except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+        print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
     offset = 0
     last_check = 0.0
