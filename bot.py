@@ -7,11 +7,13 @@ import html
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -22,6 +24,8 @@ QUIET_POLL_SECONDS = 15 * 60
 WATCH_START = (10, 0)
 WATCH_END = (18, 0)
 STATE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "state.json"
+STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
+STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
 
@@ -414,16 +418,73 @@ def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
     return "\n\n".join(sections)
 
 
+def web_status_payload() -> dict:
+    state = load_state()
+    statuses = state.get("statuses", {})
+    excursions = []
+    for name, modes in EXCURSIONS.items():
+        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
+        availability = {}
+        for mode, url in modes.items():
+            result = statuses.get(f"{name}|{mode}", {})
+            availability[mode] = {
+                "state": result.get("state", "unknown"),
+                "slots": result.get("slots", []),
+                "booking_url": url,
+            }
+        excursions.append({
+            "name": name,
+            "description_url": description_url,
+            "availability": availability,
+        })
+    return {
+        "checked_at": status_checked_label(statuses, None),
+        "excursions": excursions,
+    }
+
+
+class StatusRequestHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/status":
+            payload = json.dumps(web_status_payload(), ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if path in ("/", "/index.html"):
+            try:
+                payload = STATUS_WEB_FILE.read_bytes()
+            except OSError:
+                self.send_error(500, "Status page is unavailable")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_error(404)
+
+
+def start_status_server() -> None:
+    server = ThreadingHTTPServer(("0.0.0.0", STATUS_WEB_PORT), StatusRequestHandler)
+    thread = threading.Thread(target=server.serve_forever, name="status-web", daemon=True)
+    thread.start()
+    print(f"Страница экскурсий запущена на порту {STATUS_WEB_PORT}.", flush=True)
+
+
 def check_all(state: dict) -> None:
     subscribers = state.get("subscribers", {})
     selected_keys = {key for selections in subscribers.values() for key in selections}
-    if not selected_keys:
-        return
     pages = [
         ((name, mode), url)
         for name, modes in EXCURSIONS.items()
         for mode, url in modes.items()
-        if f"{name}|{mode}" in selected_keys
     ]
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
         results = dict(pool.map(fetch_page, pages))
@@ -516,6 +577,7 @@ def main() -> None:
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
+    start_status_server()
     offset = 0
     last_check = 0.0
     while True:
@@ -526,8 +588,7 @@ def main() -> None:
             time.sleep(3)
         now = datetime.now(MOSCOW)
         poll_seconds = POLL_SECONDS if is_watch_time(now) else QUIET_POLL_SECONDS
-        has_subscriptions = any(state.get("subscribers", {}).values())
-        if has_subscriptions and time.monotonic() - last_check >= poll_seconds:
+        if time.monotonic() - last_check >= poll_seconds:
             check_all(state)
             last_check = time.monotonic()
 

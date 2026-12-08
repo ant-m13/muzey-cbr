@@ -10,6 +10,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY bot.py ./
+COPY web ./web
 
 RUN useradd --system --uid 10001 --no-create-home bot \
     && mkdir -p /data \

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f6f1">
+  <title>Экскурсии · Музей Банка России</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172a22;
+      --muted: #64736a;
+      --green: #17684e;
+      --green-dark: #104c3a;
+      --green-soft: #e8f3ec;
+      --paper: #ffffff;
+      --canvas: #f3f6f1;
+      --line: #e4eae4;
+      --red: #98513f;
+      --red-soft: #f8eeea;
+      --amber: #946419;
+      --amber-soft: #faf3e4;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(ellipse at 12% 0%, #e6efe6 0, transparent 38rem), var(--canvas);
+      color: var(--ink);
+      min-height: 100vh;
+    }
+    .page { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 52px 0 64px; }
+    .topline {
+      display: flex; align-items: center; gap: 10px; color: var(--green);
+      font-size: 12px; font-weight: 750; letter-spacing: .11em; text-transform: uppercase;
+    }
+    .mark { width: 9px; height: 9px; border-radius: 50%; background: #64a47b; box-shadow: 0 0 0 4px #64a47b22; }
+    h1 { margin: 15px 0 8px; font-family: Georgia, "Times New Roman", serif; font-weight: 500; font-size: clamp(36px, 5vw, 56px); letter-spacing: -.035em; }
+    .lead { max-width: 650px; margin: 0; color: var(--muted); font-size: 16px; line-height: 1.55; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin: 28px 0 16px; }
+    .checked { color: var(--muted); font-size: 13px; }
+    .checked strong { color: var(--ink); font-weight: 650; }
+    .refresh {
+      border: 1px solid #cbd9ce; border-radius: 999px; padding: 10px 15px; background: var(--paper);
+      color: var(--green-dark); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+      transition: background .15s ease, transform .15s ease;
+    }
+    .refresh:hover { background: var(--green-soft); transform: translateY(-1px); }
+    .refresh:disabled { cursor: wait; opacity: .65; }
+    .table-shell { overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--paper); box-shadow: 0 18px 55px #203b2810; }
+    table { width: 100%; border-collapse: collapse; }
+    thead { background: #f8faf7; }
+    th { padding: 15px 20px; color: #78867d; font-size: 11px; font-weight: 750; letter-spacing: .09em; text-align: left; text-transform: uppercase; }
+    th:not(:first-child) { width: 25%; }
+    td { padding: 19px 20px; border-top: 1px solid var(--line); vertical-align: top; }
+    tbody tr:first-child td { border-top: 0; }
+    tbody tr:hover { background: #fcfdfb; }
+    .excursion-link { color: var(--ink); font-family: Georgia, "Times New Roman", serif; font-size: 18px; line-height: 1.35; text-decoration: none; }
+    .excursion-link:hover { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+    .status { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+    .badge { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .badge::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
+    .badge.available { color: var(--green-dark); background: var(--green-soft); }
+    .badge.none { color: var(--red); background: var(--red-soft); }
+    .badge.waiting, .badge.error { color: var(--amber); background: var(--amber-soft); }
+    .slots { display: flex; flex-wrap: wrap; gap: 6px; }
+    .slot-link {
+      display: inline-flex; align-items: center; border: 1px solid #d5e6da; border-radius: 8px;
+      padding: 6px 8px; background: #fbfefb; color: var(--green-dark); font-size: 12px;
+      font-weight: 650; text-decoration: none; white-space: nowrap;
+    }
+    .slot-link:hover { border-color: #84b695; background: var(--green-soft); }
+    .footnote { margin: 14px 2px 0; color: #7a877f; font-size: 12px; line-height: 1.5; }
+    .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
+    .error-banner.show { display: block; }
+    @media (max-width: 720px) {
+      .page { width: min(100% - 24px, 560px); padding: 32px 0 42px; }
+      h1 { margin-top: 12px; }
+      .lead { font-size: 14px; }
+      .toolbar { align-items: flex-start; margin-top: 22px; }
+      .table-shell { overflow: visible; border: 0; background: transparent; box-shadow: none; }
+      table, tbody { display: block; }
+      thead { display: none; }
+      tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; margin: 0 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 8px 24px #203b2808; }
+      td { display: block; min-width: 0; padding: 12px; border: 0; }
+      td:first-child { grid-column: 1 / -1; padding: 15px 14px 10px; }
+      td:not(:first-child)::before { display: block; margin-bottom: 8px; color: #7a877f; font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+      td:nth-child(2)::before { content: "Группы"; }
+      td:nth-child(3)::before { content: "Индивидуально"; }
+      .excursion-link { font-size: 17px; }
+      .badge { padding: 5px 8px; font-size: 11px; }
+      .slot-link { font-size: 11px; white-space: normal; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <div class="topline"><span class="mark"></span> Музей Банка России · Нижний Новгород</div>
+    <h1>Экскурсии</h1>
+    <p class="lead">Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
+    <section class="toolbar" aria-live="polite">
+      <div class="checked">Последняя проверка: <strong id="checked-at">Загружаю данные…</strong></div>
+      <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
+    </section>
+    <div class="error-banner" id="error" role="status">Не удалось загрузить статусы. Попробуйте обновить страницу.</div>
+    <div class="table-shell">
+      <table>
+        <thead><tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="footnote">Таблица обновляется автоматически. Доступность мест может измениться до перехода на сайт бронирования.</p>
+  </main>
+  <script>
+    const rows = document.getElementById("rows");
+    const checkedAt = document.getElementById("checked-at");
+    const errorBanner = document.getElementById("error");
+    const refreshButton = document.getElementById("refresh");
+
+    function makeBadge(text, kind) {
+      const badge = document.createElement("span");
+      badge.className = `badge ${kind}`;
+      badge.textContent = text;
+      return badge;
+    }
+
+    function seatLabel(count) {
+      const mod100 = count % 100;
+      const mod10 = count % 10;
+      if (mod100 >= 11 && mod100 <= 14) return `${count} мест`;
+      if (mod10 === 1) return `${count} место`;
+      if (mod10 >= 2 && mod10 <= 4) return `${count} места`;
+      return `${count} мест`;
+    }
+
+    function availabilityCell(result) {
+      const cell = document.createElement("td");
+      const status = document.createElement("div");
+      status.className = "status";
+      if (result.state === "available" && result.slots.length) {
+        status.append(makeBadge("Есть места", "available"));
+        const slots = document.createElement("div");
+        slots.className = "slots";
+        for (const slot of result.slots) {
+          const link = document.createElement("a");
+          link.className = "slot-link";
+          link.href = result.booking_url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = `${slot.date} · ${slot.time} · ${seatLabel(slot.seats)}`;
+          slots.append(link);
+        }
+        status.append(slots);
+      } else if (result.state === "none" || result.state === "available") {
+        status.append(makeBadge("Мест нет", "none"));
+      } else if (result.state === "error") {
+        status.append(makeBadge("Ошибка проверки", "error"));
+      } else {
+        status.append(makeBadge("Ожидает проверки", "waiting"));
+      }
+      cell.append(status);
+      return cell;
+    }
+
+    function render(data) {
+      checkedAt.textContent = data.checked_at;
+      rows.replaceChildren();
+      for (const excursion of data.excursions) {
+        const row = document.createElement("tr");
+        const titleCell = document.createElement("td");
+        const title = document.createElement("a");
+        title.className = "excursion-link";
+        title.href = excursion.description_url;
+        title.target = "_blank";
+        title.rel = "noopener noreferrer";
+        title.textContent = excursion.name;
+        titleCell.append(title);
+        row.append(titleCell, availabilityCell(excursion.availability.group), availabilityCell(excursion.availability.individual));
+        rows.append(row);
+      }
+      errorBanner.classList.remove("show");
+    }
+
+    async function loadStatus() {
+      refreshButton.disabled = true;
+      try {
+        const response = await fetch(`/api/status?ts=${Date.now()}`, { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        render(await response.json());
+      } catch (error) {
+        errorBanner.classList.add("show");
+      } finally {
+        refreshButton.disabled = false;
+      }
+    }
+
+    refreshButton.addEventListener("click", loadStatus);
+    loadStatus();
+    window.setInterval(loadStatus, 30000);
+  </script>
+</body>
+</html>
