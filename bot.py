@@ -296,7 +296,7 @@ def status_cell(result: dict | None, url: str) -> str:
 
 
 def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
-    sections = ["<b>Доступность записи</b> · <i>Москва</i>"]
+    sections = ["<b>Доступность записи</b> · <i>Нижний Новгород</i>"]
     for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
         group_key = f"{name}|group"
         individual_key = f"{name}|individual"
