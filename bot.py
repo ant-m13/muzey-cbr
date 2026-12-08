@@ -19,8 +19,8 @@ from zoneinfo import ZoneInfo
 MOSCOW = ZoneInfo("Europe/Moscow")
 POLL_SECONDS = 30
 QUIET_POLL_SECONDS = 15 * 60
-WATCH_START = (9, 50)
-WATCH_END = (12, 0)
+WATCH_START = (10, 0)
+WATCH_END = (18, 0)
 STATE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "state.json"
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
@@ -305,18 +305,27 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
 
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
-        return "⏳"
+        return "⏳ ещё не проверялось"
+    checked_at = result.get("checked_at", "")
+    if re.fullmatch(r"\d{2}:\d{2}:\d{2}", checked_at):
+        checked_label = f" · проверено в {checked_at[:5]}"
+    else:
+        try:
+            checked_datetime = datetime.strptime(checked_at, "%d.%m.%Y %H:%M:%S")
+            checked_label = f" · проверено {checked_datetime:%d.%m %H:%M:%S}"
+        except ValueError:
+            checked_label = ""
     if result["state"] == "available":
         label = " · ".join(
             f'{slot["date"]} {slot["time"]} · {slot["seats"]}м.'
             for slot in result.get("slots", [])
         )
-        return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
+        return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>{checked_label}'
     if result["state"] == "none":
-        return "—"
+        return f"—{checked_label}"
     if result["state"] == "error":
-        return "⚠️"
-    return "❔"
+        return f"⚠️{checked_label}"
+    return f"❔{checked_label}"
 
 
 def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
@@ -358,7 +367,7 @@ def check_all(state: dict) -> None:
         results = dict(pool.map(fetch_page, pages))
 
     previous = state.setdefault("statuses", {})
-    now = datetime.now(MOSCOW).strftime("%H:%M:%S")
+    now = datetime.now(MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
     changed_keys = set()
     for (name, mode), result in results.items():
         key = f"{name}|{mode}"
