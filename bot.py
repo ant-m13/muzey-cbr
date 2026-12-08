@@ -26,6 +26,7 @@ WATCH_END = (18, 0)
 STATE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "state.json"
 STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
 STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
+STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
 
@@ -119,6 +120,12 @@ def command_keyboard(chat_id: int | str) -> dict:
     }
 
 
+def website_button_markup() -> dict | None:
+    if not STATUS_WEB_URL:
+        return None
+    return {"inline_keyboard": [[{"text": "🌐 Открыть таблицу", "url": STATUS_WEB_URL}]]}
+
+
 def configure_bot_commands() -> None:
     commands = [
         {"command": "start", "description": "Открыть настройки уведомлений"},
@@ -162,6 +169,8 @@ def subscription_keyboard(subscriptions: set[str]) -> dict:
             {"text": f"{index + 1}. Группы {group_mark}", "callback_data": f"t:{index}:g"},
             {"text": f"Индив. {individual_mark}", "callback_data": f"t:{index}:i"},
         ])
+    if STATUS_WEB_URL:
+        rows.append([{"text": "🌐 Открыть таблицу", "url": STATUS_WEB_URL}])
     rows.append([{"text": "Готово", "callback_data": "close"}])
     return {"inline_keyboard": rows}
 
@@ -504,7 +513,12 @@ def check_all(state: dict) -> None:
     for chat_id, selected_list in subscribers.items():
         selected = set(selected_list)
         if selected & changed_keys:
-            send_message(chat_id, status_table(previous, selected), parse_mode="HTML")
+            send_message(
+                chat_id,
+                status_table(previous, selected),
+                parse_mode="HTML",
+                reply_markup=website_button_markup(),
+            )
     save_state(state)
 
 
@@ -554,7 +568,12 @@ def handle_updates(state: dict, offset: int) -> int:
             statuses = state.get("statuses", {})
             selected = set(state.get("subscribers", {}).get(chat_key, []))
             if selected:
-                send_message(chat_id, status_table(statuses, selected), parse_mode="HTML")
+                send_message(
+                    chat_id,
+                    status_table(statuses, selected),
+                    parse_mode="HTML",
+                    reply_markup=website_button_markup(),
+                )
             else:
                 send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
         elif command == "/admin":

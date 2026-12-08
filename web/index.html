@@ -3,61 +3,63 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f3f6f1">
+  <meta name="theme-color" content="#f2f2f2">
   <title>Экскурсии · Музей Банка России</title>
   <style>
     :root {
       color-scheme: light;
-      --ink: #172a22;
-      --muted: #64736a;
-      --green: #17684e;
-      --green-dark: #104c3a;
-      --green-soft: #e8f3ec;
+      --ink: #292929;
+      --muted: #767980;
+      --green: #063e32;
+      --green-dark: #063e32;
+      --green-soft: #e8f3ee;
+      --blue: #1aa9e2;
+      --yellow: #fae84b;
       --paper: #ffffff;
-      --canvas: #f3f6f1;
-      --line: #e4eae4;
-      --red: #98513f;
-      --red-soft: #f8eeea;
-      --amber: #946419;
-      --amber-soft: #faf3e4;
+      --canvas: #f2f2f2;
+      --line: #e3e3e3;
+      --red: #b94a35;
+      --red-soft: #fff0ec;
+      --amber: #755e08;
+      --amber-soft: #fff9d6;
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      background: radial-gradient(ellipse at 12% 0%, #e6efe6 0, transparent 38rem), var(--canvas);
+      background: var(--canvas);
       color: var(--ink);
       min-height: 100vh;
     }
-    .page { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 52px 0 64px; }
+    .page { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 26px 0 44px; }
     .topline {
-      display: flex; align-items: center; gap: 10px; color: var(--green);
-      font-size: 12px; font-weight: 750; letter-spacing: .11em; text-transform: uppercase;
+      display: flex; align-items: center; gap: 8px; color: var(--green);
+      font-size: 10px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase;
     }
-    .mark { width: 9px; height: 9px; border-radius: 50%; background: #64a47b; box-shadow: 0 0 0 4px #64a47b22; }
-    h1 { margin: 15px 0 8px; font-family: Georgia, "Times New Roman", serif; font-weight: 500; font-size: clamp(36px, 5vw, 56px); letter-spacing: -.035em; }
-    .lead { max-width: 650px; margin: 0; color: var(--muted); font-size: 16px; line-height: 1.55; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin: 28px 0 16px; }
+    .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #fae84b55; }
+    h1 { margin: 7px 0 4px; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-weight: 650; font-size: clamp(30px, 3.8vw, 40px); letter-spacing: -.025em; }
+    .lead { max-width: 760px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 10px; }
     .checked { color: var(--muted); font-size: 13px; }
     .checked strong { color: var(--ink); font-weight: 650; }
     .refresh {
-      border: 1px solid #cbd9ce; border-radius: 999px; padding: 10px 15px; background: var(--paper);
-      color: var(--green-dark); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+      border: 1px solid var(--yellow); border-radius: 999px; padding: 9px 14px; background: var(--yellow);
+      color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
       transition: background .15s ease, transform .15s ease;
     }
-    .refresh:hover { background: var(--green-soft); transform: translateY(-1px); }
+    .refresh:hover { background: #f4dc35; border-color: #f4dc35; transform: translateY(-1px); }
     .refresh:disabled { cursor: wait; opacity: .65; }
-    .table-shell { overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--paper); box-shadow: 0 18px 55px #203b2810; }
+    .table-shell { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 12px 36px #2929290d; }
     table { width: 100%; border-collapse: collapse; }
-    thead { background: #f8faf7; }
-    th { padding: 15px 20px; color: #78867d; font-size: 11px; font-weight: 750; letter-spacing: .09em; text-align: left; text-transform: uppercase; }
+    thead { background: #faf7f4; }
+    th { padding: 13px 20px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-align: left; text-transform: uppercase; }
     th:not(:first-child) { width: 25%; }
-    td { padding: 19px 20px; border-top: 1px solid var(--line); vertical-align: top; }
+    td { padding: 15px 20px; border-top: 1px solid var(--line); vertical-align: top; }
     tbody tr:first-child td { border-top: 0; }
-    tbody tr:hover { background: #fcfdfb; }
-    .excursion-link { color: var(--ink); font-family: Georgia, "Times New Roman", serif; font-size: 18px; line-height: 1.35; text-decoration: none; }
-    .excursion-link:hover { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+    tbody tr:hover { background: #fffdf8; }
+    .excursion-link { color: var(--ink); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 15px; font-weight: 550; line-height: 1.4; text-decoration: none; }
+    .excursion-link:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
     .status { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
     .badge { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
     .badge::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
@@ -66,29 +68,29 @@
     .badge.waiting, .badge.error { color: var(--amber); background: var(--amber-soft); }
     .slots { display: flex; flex-wrap: wrap; gap: 6px; }
     .slot-link {
-      display: inline-flex; align-items: center; border: 1px solid #d5e6da; border-radius: 8px;
-      padding: 6px 8px; background: #fbfefb; color: var(--green-dark); font-size: 12px;
+      display: inline-flex; align-items: center; border: 1px solid #bce3f3; border-radius: 8px;
+      padding: 6px 8px; background: #f3fbff; color: #075e83; font-size: 12px;
       font-weight: 650; text-decoration: none; white-space: nowrap;
     }
-    .slot-link:hover { border-color: #84b695; background: var(--green-soft); }
+    .slot-link:hover { border-color: var(--blue); background: #e4f6fd; }
     .footnote { margin: 14px 2px 0; color: #7a877f; font-size: 12px; line-height: 1.5; }
     .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
     .error-banner.show { display: block; }
     @media (max-width: 720px) {
-      .page { width: min(100% - 24px, 560px); padding: 32px 0 42px; }
-      h1 { margin-top: 12px; }
+      .page { width: min(100% - 24px, 560px); padding: 20px 0 36px; }
+      h1 { margin-top: 6px; }
       .lead { font-size: 14px; }
-      .toolbar { align-items: flex-start; margin-top: 22px; }
+      .toolbar { align-items: flex-start; margin-top: 14px; }
       .table-shell { overflow: visible; border: 0; background: transparent; box-shadow: none; }
       table, tbody { display: block; }
       thead { display: none; }
-      tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; margin: 0 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 8px 24px #203b2808; }
+      tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; margin: 0 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 8px 24px #29292908; }
       td { display: block; min-width: 0; padding: 12px; border: 0; }
       td:first-child { grid-column: 1 / -1; padding: 15px 14px 10px; }
       td:not(:first-child)::before { display: block; margin-bottom: 8px; color: #7a877f; font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
       td:nth-child(2)::before { content: "Группы"; }
       td:nth-child(3)::before { content: "Индивидуально"; }
-      .excursion-link { font-size: 17px; }
+      .excursion-link { font-size: 15px; }
       .badge { padding: 5px 8px; font-size: 11px; }
       .slot-link { font-size: 11px; white-space: normal; }
     }
