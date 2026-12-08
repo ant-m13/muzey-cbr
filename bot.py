@@ -135,9 +135,13 @@ def subscription_panel_text(subscriptions: set[str]) -> str:
         summary = "Включены все уведомления"
     else:
         summary = f"Включено: {selected_count} из 12"
-    excursion_list = "\n".join(
-        f"{index + 1}. {html.escape(name)}" for index, name in enumerate(EXCURSIONS)
-    )
+    excursion_list = []
+    for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
+        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
+        excursion_list.append(
+            f'{index}. <a href="{html.escape(description_url, quote=True)}">{html.escape(name)}</a>'
+        )
+    excursion_list = "\n".join(excursion_list)
     return (
         "<b>Настройка уведомлений</b>\n"
         f"{summary}\n\n"
