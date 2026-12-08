@@ -21,7 +21,7 @@ POLL_SECONDS = 30
 QUIET_POLL_SECONDS = 15 * 60
 WATCH_START = (9, 50)
 WATCH_END = (12, 0)
-STATE_FILE = Path(__file__).with_name("state.json")
+STATE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "state.json"
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
 

@@ -1,0 +1,16 @@
+services:
+  bot:
+    build: .
+    container_name: excursions-cbr-nn-bot
+    env_file:
+      - .env
+    environment:
+      BOT_DATA_DIR: /data
+      TZ: Europe/Moscow
+    volumes:
+      - bot_data:/data
+    init: true
+    restart: unless-stopped
+
+volumes:
+  bot_data:

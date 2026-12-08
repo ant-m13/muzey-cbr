@@ -6,7 +6,7 @@
 
 ## Запуск
 
-Нужны Python 3.10+ и токен бота, созданного через [@BotFather](https://t.me/BotFather). Запустите процесс на компьютере или сервере, который будет включён для работы бота.
+Для запуска через Docker на VPS нужны Docker Engine и Docker Compose plugin. Для запуска без Docker нужны Python 3.10+ и токен бота, созданного через [@BotFather](https://t.me/BotFather).
 
 Установите часовой пояс IANA на Windows и задайте токен в PowerShell:
 
@@ -27,29 +27,40 @@ py .\bot.py
 
 Панель администратора показывает только агрегированные числа: пользователей с активными уведомлениями, общее количество выбранных подписок и разбивку по групповой / индивидуальной записи для каждой экскурсии. Список пользователей в панели не раскрывается. Токен не следует публиковать или добавлять в исходный код.
 
-## Развёртывание на VPS с systemd
+## Docker на VPS и ручное обновление из Git
 
-В проекте есть шаблон службы [excursionscbrnn.service.example](deploy/excursionscbrnn.service.example). В примере используются каталог `/opt/ExcursionsCBR_NN_Bot` и системный пользователь `excursionscbrnn`; при другом пути измените `WorkingDirectory`, `ExecStart` и `ReadWritePaths` в unit-файле.
+GitHub Actions не используется. После отправки изменений с компьютера в `main` обновление на VPS запускается вручную.
 
-1. Скопируйте проект в `/opt/ExcursionsCBR_NN_Bot`, создайте системного пользователя и передайте ему каталог проекта.
-2. Создайте виртуальное окружение и установите зависимости:
+Первоначальная настройка:
 
-   ```sh
-   cd /opt/ExcursionsCBR_NN_Bot
-   python3 -m venv .venv
-   .venv/bin/pip install -r requirements.txt
-   ```
+```sh
+git clone https://github.com/ant-m13/museum-excursion-watcher.git /opt/museum-excursion-watcher
+cd /opt/museum-excursion-watcher
+cp .env.example .env
+nano .env
+chmod 600 .env
+bash deploy/manage.sh start
+```
 
-3. Создайте `/etc/excursionscbrnn.env` с `TELEGRAM_BOT_TOKEN` и `TELEGRAM_ADMIN_IDS`. Ограничьте чтение файла владельцем root (`chmod 600`).
-4. Скопируйте unit-файл в `/etc/systemd/system/excursionscbrnn.service`, затем включите автозапуск:
+В `.env` задайте `TELEGRAM_BOT_TOKEN` и `TELEGRAM_ADMIN_IDS`. Установите Docker Engine с Docker Compose plugin до запуска команды `start`.
 
-   ```sh
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now excursionscbrnn
-   sudo systemctl status excursionscbrnn
-   ```
+Для управления можно запустить интерактивное меню:
 
-Служба работает постоянно для приёма команд, а страницы экскурсии проверяет только при наличии активных подписок.
+```sh
+bash deploy/manage.sh
+```
+
+Также доступны команды:
+
+- `bash deploy/manage.sh start` — собрать образ и запустить бота;
+- `bash deploy/manage.sh stop` — остановить контейнер;
+- `bash deploy/manage.sh restart` — перезапустить контейнер без сборки образа;
+- `bash deploy/manage.sh update` — получить fast-forward обновление из `origin/main`, пересобрать образ и запустить контейнер;
+- `bash deploy/manage.sh status` — показать состояние;
+- `bash deploy/manage.sh logs` — смотреть журнал;
+- `bash deploy/manage.sh down` — остановить и удалить контейнер; данные подписок в Docker volume сохраняются.
+
+Рабочий цикл: разработка на компьютере → `git push origin main` → на VPS `cd /opt/museum-excursion-watcher && bash deploy/manage.sh update`. `.env` не входит в Git, а данные подписок сохраняются в Docker volume при пересборке и обновлении контейнера.
 
 ## Как определяется наличие мест
 
