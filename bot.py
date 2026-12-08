@@ -567,7 +567,8 @@ def check_all(state: dict) -> None:
     subscribers = storage.get_subscribers_for_keys(DATABASE_FILE, changed_keys)
     for chat_id, selected_list in subscribers.items():
         selected = set(selected_list)
-        if selected & changed_keys:
+        changed_subscriptions = selected & changed_keys
+        if changed_subscriptions:
             send_message(
                 chat_id,
                 status_table(previous, selected),
