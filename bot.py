@@ -159,18 +159,21 @@ def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
 def admin_panel_text(state: dict) -> str:
     subscribers = state.get("subscribers", {})
     active = {chat_id: set(keys) for chat_id, keys in subscribers.items() if keys}
-    lines = [
+    sections = [
         "<b>Статистика подписок</b>",
-        f"Пользователей с включёнными уведомлениями: {len(active)}",
-        f"Всего включённых подписок: {sum(len(keys) for keys in active.values())}",
-        "",
-        "Экскурсия | Группы | Индивидуальная",
+        f"👤 Активных пользователей: <b>{len(active)}</b>",
+        f"🔔 Выбранных подписок: <b>{sum(len(keys) for keys in active.values())}</b>",
     ]
-    for name in EXCURSIONS:
+    for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
         group_count = sum(f"{name}|group" in keys for keys in active.values())
         individual_count = sum(f"{name}|individual" in keys for keys in active.values())
-        lines.append(f"{html.escape(name)} | {group_count} | {individual_count}")
-    return "\n".join(lines)
+        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
+        title = f'<a href="{html.escape(description_url, quote=True)}"><b>{index}. {html.escape(name)}</b></a>'
+        sections.append(
+            f"{title}\n"
+            f"👥 Групповые: <b>{group_count}</b> · 🧍 Индивидуальные: <b>{individual_count}</b>"
+        )
+    return "\n\n".join(sections)
 
 
 def show_admin_panel(chat_id: int, state: dict) -> None:
