@@ -103,7 +103,7 @@ def send_message(
 def command_keyboard(chat_id: int | str) -> dict:
     rows = [
         [{"text": "/settings"}, {"text": "/status"}],
-        [{"text": "/stop"}, {"text": "/myid"}],
+        [{"text": "/stop"}],
     ]
     if str(chat_id) in ADMIN_IDS:
         rows[1].append({"text": "/admin"})
@@ -121,7 +121,6 @@ def configure_bot_commands() -> None:
         {"command": "settings", "description": "Настроить уведомления"},
         {"command": "status", "description": "Показать доступность и время проверки"},
         {"command": "stop", "description": "Выключить уведомления"},
-        {"command": "myid", "description": "Показать ваш Telegram ID"},
     ]
     telegram("setMyCommands", {"commands": commands})
     admin_commands = commands + [{"command": "admin", "description": "Статистика бота"}]
@@ -490,8 +489,6 @@ def handle_updates(state: dict, offset: int) -> int:
             state.setdefault("subscribers", {}).setdefault(chat_key, [])
             save_state(state)
             show_subscription_panel(chat_id, set(state["subscribers"][chat_key]))
-        elif command == "/myid":
-            send_message(chat_id, f"Ваш Telegram ID: {message.get('from', {}).get('id', 'не найден')}")
         elif command == "/status":
             statuses = state.get("statuses", {})
             selected = set(state.get("subscribers", {}).get(chat_key, []))
