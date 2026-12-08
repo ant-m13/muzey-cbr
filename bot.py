@@ -266,36 +266,57 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
         if normalized_no_slots in normalized_plain:
             return key, {"state": "none", "detail": "Нет доступного времени"}
 
-        seat_counts = re.findall(r"Осталось\s+мест\s*:?\s*(\d+)", plain, re.IGNORECASE)
-        has_calendar = bool(
-            re.search(r"reservation-form__(?:day|time|month)|Выберите дату и\s*время экскурсии", raw, re.I)
-        )
-        if seat_counts or has_calendar:
-            counts = sorted({int(value) for value in seat_counts})
-            detail = "Доступно расписание"
-            if counts:
-                detail += "; мест по слотам: " + ", ".join(map(str, counts))
-            return key, {"state": "available", "detail": detail}
+        schedule_match = re.search(r':schedule="(.*?)"(?=\s+:[\w-]+=)', raw, re.DOTALL)
+        if schedule_match:
+            schedule = json.loads(html.unescape(schedule_match.group(1)))
+            slots = []
+            for month in schedule:
+                for week in month.get("weeks", []):
+                    for day in week.get("days", []):
+                        for slot in day.get("times", []):
+                            seats = int(slot.get("seats") or 0)
+                            if seats > 0 and slot.get("disabledSeats") is not True:
+                                date = datetime.fromtimestamp(slot["dateTS"], MOSCOW)
+                                slots.append({
+                                    "date": date.strftime("%d.%m.%Y"),
+                                    "time": slot.get("time", ""),
+                                    "seats": seats,
+                                })
+            if slots:
+                return key, {"state": "available", "slots": slots}
+            return key, {"state": "none", "detail": "Нет доступного времени"}
 
+        if "<reservation-form" in raw and ":excursion=" in raw:
+            return key, {"state": "none", "detail": "Нет доступного времени"}
         if response.getcode() == 200 and "museum.cbr.ru" in response.url:
             return key, {"state": "unknown", "detail": "Формат статуса пока не распознан"}
         return key, {"state": "error", "detail": f"Неожиданный ответ HTTP {response.getcode()}"}
-    except (OSError, urllib.error.URLError, TimeoutError) as error:
+    except (
+        OSError,
+        urllib.error.URLError,
+        TimeoutError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as error:
         return key, {"state": "error", "detail": f"Ошибка запроса: {error}"}
 
 
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
-        return "⏳ Ожидаю проверку"
+        return "⏳"
     if result["state"] == "available":
-        counts = re.search(r"мест по слотам: (.+)$", result["detail"])
-        label = "✅ Есть" + (f" · мест на слотах: {counts.group(1)}" if counts else "")
+        label = " · ".join(
+            f'{slot["date"]} {slot["time"]} · {slot["seats"]}м.'
+            for slot in result.get("slots", [])
+        )
         return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
     if result["state"] == "none":
-        return "⛔ Мест нет"
+        return "—"
     if result["state"] == "error":
-        return "⚠️ Ошибка проверки"
-    return "❔ Статус не распознан"
+        return "⚠️"
+    return "❔"
 
 
 def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
@@ -309,12 +330,16 @@ def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
             continue
         description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
         title = f'<a href="{html.escape(description_url, quote=True)}"><b>{index}. {html.escape(name)}</b></a>'
-        section = [title]
+        group_status = status_cell(statuses.get(group_key), modes["group"]) if show_group else None
+        individual_status = (
+            status_cell(statuses.get(individual_key), modes["individual"]) if show_individual else None
+        )
+        booking = []
         if show_group:
-            section.append(f"👥 Группы: {status_cell(statuses.get(group_key), modes['group'])}")
+            booking.append(f"👥 {group_status}")
         if show_individual:
-            section.append(f"🧍 Индивидуальная: {status_cell(statuses.get(individual_key), modes['individual'])}")
-        sections.append("\n".join(section))
+            booking.append(f"🧍 {individual_status}")
+        sections.append(f"{title}\n{' | '.join(booking)}")
     return "\n\n".join(sections)
 
 
@@ -337,9 +362,11 @@ def check_all(state: dict) -> None:
     changed_keys = set()
     for (name, mode), result in results.items():
         key = f"{name}|{mode}"
-        old = previous.get(key, {}).get("state")
+        old_result = previous.get(key, {})
+        old = old_result.get("state")
         current = result["state"]
-        if current != old:
+        availability_changed = current == "available" and result.get("slots") != old_result.get("slots")
+        if current != old or availability_changed:
             changed_keys.add(key)
         previous[key] = {**result, "checked_at": now}
     for chat_id, selected_list in subscribers.items():

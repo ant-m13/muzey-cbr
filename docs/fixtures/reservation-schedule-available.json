@@ -1,0 +1,36 @@
+{
+  "excursion": {
+    "id": "898",
+    "name": "История русских денег: от&nbsp;монет до&nbsp;пластиковых карт",
+    "duration": "70 минут",
+    "audience": [
+      "5-8 классы"
+    ],
+    "linkExcursion": "/excursions/istoriya-russkikh-deneg-ot-monet-do-plastikovykh-kart/",
+    "haveGroup": true,
+    "haveIndividual": true
+  },
+  "reservation_type": "group",
+  "month": {
+    "id": "12",
+    "month": "Декабрь"
+  },
+  "week": {
+    "titleDays": "07.12 - 13.12"
+  },
+  "day": {
+    "date": "08 декабря",
+    "dateTS": 1796677200,
+    "disabledAll": true,
+    "times": [
+      {
+        "id": 1350290,
+        "code": "135029_14:00_0",
+        "time": "14:00",
+        "seats": 1,
+        "disabledSeats": null,
+        "dateTS": 1796677200
+      }
+    ]
+  }
+}
