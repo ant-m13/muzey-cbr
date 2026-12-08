@@ -17,7 +17,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from catalog import fetch_catalog, write_catalog
 import storage
 
 
@@ -31,7 +30,6 @@ STATE_FILE = BOT_DATA_DIR / "state.json"
 DATABASE_FILE = BOT_DATA_DIR / "bot.sqlite3"
 STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
 STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
-CATALOG_CACHE_FILE = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent)) / "catalog.json"
 CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -65,18 +63,16 @@ EXCURSIONS = {
 }
 
 NO_SLOTS = "К сожалению, нет доступного времени для записи в этом месяце"
-CATALOG_REFRESH_SECONDS = 24 * 60 * 60
 CATALOG_LOCK = threading.Lock()
 
 
 def load_catalog_snapshot() -> dict:
-    for path in (CATALOG_CACHE_FILE, CATALOG_BUNDLED_FILE):
-        try:
-            catalog = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if isinstance(catalog.get("cities"), list) and catalog["cities"]:
-            return catalog
+    try:
+        catalog = json.loads(CATALOG_BUNDLED_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"updated_at": "", "cities": []}
+    if isinstance(catalog.get("cities"), list) and catalog["cities"]:
+        return catalog
     return {"updated_at": "", "cities": []}
 
 
@@ -547,25 +543,6 @@ def start_status_server() -> None:
     print(f"Страница экскурсий запущена на порту {STATUS_WEB_PORT}.", flush=True)
 
 
-def refresh_catalog_loop() -> None:
-    global CATALOG
-    while True:
-        try:
-            catalog = fetch_catalog()
-            write_catalog(CATALOG_CACHE_FILE, catalog)
-            with CATALOG_LOCK:
-                CATALOG = catalog
-            excursion_count = sum(city["excursion_count"] for city in catalog["cities"])
-            print(
-                f"Каталог музея обновлён: {len(catalog['cities'])} городов, "
-                f"{excursion_count} экскурсий ({catalog['updated_at']}).",
-                flush=True,
-            )
-        except Exception as error:
-            print(f"Не удалось обновить каталог музея; используется последний сохранённый: {error}", flush=True)
-        time.sleep(CATALOG_REFRESH_SECONDS)
-
-
 def check_all(state: dict) -> None:
     pages = [
         ((name, mode), url)
@@ -691,7 +668,6 @@ def main() -> None:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
     start_status_server()
-    threading.Thread(target=refresh_catalog_loop, name="catalog-refresh", daemon=True).start()
     offset = 0
     last_check = 0.0
     while True:
