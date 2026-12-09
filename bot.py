@@ -617,7 +617,8 @@ def valid_excursion_payload(value: str | None) -> bool:
 def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
     if not isinstance(schedule, list):
         return "unknown", [], "Структура расписания должна быть списком месяцев"
-    slots = []
+    slots_by_key = {}
+    now = datetime.now(MOSCOW)
     for month in schedule:
         if not isinstance(month, dict) or not isinstance(month.get("weeks"), list):
             return "unknown", [], "В расписании отсутствует список недель"
@@ -646,11 +647,21 @@ def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
                         date = datetime.fromtimestamp(float(slot["dateTS"]), MOSCOW)
                     except (OSError, OverflowError, TypeError, ValueError):
                         return "unknown", [], "Некорректная дата сеанса в расписании"
-                    slots.append({
+                    session_time = slot["time"].strip()
+                    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", session_time):
+                        return "unknown", [], "Некорректное время сеанса в расписании"
+                    session_datetime = datetime.combine(
+                        date.date(), datetime.strptime(session_time, "%H:%M").time(), tzinfo=MOSCOW
+                    )
+                    if session_datetime <= now:
+                        continue
+                    parsed_slot = {
                         "date": date.strftime("%d.%m.%Y"),
-                        "time": slot["time"],
+                        "time": session_time,
                         "seats": seats,
-                    })
+                    }
+                    slots_by_key[(session_datetime, session_time)] = parsed_slot
+    slots = [slots_by_key[key] for key in sorted(slots_by_key)]
     if slots:
         return "available", slots, ""
     return "none", [], "Нет доступного времени"
