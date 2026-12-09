@@ -390,7 +390,7 @@ def subscription_keyboard(subscriptions: set[str], monitoring_errors_enabled: bo
         rows.append([{"text": "🌐 Открыть таблицу", "url": available_page_url()}])
     rows.append([{
         "text": "Сбои мониторинга: " + ("включены" if monitoring_errors_enabled else "выключены"),
-        "callback_data": "monitoring-errors:toggle",
+        "callback_data": "monitoring-errors:" + ("off" if monitoring_errors_enabled else "on"),
     }])
     rows.append([{"text": "Выключить все уведомления", "callback_data": "p:none"}])
     rows.append([{"text": "Готово", "callback_data": "close"}])
@@ -540,9 +540,14 @@ def handle_callback(state: dict, callback: dict) -> None:
         return
 
     data = callback.get("data", "")
-    if data == "monitoring-errors:toggle":
+    if data.startswith("monitoring-errors:"):
         storage.ensure_user(DATABASE_FILE, chat_id)
-        enabled = not storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
+        requested_state = data.partition(":")[2]
+        enabled = (
+            requested_state == "on"
+            if requested_state in ("on", "off")
+            else not storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
+        )
         storage.set_monitoring_error_notifications(DATABASE_FILE, chat_id, enabled)
         telegram("answerCallbackQuery", {
             "callback_query_id": callback["id"],
@@ -1724,6 +1729,10 @@ def handle_updates(state: dict, offset: int) -> int:
             storage.mark_update_processed(DATABASE_FILE, update_id)
         except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
             print(f"Ошибка обработки обновления Telegram {update_id}: {error}", flush=True)
+            if isinstance(error, TelegramAPIError) and error.error_code in (400, 403):
+                storage.mark_update_processed(DATABASE_FILE, update_id)
+                offset = max(offset, update_id + 1)
+                continue
             if isinstance(error, TelegramAPIError) and error.error_code == 429 and error.retry_after:
                 time.sleep(error.retry_after)
             elif isinstance(error, TelegramAPIError) and error.error_code >= 500:
