@@ -690,7 +690,7 @@ def authenticate_miniapp_init_data(init_data: str) -> str:
     data_check_string = "\n".join(
         f"{key}={value}"
         for key, value in sorted(fields.items())
-        if key not in ("hash", "signature")
+        if key != "hash"
     )
     secret_key = hmac.new(b"WebAppData", TOKEN.encode("utf-8"), hashlib.sha256).digest()
     expected_hash = hmac.new(
