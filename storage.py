@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 
 def _connect(database_path: Path) -> sqlite3.Connection:
@@ -93,6 +93,26 @@ def initialize_database(
         )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS subscriptions_by_mode ON subscriptions(excursion_key, mode)"
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS notification_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processing', 'sent')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                available_at REAL NOT NULL DEFAULT 0,
+                lease_until REAL NOT NULL DEFAULT 0,
+                last_error TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                sent_at TEXT NOT NULL DEFAULT '',
+                UNIQUE(event_id, chat_id)
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS notification_outbox_ready "
+            "ON notification_outbox(state, available_at, lease_until, id)"
         )
 
         imported = connection.execute(
@@ -385,3 +405,99 @@ def save_statuses(database_path: Path, statuses: dict) -> None:
                     str(payload.get("checked_at", "")),
                 ),
             )
+
+
+def save_status_and_enqueue(
+    database_path: Path,
+    status_key: str,
+    payload: dict,
+    event_id: str | None,
+    changed_keys: set[str],
+    message_factory,
+) -> None:
+    excursion_key, separator, mode = str(status_key).rpartition("|")
+    if not separator or not excursion_key or mode not in ("group", "individual"):
+        raise ValueError(f"Invalid status key: {status_key}")
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """INSERT INTO statuses(excursion_key, mode, payload_json, checked_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(excursion_key, mode) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                checked_at = excluded.checked_at""",
+            (excursion_key, mode, json.dumps(payload, ensure_ascii=False), str(payload.get("checked_at", ""))),
+        )
+        if not event_id:
+            return
+        parsed_keys = []
+        for selection in changed_keys:
+            key, key_separator, key_mode = selection.rpartition("|")
+            if key_separator and key and key_mode in ("group", "individual"):
+                parsed_keys.append((key, key_mode))
+        if not parsed_keys:
+            return
+        subscribers: dict[str, set[str]] = {}
+        for offset in range(0, len(parsed_keys), 300):
+            chunk = parsed_keys[offset:offset + 300]
+            conditions = " OR ".join("(excursion_key = ? AND mode = ?)" for _ in chunk)
+            parameters = [value for pair in chunk for value in pair]
+            rows = connection.execute(
+                f"SELECT chat_id, excursion_key, mode FROM subscriptions WHERE {conditions}",
+                parameters,
+            ).fetchall()
+            for row in rows:
+                subscribers.setdefault(row["chat_id"], set()).add(
+                    f"{row['excursion_key']}|{row['mode']}"
+                )
+        for chat_id, selections in subscribers.items():
+            message = message_factory(chat_id, selections)
+            connection.execute(
+                """INSERT OR IGNORE INTO notification_outbox
+                (event_id, chat_id, payload_json, created_at)
+                VALUES (?, ?, ?, ?)""",
+                (event_id, chat_id, json.dumps(message, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+            )
+
+
+def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
+    with _connection(database_path) as connection, _transaction(connection):
+        row = connection.execute(
+            """SELECT id, chat_id, payload_json, attempts FROM notification_outbox
+            WHERE (state = 'pending' AND available_at <= ?)
+                OR (state = 'processing' AND lease_until <= ?)
+            ORDER BY id LIMIT 1""",
+            (now, now),
+        ).fetchone()
+        if row is None:
+            return None
+        connection.execute(
+            """UPDATE notification_outbox SET state = 'processing', attempts = attempts + 1,
+                lease_until = ? WHERE id = ?""",
+            (now + lease_seconds, row["id"]),
+        )
+        return {
+            "id": row["id"],
+            "chat_id": row["chat_id"],
+            "payload": json.loads(row["payload_json"]),
+            "attempts": row["attempts"] + 1,
+        }
+
+
+def finish_notification(database_path: Path, notification_id: int) -> None:
+    sent_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """UPDATE notification_outbox SET state = 'sent', sent_at = ?, lease_until = 0,
+                last_error = '' WHERE id = ?""",
+            (sent_at, notification_id),
+        )
+
+
+def retry_notification(database_path: Path, notification_id: int, attempts: int, error: str) -> None:
+    delay = min(3600, 5 * (2 ** min(max(attempts - 1, 0), 9)))
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """UPDATE notification_outbox SET state = 'pending', available_at = ?, lease_until = 0,
+                last_error = ? WHERE id = ?""",
+            (datetime.now(timezone.utc).timestamp() + delay, error[:1000], notification_id),
+        )

@@ -972,26 +972,38 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
             or availability_changed
             or (not was_checked and result["state"] == "available")
         )
+        event_id = None
+        changed_keys = set(route["subscription_keys"])
+        if changed:
+            event_source = json.dumps(
+                [route["status_key"], payload["checked_epoch"], result["state"], result.get("slots")],
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            event_id = hashlib.sha256(event_source.encode("utf-8")).hexdigest()
+
         with STATUS_LOCK:
+            updated_statuses = {**statuses, route["status_key"]: payload}
+
+            def create_message(chat_id: str, selected: set[str]) -> dict:
+                changed_subscriptions = selected & changed_keys
+                return {
+                    "method": "sendRichMessage",
+                    "chat_id": chat_id,
+                    "message": status_table(updated_statuses, selected, changed_subscriptions),
+                }
+
+            storage.save_status_and_enqueue(
+                DATABASE_FILE,
+                route["status_key"],
+                payload,
+                event_id,
+                changed_keys,
+                create_message,
+            )
             statuses[route["status_key"]] = payload
-        storage.save_statuses(DATABASE_FILE, {route["status_key"]: payload})
         with SITE_CHECK_LOCK:
             SITE_LAST_CHECKED[url] = time.monotonic()
-        if changed:
-            changed_keys = set(route["subscription_keys"])
-            subscribers = storage.get_subscribers_for_keys(DATABASE_FILE, changed_keys)
-            for chat_id, selected_list in subscribers.items():
-                selected = set(selected_list)
-                changed_subscriptions = selected & changed_keys
-                if not changed_subscriptions:
-                    continue
-                try:
-                    send_rich_message(
-                        chat_id,
-                        status_table(statuses, selected, changed_subscriptions),
-                    )
-                except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
-                    print(f"Не удалось отправить уведомление пользователю {chat_id}: {error}", flush=True)
         return result["state"]
     except Exception as error:
         print(f"Не удалось обновить страницу записи {url}: {error}", flush=True)
@@ -999,6 +1011,39 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
     finally:
         with SITE_CHECK_LOCK:
             SITE_IN_PROGRESS.discard(url)
+
+
+def notification_outbox_loop() -> None:
+    while True:
+        notification = None
+        try:
+            notification = storage.claim_notification(DATABASE_FILE, time.time())
+            if notification is None:
+                time.sleep(1)
+                continue
+            message = notification["payload"]
+            send_rich_message(message["chat_id"], message["message"])
+            storage.finish_notification(DATABASE_FILE, notification["id"])
+        except Exception as error:
+            if notification is not None:
+                try:
+                    storage.retry_notification(
+                        DATABASE_FILE,
+                        notification["id"],
+                        notification["attempts"],
+                        str(error),
+                    )
+                    print(
+                        f"Не удалось отправить уведомление пользователю {notification['chat_id']}; "
+                        f"повтор запланирован: {error}",
+                        flush=True,
+                    )
+                except Exception as retry_error:
+                    print(f"Не удалось запланировать повтор доставки: {retry_error}", flush=True)
+                    time.sleep(3)
+            else:
+                print(f"Ошибка обработчика очереди уведомлений: {error}", flush=True)
+                time.sleep(3)
 
 
 def _run_full_site_scan(routes: list[dict], state: dict, minimum_age_seconds: float) -> None:
@@ -1172,6 +1217,11 @@ def main() -> None:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
     start_status_server()
+    threading.Thread(
+        target=notification_outbox_loop,
+        name="notification-outbox",
+        daemon=True,
+    ).start()
     threading.Thread(
         target=site_availability_loop,
         args=(state,),
