@@ -242,6 +242,29 @@ def get_all_subscription_keys(database_path: Path) -> set[str]:
     return {f"{row['excursion_key']}|{row['mode']}" for row in rows}
 
 
+def remap_subscription_keys(database_path: Path, key_mapping: dict[str, str]) -> int:
+    migrated = 0
+    with _connection(database_path) as connection, _transaction(connection):
+        for old_key, new_key in key_mapping.items():
+            if not old_key or not new_key or old_key == new_key:
+                continue
+            cursor = connection.execute(
+                """INSERT OR IGNORE INTO subscriptions(chat_id, excursion_key, mode, created_at)
+                SELECT chat_id, ?, mode, created_at FROM subscriptions WHERE excursion_key = ?""",
+                (new_key, old_key),
+            )
+            migrated += cursor.rowcount
+            connection.execute(
+                "DELETE FROM subscriptions WHERE excursion_key = ?",
+                (old_key,),
+            )
+        connection.execute(
+            "INSERT INTO metadata(key, value) VALUES ('catalog_subscription_keys', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+    return migrated
+
+
 def get_subscription_statistics(database_path: Path) -> dict:
     with _connection(database_path) as connection, _read_transaction(connection):
         totals = connection.execute(

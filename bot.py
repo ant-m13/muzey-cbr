@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
+import hmac
 import html
 import json
 import os
@@ -23,7 +24,6 @@ import storage
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 POLL_SECONDS = 30
-QUIET_POLL_SECONDS = 15 * 60
 SITE_REFRESH_SECONDS = 15 * 60
 WATCH_START = (10, 0)
 WATCH_END = (18, 0)
@@ -32,11 +32,13 @@ STATE_FILE = BOT_DATA_DIR / "state.json"
 DATABASE_FILE = BOT_DATA_DIR / "bot.sqlite3"
 STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
 STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
+SETTINGS_WEB_FILE = Path(__file__).parent / "web" / "settings.html"
 CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
 
+# Used only to migrate existing Nizhny Novgorod subscription keys.
 EXCURSIONS = {
     "Занимательные истории из жизни денег": {
         "individual": "https://museum.cbr.ru/excursions/zanimatelnye-istorii-iz-zhizni-deneg_nizhniy_novgorod/reservation-individual/",
@@ -67,6 +69,7 @@ EXCURSIONS = {
 NO_SLOTS = "К сожалению, нет доступного времени для записи в этом месяце"
 CATALOG_LOCK = threading.Lock()
 SITE_CHECK_LOCK = threading.Lock()
+STATUS_LOCK = threading.Lock()
 SITE_IN_PROGRESS: set[str] = set()
 SITE_LAST_CHECKED: dict[str, float] = {}
 
@@ -84,43 +87,111 @@ def load_catalog_snapshot() -> dict:
 CATALOG = load_catalog_snapshot()
 
 
+def catalog_excursion_key(city: dict, excursion: dict) -> str:
+    city_code = str(city.get("code") or "unknown")
+    excursion_id = str(excursion.get("id") or "")
+    if not excursion_id:
+        excursion_id = hashlib.sha256(
+            f"{excursion.get('name', '')}\n{excursion.get('description_url', '')}".encode("utf-8")
+        ).hexdigest()[:20]
+    return f"catalog:{city_code}:{excursion_id}"
+
+
+def valid_reservation_url(url: str, mode: str) -> bool:
+    if mode not in ("group", "individual") or not url:
+        return False
+    parsed_url = urllib.parse.urlsplit(url)
+    return (
+        parsed_url.scheme == "https"
+        and parsed_url.netloc == "museum.cbr.ru"
+        and re.search(rf"/reservation-{mode}/?$", parsed_url.path) is not None
+    )
+
+
+def catalog_excursion_entries(catalog: dict | None = None) -> list[dict]:
+    if catalog is None:
+        with CATALOG_LOCK:
+            catalog = CATALOG
+    entries = []
+    for city in catalog.get("cities", []):
+        for excursion in city.get("excursions", []):
+            reservation_urls = {
+                mode: url
+                for mode, url in (excursion.get("reservation_urls") or {}).items()
+                if valid_reservation_url(url, mode)
+            }
+            entries.append({
+                "key": catalog_excursion_key(city, excursion),
+                "city_code": str(city.get("code") or ""),
+                "city_name": str(city.get("name") or ""),
+                "city_suspended": bool(city.get("suspended")),
+                "id": str(excursion.get("id") or ""),
+                "name": str(excursion.get("name") or "Без названия"),
+                "description_url": str(excursion.get("description_url") or ""),
+                "target_audience": excursion.get("target_audience") or [],
+                "duration": str(excursion.get("duration") or ""),
+                "reservation_urls": reservation_urls,
+            })
+    return entries
+
+
+def subscription_key(excursion_key: str, mode: str) -> str:
+    return f"{excursion_key}|{mode}"
+
+
+def legacy_subscription_key_mapping() -> dict[str, str]:
+    entries = catalog_excursion_entries()
+    mapping = {}
+    for legacy_name, modes in EXCURSIONS.items():
+        match = next(
+            (
+                entry
+                for entry in entries
+                if all(entry["reservation_urls"].get(mode) == url for mode, url in modes.items())
+            ),
+            None,
+        )
+        if match is None:
+            match = next(
+                (
+                    entry
+                    for entry in entries
+                    if entry["city_code"] == "nizhniy-novgorod" and entry["name"] == legacy_name
+                ),
+                None,
+            )
+        if match:
+            mapping[legacy_name] = match["key"]
+    return mapping
+
+
 def site_status_key(url: str, mode: str) -> str:
     route_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
     return f"site:{route_hash}|{mode}"
 
 
 def catalog_booking_routes(catalog: dict | None = None) -> list[dict]:
-    if catalog is None:
-        with CATALOG_LOCK:
-            catalog = CATALOG
     routes = {}
-    for city in catalog.get("cities", []):
-        if city.get("suspended"):
+    for entry in catalog_excursion_entries(catalog):
+        if entry["city_suspended"]:
             continue
-        for excursion in city.get("excursions", []):
-            for mode, url in (excursion.get("reservation_urls") or {}).items():
-                if mode not in ("group", "individual") or not url:
-                    continue
-                parsed_url = urllib.parse.urlsplit(url)
-                if parsed_url.scheme != "https" or parsed_url.netloc != "museum.cbr.ru":
-                    continue
-                if not re.search(rf"/reservation-{mode}/?$", parsed_url.path):
-                    continue
-                routes.setdefault(url, {
-                    "url": url,
-                    "mode": mode,
-                    "status_key": site_status_key(url, mode),
-                })
+        for mode, url in entry["reservation_urls"].items():
+            route = routes.setdefault(url, {
+                "url": url,
+                "mode": mode,
+                "status_key": site_status_key(url, mode),
+                "subscription_keys": set(),
+            })
+            route["subscription_keys"].add(subscription_key(entry["key"], mode))
     return list(routes.values())
 
 
 def selected_bot_urls() -> set[str]:
     subscriptions = storage.get_all_subscription_keys(DATABASE_FILE)
     return {
-        url
-        for name, modes in EXCURSIONS.items()
-        for mode, url in modes.items()
-        if f"{name}|{mode}" in subscriptions
+        route["url"]
+        for route in catalog_booking_routes()
+        if route["subscription_keys"] & subscriptions
     }
 
 
@@ -191,6 +262,15 @@ def available_page_url() -> str:
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
+def settings_web_url() -> str:
+    parts = urllib.parse.urlsplit(STATUS_WEB_URL)
+    return urllib.parse.urlunsplit(parts._replace(
+        path=f"{parts.path.rstrip('/')}/settings",
+        query="",
+        fragment="",
+    ))
+
+
 def configure_bot_commands() -> None:
     commands = [
         {"command": "start", "description": "Открыть настройки уведомлений"},
@@ -213,56 +293,51 @@ def configure_bot_commands() -> None:
 
 
 def subscription_keyboard(subscriptions: set[str]) -> dict:
-    all_keys = {f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes}
-    group_keys = {f"{name}|group" for name in EXCURSIONS}
-    individual_keys = {f"{name}|individual" for name in EXCURSIONS}
-    rows = [
-        [
-            {"text": f"{'✅ ' if all_keys.issubset(subscriptions) else ''}Все 12", "callback_data": "p:all"},
-            {"text": f"{'✅ ' if group_keys.issubset(subscriptions) else ''}Только группы", "callback_data": "p:group"},
-        ],
-        [
-            {"text": f"{'✅ ' if individual_keys.issubset(subscriptions) else ''}Только индивидуальные", "callback_data": "p:individual"},
-            {"text": "Выключить все", "callback_data": "p:none"},
-        ],
-    ]
-    for index, name in enumerate(EXCURSIONS):
-        group_key = f"{name}|group"
-        individual_key = f"{name}|individual"
-        group_mark = "✅" if group_key in subscriptions else "▫️"
-        individual_mark = "✅" if individual_key in subscriptions else "▫️"
-        rows.append([
-            {"text": f"{index + 1}. Группы {group_mark}", "callback_data": f"t:{index}:g"},
-            {"text": f"Индив. {individual_mark}", "callback_data": f"t:{index}:i"},
-        ])
+    rows = []
+    if STATUS_WEB_URL:
+        rows.append([{
+            "text": "⚙️ Настроить уведомления",
+            "web_app": {"url": settings_web_url()},
+        }])
     if STATUS_WEB_URL:
         rows.append([{"text": "🌐 Открыть таблицу", "url": available_page_url()}])
+    rows.append([{"text": "Выключить все уведомления", "callback_data": "p:none"}])
     rows.append([{"text": "Готово", "callback_data": "close"}])
     return {"inline_keyboard": rows}
 
 
 def subscription_panel_text(subscriptions: set[str]) -> str:
-    selected_count = len(subscriptions)
-    if selected_count == 0:
-        summary = "Уведомления выключены"
-    elif selected_count == 12:
-        summary = "Включены все уведомления"
+    entries = catalog_excursion_entries()
+    valid_subscriptions = {
+        subscription_key(entry["key"], mode)
+        for entry in entries
+        for mode in entry["reservation_urls"]
+    }
+    subscriptions = subscriptions & valid_subscriptions
+    selected_entries = {
+        entry["key"]
+        for entry in entries
+        if any(subscription_key(entry["key"], mode) in subscriptions for mode in entry["reservation_urls"])
+    }
+    selected_cities = {
+        entry["city_code"]
+        for entry in entries
+        if entry["key"] in selected_entries
+    }
+    if not subscriptions:
+        summary = "Оповещения выключены"
     else:
-        summary = f"Включено: {selected_count} из 12"
-    excursion_list = []
-    for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
-        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
-        excursion_list.append(
-            f'{index}. <a href="{html.escape(description_url, quote=True)}">{html.escape(name)}</a>'
+        summary = (
+            f"Выбрано экскурсий: <b>{len(selected_entries)}</b> · "
+            f"городов: <b>{len(selected_cities)}</b> · типов записи: <b>{len(subscriptions)}</b>"
         )
-    excursion_list = "\n".join(excursion_list)
-    return (
-        "<b>Настройка уведомлений</b>\n"
-        f"{summary}\n\n"
-        f"{excursion_list}\n\n"
-        "Переключатели ниже: для каждой экскурсии отдельно включаются групповые и индивидуальные уведомления. "
-        "Выбор сохраняется сразу."
+    instructions = (
+        "Нажмите «Настроить уведомления», чтобы выбрать город, экскурсии и тип записи. "
+        "Подписки на разные города сохраняются одновременно."
+        if STATUS_WEB_URL
+        else "Настройка мини-приложения появится после задания STATUS_WEB_URL."
     )
+    return f"<b>Настройки уведомлений</b>\n{summary}\n\n{instructions}"
 
 
 def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
@@ -281,15 +356,29 @@ def admin_panel_text() -> str:
         f"👤 Активных пользователей: <b>{stats['active_users']}</b>",
         f"🔔 Выбранных подписок: <b>{stats['subscription_count']}</b>",
     ]
-    for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
-        group_count = stats["by_excursion_mode"].get((name, "group"), 0)
-        individual_count = stats["by_excursion_mode"].get((name, "individual"), 0)
-        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
-        title = f'<a href="{html.escape(description_url, quote=True)}"><b>{index}. {html.escape(name)}</b></a>'
+    by_city = {}
+    for entry in catalog_excursion_entries():
+        group_count = stats["by_excursion_mode"].get((entry["key"], "group"), 0)
+        individual_count = stats["by_excursion_mode"].get((entry["key"], "individual"), 0)
+        if not group_count and not individual_count:
+            continue
+        city = by_city.setdefault(entry["city_code"], {
+            "name": entry["city_name"],
+            "excursions": set(),
+            "group": 0,
+            "individual": 0,
+        })
+        city["excursions"].add(entry["key"])
+        city["group"] += group_count
+        city["individual"] += individual_count
+    sections.append(f"🏙 Городов с подписками: <b>{len(by_city)}</b>")
+    for city in sorted(by_city.values(), key=lambda item: item["name"].casefold()):
         sections.append(
-            f"{title}\n"
-            f"👥 Групповые: <b>{group_count}</b> · 🧍 Индивидуальные: <b>{individual_count}</b>"
+            f"<b>{html.escape(city['name'])}</b> · экскурсий: {len(city['excursions'])}\n"
+            f"👥 Группы: <b>{city['group']}</b> · 🧍 Индивидуально: <b>{city['individual']}</b>"
         )
+    if not by_city:
+        sections.append("Подписок пока нет.")
     return "\n\n".join(sections)
 
 
@@ -333,32 +422,29 @@ def handle_callback(state: dict, callback: dict) -> None:
         })
         return
 
-    storage.ensure_user(DATABASE_FILE, chat_id)
-    subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_id)
     data = callback.get("data", "")
-    if data == "p:all":
-        subscriptions = {f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes}
-        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, subscriptions)
-    elif data == "p:group":
-        subscriptions = {f"{name}|group" for name in EXCURSIONS}
-        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, subscriptions)
-    elif data == "p:individual":
-        subscriptions = {f"{name}|individual" for name in EXCURSIONS}
-        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, subscriptions)
-    elif data == "p:none":
-        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, set())
-    elif data.startswith("t:"):
-        _, index, short_mode = data.split(":")
-        name = list(EXCURSIONS)[int(index)]
-        key = f"{name}|{'group' if short_mode == 'g' else 'individual'}"
-        subscriptions = storage.toggle_subscription(DATABASE_FILE, chat_id, key)
-    elif data == "close":
+    if data == "close":
         telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
         telegram("editMessageText", {
             "chat_id": chat_id,
             "message_id": message["message_id"],
             "text": "Настройки сохранены. Изменить их можно командой /settings.",
         })
+        return
+    if data in ("p:all", "p:group", "p:individual") or data.startswith("t:"):
+        telegram("answerCallbackQuery", {
+            "callback_query_id": callback["id"],
+            "text": "Настройки обновились. Откройте /settings заново.",
+            "show_alert": True,
+        })
+        return
+
+    storage.ensure_user(DATABASE_FILE, chat_id)
+    subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_id)
+    if data == "p:none":
+        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, set())
+    else:
+        telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Неизвестная команда."})
         return
 
     telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
@@ -458,11 +544,12 @@ def seat_word(count: int) -> str:
 
 
 def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
-    keys = list(subscriptions) if subscriptions is not None else [
-        f"{name}|{mode}"
-        for name, modes in EXCURSIONS.items()
-        for mode in modes
-    ]
+    keys = {
+        site_status_key(url, mode)
+        for entry in catalog_excursion_entries()
+        for mode, url in entry["reservation_urls"].items()
+        if subscriptions is None or subscription_key(entry["key"], mode) in subscriptions
+    }
     checked_at = [statuses[key].get("checked_at", "") for key in keys if key in statuses]
     dated_checks = []
     time_only_checks = []
@@ -480,37 +567,60 @@ def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
     return "Проверка ещё не выполнялась"
 
 
-def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
+def status_table(
+    statuses: dict,
+    subscriptions: set[str] | None = None,
+    changed_subscriptions: set[str] | None = None,
+) -> str:
     checked_label = html.escape(status_checked_label(statuses, subscriptions))
     rows = [
         "<h2>Экскурсии</h2>",
         f"<p>{checked_label}</p>",
         "<table bordered striped compact>",
-        "<tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr>",
+        "<tr><th>Город</th><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr>",
     ]
-    for name, modes in EXCURSIONS.items():
-        group_key = f"{name}|group"
-        individual_key = f"{name}|individual"
-        show_group = subscriptions is None or group_key in subscriptions
-        show_individual = subscriptions is None or individual_key in subscriptions
-        if not (show_group or show_individual):
+    for entry in catalog_excursion_entries():
+        group_key = subscription_key(entry["key"], "group")
+        individual_key = subscription_key(entry["key"], "individual")
+        show_group = "group" in entry["reservation_urls"] and (
+            subscriptions is None or group_key in subscriptions
+        )
+        show_individual = "individual" in entry["reservation_urls"] and (
+            subscriptions is None or individual_key in subscriptions
+        )
+        if changed_subscriptions is not None:
+            show_group = show_group and group_key in changed_subscriptions
+            show_individual = show_individual and individual_key in changed_subscriptions
+        if not show_group and not show_individual:
             continue
-        description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
-        title = (
-            f'<a href="{html.escape(description_url, quote=True)}">'
-            f'{html.escape(name)}</a>'
-        )
-        group_status = (
-            status_cell(statuses.get(group_key), modes["group"])
-            if show_group
+        description_url = entry["description_url"]
+        title = html.escape(entry["name"])
+        if description_url:
+            title = f'<a href="{html.escape(description_url, quote=True)}">{title}</a>'
+        group_url = entry["reservation_urls"].get("group", "")
+        individual_url = entry["reservation_urls"].get("individual", "")
+        group_status = status_cell(
+            statuses.get(site_status_key(group_url, "group")), group_url
+        ) if show_group else (
+            "Без изменений"
+            if changed_subscriptions is not None and subscriptions is not None and group_key in subscriptions
             else "Не выбрано"
+            if changed_subscriptions is None and subscriptions is not None and group_key not in subscriptions
+            else "—"
         )
-        individual_status = (
-            status_cell(statuses.get(individual_key), modes["individual"])
-            if show_individual
+        individual_status = status_cell(
+            statuses.get(site_status_key(individual_url, "individual")), individual_url
+        ) if show_individual else (
+            "Без изменений"
+            if changed_subscriptions is not None and subscriptions is not None and individual_key in subscriptions
             else "Не выбрано"
+            if changed_subscriptions is None and subscriptions is not None and individual_key not in subscriptions
+            else "—"
         )
-        rows.append(f"<tr><td>{title}</td><td>{group_status}</td><td>{individual_status}</td></tr>")
+        rows.append(
+            f"<tr><td>{html.escape(entry['city_name'])}</td><td>{title}</td>"
+            f"<td>{group_status}</td><td>{individual_status}</td></tr>"
+        )
     rows.append("</table>")
     return "\n".join(rows)
 
@@ -563,6 +673,106 @@ def format_catalog_updated_at(catalog: dict) -> str:
     except ValueError:
         pass
     return catalog_updated_at
+
+
+def authenticate_miniapp_init_data(init_data: str) -> str:
+    if not TOKEN or not init_data or len(init_data) > 16_384:
+        raise ValueError("Не удалось подтвердить вход через Telegram.")
+    parsed_items = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+    fields = {}
+    for key, value in parsed_items:
+        if key in fields:
+            raise ValueError("Некорректные данные Telegram.")
+        fields[key] = value
+    received_hash = fields.get("hash", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", received_hash):
+        raise ValueError("Некорректная подпись Telegram.")
+    data_check_string = "\n".join(
+        f"{key}={value}"
+        for key, value in sorted(fields.items())
+        if key not in ("hash", "signature")
+    )
+    secret_key = hmac.new(b"WebAppData", TOKEN.encode("utf-8"), hashlib.sha256).digest()
+    expected_hash = hmac.new(
+        secret_key,
+        data_check_string.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(received_hash, expected_hash):
+        raise ValueError("Подпись Telegram не прошла проверку.")
+    try:
+        auth_date = int(fields.get("auth_date", ""))
+        user = json.loads(fields.get("user", "{}"))
+        user_id = int(user["id"])
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+        raise ValueError("В данных Telegram нет пользователя.") from error
+    now = int(time.time())
+    if auth_date > now + 300 or now - auth_date > 4 * 60 * 60:
+        raise ValueError("Данные входа устарели. Закройте и заново откройте настройки бота.")
+    return str(user_id)
+
+
+def miniapp_catalog_payload(chat_id: str) -> dict:
+    entries = catalog_excursion_entries()
+    selectable_entries = [entry for entry in entries if not entry["city_suspended"]]
+    cities_by_code = {}
+    excursions = []
+    valid_subscriptions = set()
+    for entry in selectable_entries:
+        modes = sorted(entry["reservation_urls"])
+        if not modes:
+            continue
+        cities_by_code[entry["city_code"]] = {
+            "code": entry["city_code"],
+            "name": entry["city_name"],
+        }
+        for mode in modes:
+            valid_subscriptions.add(subscription_key(entry["key"], mode))
+        excursions.append({
+            "key": entry["key"],
+            "city_code": entry["city_code"],
+            "name": entry["name"],
+            "description_url": entry["description_url"],
+            "target_audience": entry["target_audience"],
+            "duration": entry["duration"],
+            "modes": modes,
+        })
+    subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_id) & valid_subscriptions
+    return {
+        "cities": sorted(cities_by_code.values(), key=lambda city: city["name"].casefold()),
+        "excursions": excursions,
+        "subscriptions": sorted(subscriptions),
+    }
+
+
+def process_miniapp_request(request_data: dict) -> dict:
+    if not isinstance(request_data, dict):
+        raise ValueError("Некорректный запрос.")
+    chat_id = authenticate_miniapp_init_data(str(request_data.get("init_data") or ""))
+    action = request_data.get("action")
+    if action == "load":
+        storage.ensure_user(DATABASE_FILE, chat_id)
+        return {"ok": True, **miniapp_catalog_payload(chat_id)}
+    if action != "save":
+        raise ValueError("Неизвестная операция.")
+    selections = request_data.get("subscriptions")
+    if not isinstance(selections, list) or len(selections) > 1000:
+        raise ValueError("Некорректный список подписок.")
+    selected = set()
+    for selection in selections:
+        if not isinstance(selection, str):
+            raise ValueError("Некорректная подписка.")
+        selected.add(selection)
+    catalog_payload = miniapp_catalog_payload(chat_id)
+    available = {
+        subscription_key(excursion["key"], mode)
+        for excursion in catalog_payload["excursions"]
+        for mode in excursion["modes"]
+    }
+    if not selected.issubset(available):
+        raise ValueError("В списке есть экскурсия или тип записи, которых нет в каталоге.")
+    saved = storage.set_subscriptions(DATABASE_FILE, chat_id, selected)
+    return {"ok": True, "subscriptions": sorted(saved)}
 
 
 def web_status_payload(city_code: str | None = None) -> dict:
@@ -619,6 +829,15 @@ def web_all_status_payload() -> dict:
 
 
 class StatusRequestHandler(BaseHTTPRequestHandler):
+    def _send_json(self, status_code: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
         parsed_url = urllib.parse.urlsplit(self.path)
         path = parsed_url.path
@@ -637,20 +856,56 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
-        if path in ("/", "/index.html"):
-            try:
-                payload = STATUS_WEB_FILE.read_bytes()
-            except OSError:
-                self.send_error(500, "Status page is unavailable")
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+        if path == "/settings":
+            web_file = SETTINGS_WEB_FILE
+        elif path in ("/", "/index.html"):
+            web_file = STATUS_WEB_FILE
+        else:
+            self.send_error(404)
             return
-        self.send_error(404)
+        try:
+            payload = web_file.read_bytes()
+        except OSError:
+            self.send_error(500, "Status page is unavailable")
+            return
+        content_type = "text/html; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_POST(self) -> None:
+        if urllib.parse.urlsplit(self.path).path != "/api/miniapp/settings":
+            self.send_error(404)
+            return
+        origin = self.headers.get("Origin", "")
+        expected_origin = urllib.parse.urlsplit(STATUS_WEB_URL)
+        if origin and expected_origin.netloc and origin != f"{expected_origin.scheme}://{expected_origin.netloc}":
+            self._send_json(403, {"ok": False, "error": "Источник запроса не разрешён."})
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            content_length = 0
+        if content_length <= 0 or content_length > 65_536:
+            self._send_json(400, {"ok": False, "error": "Некорректный размер запроса."})
+            return
+        try:
+            request_data = json.loads(self.rfile.read(content_length).decode("utf-8"))
+            response = process_miniapp_request(request_data)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(400, {"ok": False, "error": "Не удалось прочитать запрос."})
+            return
+        except ValueError as error:
+            self._send_json(401, {"ok": False, "error": str(error)})
+            return
+        except Exception as error:
+            print(f"Ошибка настроек Mini App: {error}", flush=True)
+            self._send_json(500, {"ok": False, "error": "Не удалось сохранить настройки."})
+            return
+        self._send_json(200, response)
 
 
 def start_status_server() -> None:
@@ -660,63 +915,7 @@ def start_status_server() -> None:
     print(f"Страница экскурсий запущена на порту {STATUS_WEB_PORT}.", flush=True)
 
 
-def check_all(state: dict, selected_only: bool = False) -> None:
-    selected_keys = storage.get_all_subscription_keys(DATABASE_FILE) if selected_only else set()
-    pages_by_url: dict[str, list[tuple[str, str]]] = {}
-    for name, modes in EXCURSIONS.items():
-        for mode, url in modes.items():
-            key = f"{name}|{mode}"
-            if selected_only and key not in selected_keys:
-                continue
-            pages_by_url.setdefault(url, []).append((name, mode))
-    if not pages_by_url:
-        return
-
-    representatives = [
-        ((keys[0][0], keys[0][1]), url)
-        for url, keys in pages_by_url.items()
-    ]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(representatives))) as pool:
-        fetched = dict(pool.map(fetch_page, representatives))
-
-    previous = state.setdefault("statuses", {})
-    now = datetime.now(MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
-    checked_epoch = time.time()
-    changed_keys = set()
-    status_updates = {}
-    for url, keys in pages_by_url.items():
-        result = fetched[keys[0]]
-        payload = {**result, "checked_at": now, "checked_epoch": checked_epoch}
-        for name, mode in keys:
-            key = f"{name}|{mode}"
-            old_result = previous.get(key, {})
-            old = old_result.get("state")
-            current = result["state"]
-            availability_changed = current == "available" and result.get("slots") != old_result.get("slots")
-            if current != old or availability_changed:
-                changed_keys.add(key)
-            previous[key] = payload
-            status_updates[key] = payload
-        mode = keys[0][1]
-        site_key = site_status_key(url, mode)
-        previous[site_key] = payload
-        status_updates[site_key] = payload
-        with SITE_CHECK_LOCK:
-            SITE_LAST_CHECKED[url] = time.monotonic()
-
-    subscribers = storage.get_subscribers_for_keys(DATABASE_FILE, changed_keys)
-    for chat_id, selected_list in subscribers.items():
-        selected = set(selected_list)
-        changed_subscriptions = selected & changed_keys
-        if changed_subscriptions:
-            send_rich_message(
-                chat_id,
-                status_table(previous, selected),
-            )
-    storage.save_statuses(DATABASE_FILE, status_updates)
-
-
-def _check_site_route(route: dict, minimum_age_seconds: float) -> str:
+def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> str:
     url = route["url"]
     now = time.monotonic()
     with SITE_CHECK_LOCK:
@@ -735,9 +934,35 @@ def _check_site_route(route: dict, minimum_age_seconds: float) -> str:
             "checked_at": datetime.now(MOSCOW).strftime("%d.%m.%Y %H:%M:%S"),
             "checked_epoch": time.time(),
         }
+        statuses = state.setdefault("statuses", {})
+        previous = statuses.get(route["status_key"], {})
+        was_checked = bool(previous.get("checked_at"))
+        availability_changed = result["state"] == "available" and result.get("slots") != previous.get("slots")
+        changed = (
+            (was_checked and result["state"] != previous.get("state"))
+            or availability_changed
+            or (not was_checked and result["state"] == "available")
+        )
+        with STATUS_LOCK:
+            statuses[route["status_key"]] = payload
         storage.save_statuses(DATABASE_FILE, {route["status_key"]: payload})
         with SITE_CHECK_LOCK:
             SITE_LAST_CHECKED[url] = time.monotonic()
+        if changed:
+            changed_keys = set(route["subscription_keys"])
+            subscribers = storage.get_subscribers_for_keys(DATABASE_FILE, changed_keys)
+            for chat_id, selected_list in subscribers.items():
+                selected = set(selected_list)
+                changed_subscriptions = selected & changed_keys
+                if not changed_subscriptions:
+                    continue
+                try:
+                    send_rich_message(
+                        chat_id,
+                        status_table(statuses, selected, changed_subscriptions),
+                    )
+                except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+                    print(f"Не удалось отправить уведомление пользователю {chat_id}: {error}", flush=True)
         return result["state"]
     except Exception as error:
         print(f"Не удалось обновить страницу записи {url}: {error}", flush=True)
@@ -747,24 +972,29 @@ def _check_site_route(route: dict, minimum_age_seconds: float) -> str:
             SITE_IN_PROGRESS.discard(url)
 
 
-def _run_full_site_scan(routes: list[dict], scan_running: threading.Event) -> None:
+def _run_full_site_scan(routes: list[dict], state: dict, minimum_age_seconds: float) -> None:
     started = time.monotonic()
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda route: _check_site_route(route, 10), routes))
+        if not routes:
+            return
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(routes))) as pool:
+            results = list(pool.map(
+                lambda route: _check_site_route(route, minimum_age_seconds, state),
+                routes,
+            ))
         available = sum(result == "available" for result in results)
         errors = sum(result == "error" for result in results)
         checked = sum(result != "skipped" for result in results)
         print(
-            f"Сайт: проверены страницы записи {checked}/{len(routes)}, доступные: {available}, "
+            f"Сайт: проверено страниц записи {checked}/{len(routes)}, доступные: {available}, "
             f"ошибки: {errors}; заняло {int(time.monotonic() - started)} с.",
             flush=True,
         )
-    finally:
-        scan_running.clear()
+    except Exception as error:
+        print(f"Ошибка полного обхода страниц записи: {error}", flush=True)
 
 
-def site_availability_loop() -> None:
+def site_availability_loop(state: dict) -> None:
     routes = catalog_booking_routes()
     if not routes:
         print("Проверка сайта: в catalog.json нет ссылок на страницы записи.", flush=True)
@@ -783,24 +1013,33 @@ def site_availability_loop() -> None:
             SITE_LAST_CHECKED[route["url"]] = now_monotonic - age
 
     print(f"Проверка сайта запущена: {len(routes)} уникальных страниц записи.", flush=True)
-    scan_running = threading.Event()
     next_full_scan = 0.0
+    next_fast_scan = 0.0
     while True:
         now = time.monotonic()
-        if now >= next_full_scan and not scan_running.is_set():
-            watch_time = is_watch_time(datetime.now(MOSCOW))
-            bot_urls = selected_bot_urls() if watch_time else {
-                url for modes in EXCURSIONS.values() for url in modes.values()
-            }
-            full_routes = [route for route in routes if route["url"] not in bot_urls]
-            scan_running.set()
+        watch_time = is_watch_time(datetime.now(MOSCOW))
+        if now >= next_full_scan:
+            selected_urls = selected_bot_urls() if watch_time else set()
+            full_routes = [route for route in routes if route["url"] not in selected_urls]
             threading.Thread(
                 target=_run_full_site_scan,
-                args=(full_routes, scan_running),
+                args=(full_routes, state, 10),
                 name="site-availability-scan",
                 daemon=True,
             ).start()
             next_full_scan = now + SITE_REFRESH_SECONDS
+        if watch_time and now >= next_fast_scan:
+            selected_keys = storage.get_all_subscription_keys(DATABASE_FILE)
+            fast_routes = [route for route in routes if route["subscription_keys"] & selected_keys]
+            threading.Thread(
+                target=_run_full_site_scan,
+                args=(fast_routes, state, POLL_SECONDS - 5),
+                name="selected-availability-scan",
+                daemon=True,
+            ).start()
+            next_fast_scan = now + POLL_SECONDS
+        elif not watch_time:
+            next_fast_scan = 0.0
         time.sleep(1)
 
 
@@ -887,27 +1126,28 @@ def main() -> None:
         )
         if migration.get("backup_path"):
             print(f"Резервная копия старого файла состояния: {migration['backup_path']}", flush=True)
+    remapped = storage.remap_subscription_keys(DATABASE_FILE, legacy_subscription_key_mapping())
+    if remapped:
+        print(f"Старые подписки перенесены на ключи каталога: {remapped}.", flush=True)
     try:
         configure_bot_commands()
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
     start_status_server()
-    threading.Thread(target=site_availability_loop, name="site-availability", daemon=True).start()
+    threading.Thread(
+        target=site_availability_loop,
+        args=(state,),
+        name="site-availability",
+        daemon=True,
+    ).start()
     offset = 0
-    last_check = 0.0
     while True:
         try:
             offset = handle_updates(state, offset)
         except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
             print(f"Ошибка Telegram API: {error}", flush=True)
             time.sleep(3)
-        now = datetime.now(MOSCOW)
-        watch_time = is_watch_time(now)
-        poll_seconds = POLL_SECONDS if watch_time else QUIET_POLL_SECONDS
-        if time.monotonic() - last_check >= poll_seconds:
-            check_all(state, selected_only=watch_time)
-            last_check = time.monotonic()
 
 
 if __name__ == "__main__":

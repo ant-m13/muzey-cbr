@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2f2f2">
+  <title>Настройки уведомлений · Экскурсии</title>
+  <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #202b27;
+      --muted: #727a77;
+      --green: #0a5946;
+      --green-soft: #e5f1eb;
+      --blue: #147ead;
+      --line: #e0e6e2;
+      --paper: #fff;
+      --canvas: #f2f4f1;
+      --yellow: #f5df3a;
+      --danger: #a74637;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0 0 calc(82px + env(safe-area-inset-bottom));
+      background: var(--tg-theme-bg-color, var(--canvas));
+      color: var(--tg-theme-text-color, var(--ink));
+      min-height: 100vh;
+    }
+    main { width: min(760px, calc(100% - 28px)); margin: 0 auto; padding: 22px 0 20px; }
+    .brand { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+    .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #f5df3a44; }
+    h1 { margin: 9px 0 5px; font-size: clamp(25px, 7vw, 34px); line-height: 1.15; letter-spacing: -.025em; }
+    .intro { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+    .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+    .summary span { border: 1px solid var(--line); border-radius: 999px; padding: 7px 10px; background: var(--paper); color: var(--green); font-size: 12px; font-weight: 700; }
+    .controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 11px; margin: 15px 0 12px; }
+    .field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+    select, input[type="search"] { width: 100%; min-width: 0; height: 43px; border: 1px solid var(--line); border-radius: 11px; padding: 0 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; }
+    select:focus, input[type="search"]:focus { border-color: var(--green); outline: 2px solid #0a594622; }
+    .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: 12px 0 14px; }
+    .preset { min-height: 37px; border: 1px solid var(--line); border-radius: 10px; padding: 7px 8px; background: var(--paper); color: var(--green); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .preset:hover { border-color: var(--green); background: var(--green-soft); }
+    .city-caption { margin: 15px 2px 8px; color: var(--green); font-size: 14px; font-weight: 750; }
+    .excursion-list { display: grid; gap: 9px; }
+    .excursion { border: 1px solid var(--line); border-radius: 14px; padding: 13px; background: var(--paper); box-shadow: 0 5px 16px #202b2708; }
+    .excursion-name { color: var(--ink); font-size: 14px; font-weight: 700; line-height: 1.35; text-decoration: none; }
+    .excursion-name:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+    .meta { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+    .switches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .switch { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 39px; border: 1px solid var(--line); border-radius: 10px; padding: 7px; background: #fff; color: #656d69; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .switch[aria-pressed="true"] { border-color: #9dcbb5; background: var(--green-soft); color: var(--green); }
+    .switch:disabled { border-style: dashed; background: #f5f6f5; color: #a0a6a2; cursor: not-allowed; }
+    .check { display: inline-grid; place-items: center; width: 17px; height: 17px; border: 1px solid currentColor; border-radius: 5px; font-size: 11px; line-height: 1; }
+    .switch[aria-pressed="true"] .check { border-color: var(--green); background: var(--green); color: white; }
+    .empty, .error { border-radius: 12px; padding: 13px; background: #fff8df; color: #715b09; font-size: 13px; line-height: 1.45; }
+    .error { background: #fff0ec; color: var(--danger); }
+    .status { min-height: 20px; margin: 10px 2px 0; color: var(--muted); font-size: 12px; }
+    .savebar { position: fixed; z-index: 3; right: 0; bottom: 0; left: 0; padding: 11px max(14px, calc((100vw - 732px) / 2)) calc(11px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--tg-theme-bg-color, var(--canvas)) 92%, transparent); backdrop-filter: blur(12px); }
+    .save { display: block; width: 100%; min-height: 46px; border: 0; border-radius: 12px; background: var(--green); color: white; font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; }
+    .save:disabled { opacity: .55; cursor: wait; }
+    .loading { padding: 30px 12px; color: var(--muted); text-align: center; }
+    @media (max-width: 560px) {
+      main { width: min(100% - 22px, 480px); padding-top: 18px; }
+      .controls { grid-template-columns: 1fr; }
+      .presets { grid-template-columns: 1fr 1fr; }
+      .preset { font-size: 12px; }
+      .excursion { padding: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><span class="brand-dot"></span> Музей Банка России</div>
+    <h1>Настройки уведомлений</h1>
+    <p class="intro">Выберите город, экскурсии и тип записи. Можно настроить несколько городов.</p>
+    <div class="summary" id="summary" hidden></div>
+    <div class="controls" id="controls" hidden>
+      <label class="field" for="city-select">Город
+        <select id="city-select"></select>
+      </label>
+      <label class="field" for="excursion-search">Поиск экскурсии
+        <input id="excursion-search" type="search" placeholder="Название экскурсии" autocomplete="off">
+      </label>
+    </div>
+    <div class="presets" id="presets" hidden>
+      <button class="preset" type="button" data-preset="all">Все типы</button>
+      <button class="preset" type="button" data-preset="group">Только группы</button>
+      <button class="preset" type="button" data-preset="individual">Только индивидуальные</button>
+      <button class="preset" type="button" data-preset="none">Снять выбор в городе</button>
+    </div>
+    <div id="content" class="loading">Загружаю каталог…</div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+  </main>
+  <div class="savebar" id="savebar" hidden>
+    <button class="save" id="save-button" type="button">Сохранить настройки</button>
+  </div>
+  <script>
+    const telegram = window.Telegram?.WebApp;
+    const initData = telegram?.initData || "";
+    const citySelect = document.getElementById("city-select");
+    const excursionSearch = document.getElementById("excursion-search");
+    const summary = document.getElementById("summary");
+    const controls = document.getElementById("controls");
+    const presets = document.getElementById("presets");
+    const content = document.getElementById("content");
+    const statusLine = document.getElementById("status");
+    const savebar = document.getElementById("savebar");
+    const saveButton = document.getElementById("save-button");
+    let cities = [];
+    let excursions = [];
+    let selected = new Set();
+    let loaded = false;
+    let saving = false;
+
+    telegram?.ready();
+    telegram?.expand();
+
+    function normalize(value) {
+      return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim();
+    }
+
+    function keyFor(excursion, mode) {
+      return `${excursion.key}|${mode}`;
+    }
+
+    function sameSet(left, right) {
+      return left.size === right.size && [...left].every((value) => right.has(value));
+    }
+
+    function countLabel(count, one, few, many) {
+      const lastTwo = count % 100;
+      const last = count % 10;
+      if (lastTwo >= 11 && lastTwo <= 14) return `${count} ${many}`;
+      if (last === 1) return `${count} ${one}`;
+      if (last >= 2 && last <= 4) return `${count} ${few}`;
+      return `${count} ${many}`;
+    }
+
+    function cityExcursions() {
+      const code = citySelect.value;
+      const query = normalize(excursionSearch.value);
+      return excursions.filter((item) => item.city_code === code && normalize(item.name).includes(query));
+    }
+
+    function updateSummary() {
+      const activeKeys = [...selected].filter((key) => {
+        const [excursionKey, mode] = key.split(/\|(?!.*\|)/);
+        return excursions.some((item) => item.key === excursionKey && item.modes.includes(mode));
+      });
+      const activeExcursions = new Set(activeKeys.map((key) => key.replace(/\|(?!.*\|).*/, "")));
+      const activeCities = new Set(
+        excursions.filter((item) => activeExcursions.has(item.key)).map((item) => item.city_code)
+      );
+      summary.replaceChildren();
+      for (const text of [
+        countLabel(activeCities.size, "город", "города", "городов"),
+        countLabel(activeExcursions.size, "экскурсия", "экскурсии", "экскурсий"),
+        countLabel(activeKeys.length, "тип записи", "типа записи", "типов записи"),
+      ]) {
+        const chip = document.createElement("span");
+        chip.textContent = text;
+        summary.append(chip);
+      }
+    }
+
+    function makeSwitch(excursion, mode, label) {
+      const available = excursion.modes.includes(mode);
+      const selectedKey = keyFor(excursion, mode);
+      const button = document.createElement("button");
+      button.className = "switch";
+      button.type = "button";
+      button.dataset.key = selectedKey;
+      button.disabled = !available;
+      button.setAttribute("aria-pressed", String(available && selected.has(selectedKey)));
+      const mark = document.createElement("span");
+      mark.className = "check";
+      mark.textContent = available && selected.has(selectedKey) ? "✓" : "";
+      const text = document.createElement("span");
+      text.textContent = available ? label : `${label} · нет записи`;
+      button.append(mark, text);
+      return button;
+    }
+
+    function render() {
+      const visible = cityExcursions();
+      content.replaceChildren();
+      if (!visible.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = excursions.some((item) => item.city_code === citySelect.value)
+          ? "По этому названию экскурсий не найдено."
+          : "Для этого города пока нет экскурсий с доступной страницей записи.";
+        content.append(empty);
+        updateSummary();
+        return;
+      }
+
+      const heading = document.createElement("h2");
+      heading.className = "city-caption";
+      heading.textContent = citySelect.selectedOptions[0]?.textContent || "Экскурсии";
+      content.append(heading);
+      const list = document.createElement("div");
+      list.className = "excursion-list";
+      for (const excursion of visible) {
+        const card = document.createElement("article");
+        card.className = "excursion";
+        const name = document.createElement(excursion.description_url ? "a" : "div");
+        name.className = "excursion-name";
+        name.textContent = excursion.name;
+        if (excursion.description_url) {
+          name.href = excursion.description_url;
+          name.target = "_blank";
+          name.rel = "noopener noreferrer";
+        }
+        card.append(name);
+        const details = [excursion.target_audience.join(", "), excursion.duration].filter(Boolean).join(" · ");
+        if (details) {
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          meta.textContent = details;
+          card.append(meta);
+        }
+        const switches = document.createElement("div");
+        switches.className = "switches";
+        switches.append(
+          makeSwitch(excursion, "group", "Группы"),
+          makeSwitch(excursion, "individual", "Индивидуально"),
+        );
+        card.append(switches);
+        list.append(card);
+      }
+      content.append(list);
+      updateSummary();
+    }
+
+    async function requestApi(action, extra = {}) {
+      const response = await fetch("/api/miniapp/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ init_data: initData, action, ...extra }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || `Ошибка запроса: ${response.status}`);
+      return result;
+    }
+
+    async function save() {
+      if (!loaded || saving) return;
+      saving = true;
+      statusLine.classList.remove("error");
+      saveButton.disabled = true;
+      saveButton.textContent = "Сохраняю…";
+      telegram?.MainButton?.disable();
+      statusLine.textContent = "";
+      try {
+        const submitted = new Set(selected);
+        const result = await requestApi("save", { subscriptions: [...submitted] });
+        const saved = new Set(result.subscriptions);
+        statusLine.textContent = sameSet(selected, submitted)
+          ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
+          : "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз.";
+        if (sameSet(selected, submitted)) selected = saved;
+        statusLine.classList.remove("error");
+        render();
+        telegram?.HapticFeedback?.notificationOccurred("success");
+      } catch (error) {
+        statusLine.textContent = error.message;
+        statusLine.classList.add("error");
+      } finally {
+        saving = false;
+        saveButton.disabled = false;
+        saveButton.textContent = "Сохранить настройки";
+        telegram?.MainButton?.enable();
+      }
+    }
+
+    async function load() {
+      if (!initData) {
+        content.className = "error";
+        content.textContent = "Откройте настройки через кнопку /settings в личном чате с ботом.";
+        telegram?.ready();
+        return;
+      }
+      try {
+        const result = await requestApi("load");
+        cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
+        excursions = result.excursions;
+        selected = new Set(result.subscriptions);
+        citySelect.replaceChildren(...cities.map((city) => {
+          const option = document.createElement("option");
+          option.value = city.code;
+          option.textContent = city.name;
+          return option;
+        }));
+        const preferred = excursions.find((item) => selected.has(keyFor(item, "group")) || selected.has(keyFor(item, "individual")));
+        citySelect.value = preferred?.city_code || cities[0]?.code || "";
+        controls.hidden = false;
+        presets.hidden = false;
+        summary.hidden = false;
+        loaded = true;
+        render();
+        if (telegram?.MainButton) {
+          savebar.hidden = true;
+          telegram.MainButton.setText("Сохранить настройки");
+          telegram.MainButton.show();
+        } else {
+          savebar.hidden = false;
+        }
+        content.className = "";
+        telegram?.ready();
+      } catch (error) {
+        content.className = "error";
+        content.textContent = error.message;
+        telegram?.ready();
+      }
+    }
+
+    citySelect.addEventListener("change", render);
+    excursionSearch.addEventListener("input", render);
+    content.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-key]");
+      if (!button || button.disabled) return;
+      if (selected.has(button.dataset.key)) selected.delete(button.dataset.key);
+      else selected.add(button.dataset.key);
+      statusLine.textContent = "Есть несохранённые изменения.";
+      statusLine.classList.remove("error");
+      render();
+      telegram?.HapticFeedback?.selectionChanged();
+    });
+    presets.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-preset]");
+      if (!button) return;
+      const mode = button.dataset.preset;
+      const cityItems = excursions.filter((item) => item.city_code === citySelect.value);
+      for (const item of cityItems) {
+        for (const itemMode of item.modes) {
+          const key = keyFor(item, itemMode);
+          selected.delete(key);
+          if (mode === "all" || mode === itemMode) selected.add(key);
+        }
+      }
+      statusLine.textContent = "Есть несохранённые изменения.";
+      statusLine.classList.remove("error");
+      render();
+    });
+    saveButton.addEventListener("click", save);
+    telegram?.MainButton?.onClick(save);
+    load();
+  </script>
+</body>
+</html>
