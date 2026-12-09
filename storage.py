@@ -122,6 +122,9 @@ def initialize_database(
             "CREATE INDEX IF NOT EXISTS notification_outbox_ready "
             "ON notification_outbox(state, available_at, lease_until, id)"
         )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS processed_updates (update_id INTEGER PRIMARY KEY, processed_at TEXT NOT NULL)"
+        )
 
         imported = connection.execute(
             "SELECT value FROM metadata WHERE key = 'legacy_state_imported'"
@@ -582,11 +585,35 @@ def finish_notification(database_path: Path, notification_id: int) -> None:
         )
 
 
-def retry_notification(database_path: Path, notification_id: int, attempts: int, error: str) -> None:
+def retry_notification(
+    database_path: Path,
+    notification_id: int,
+    attempts: int,
+    error: str,
+    retry_after: float | None = None,
+) -> None:
+    import random
+
     delay = min(3600, 5 * (2 ** min(max(attempts - 1, 0), 9)))
+    delay = max(retry_after or 0, random.uniform(delay * 0.75, delay * 1.25))
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """UPDATE notification_outbox SET state = 'pending', available_at = ?, lease_until = 0,
                 last_error = ? WHERE id = ?""",
             (datetime.now(timezone.utc).timestamp() + delay, error[:1000], notification_id),
+        )
+
+
+def is_update_processed(database_path: Path, update_id: int) -> bool:
+    with _connection(database_path) as connection:
+        return connection.execute(
+            "SELECT 1 FROM processed_updates WHERE update_id = ?", (update_id,)
+        ).fetchone() is not None
+
+
+def mark_update_processed(database_path: Path, update_id: int) -> None:
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            "INSERT OR IGNORE INTO processed_updates(update_id, processed_at) VALUES (?, ?)",
+            (update_id, datetime.now(timezone.utc).isoformat(timespec="seconds")),
         )

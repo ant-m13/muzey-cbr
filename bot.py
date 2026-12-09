@@ -90,6 +90,23 @@ SITE_IN_PROGRESS: set[str] = set()
 SITE_LAST_CHECKED: dict[str, float] = {}
 
 
+class TelegramAPIError(Exception):
+    def __init__(self, method: str, error_code: int, description: str, parameters: dict | None = None):
+        super().__init__(f"{method}: HTTP Error {error_code}: {description}")
+        self.method = method
+        self.error_code = error_code
+        self.description = description
+        self.parameters = parameters or {}
+
+    @property
+    def retry_after(self) -> float | None:
+        value = self.parameters.get("retry_after")
+        try:
+            return max(0, float(value)) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+
 def set_storage_health(error: Exception | None = None) -> None:
     with STORAGE_HEALTH_LOCK:
         STORAGE_HEALTH["ok"] = error is None
@@ -251,16 +268,26 @@ def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+            payload = json.loads(response.read().decode("utf-8"))
+        if not payload.get("ok", False):
+            raise TelegramAPIError(
+                method,
+                int(payload.get("error_code", 500)),
+                str(payload.get("description", "Неизвестная ошибка Telegram API")),
+                payload.get("parameters"),
+            )
+        return payload
     except urllib.error.HTTPError as error:
         response_body = error.read().decode("utf-8", errors="replace")
         try:
-            description = json.loads(response_body).get("description")
+            payload = json.loads(response_body)
         except (json.JSONDecodeError, AttributeError):
-            description = None
-        reason = description or error.reason
-        raise urllib.error.URLError(
-            f"{method}: HTTP Error {error.code}: {reason}"
+            payload = {}
+        raise TelegramAPIError(
+            method,
+            int(payload.get("error_code", error.code)),
+            str(payload.get("description") or error.reason),
+            payload.get("parameters"),
         ) from error
 
 
@@ -1414,11 +1441,16 @@ def notification_outbox_loop() -> None:
         except Exception as error:
             if notification is not None:
                 try:
+                    if isinstance(error, TelegramAPIError) and error.error_code == 403:
+                        storage.finish_notification(DATABASE_FILE, notification["id"])
+                        print(f"Telegram заблокирован пользователем {notification['chat_id']}; уведомление снято.", flush=True)
+                        continue
                     storage.retry_notification(
                         DATABASE_FILE,
                         notification["id"],
                         notification["attempts"],
                         str(error),
+                        error.retry_after if isinstance(error, TelegramAPIError) and error.error_code == 429 else None,
                     )
                     print(
                         f"Не удалось отправить уведомление пользователю {notification['chat_id']}; "
@@ -1596,14 +1628,23 @@ def handle_update(state: dict, update: dict) -> None:
 
 
 def handle_updates(state: dict, offset: int) -> int:
-    updates = telegram("getUpdates", {"offset": offset, "timeout": 1}, timeout=5).get("result", [])
+    updates = telegram("getUpdates", {"offset": offset, "timeout": 25}, timeout=30).get("result", [])
     for update in updates:
         update_id = update["update_id"]
-        offset = max(offset, update_id + 1)
+        if storage.is_update_processed(DATABASE_FILE, update_id):
+            offset = max(offset, update_id + 1)
+            continue
         try:
             handle_update(state, update)
-        except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+            storage.mark_update_processed(DATABASE_FILE, update_id)
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
             print(f"Ошибка обработки обновления Telegram {update_id}: {error}", flush=True)
+            if isinstance(error, TelegramAPIError) and error.error_code == 429 and error.retry_after:
+                time.sleep(error.retry_after)
+            elif isinstance(error, TelegramAPIError) and error.error_code >= 500:
+                time.sleep(2 + (time.monotonic() % 3))
+            break
+        offset = max(offset, update_id + 1)
     return offset
 
 
