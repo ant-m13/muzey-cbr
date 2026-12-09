@@ -70,8 +70,16 @@ NO_SLOTS = "К сожалению, нет доступного времени д
 CATALOG_LOCK = threading.Lock()
 SITE_CHECK_LOCK = threading.Lock()
 STATUS_LOCK = threading.Lock()
+STORAGE_HEALTH_LOCK = threading.Lock()
+STORAGE_HEALTH = {"ok": False, "last_error": "База данных ещё не проверена."}
 SITE_IN_PROGRESS: set[str] = set()
 SITE_LAST_CHECKED: dict[str, float] = {}
+
+
+def set_storage_health(error: Exception | None = None) -> None:
+    with STORAGE_HEALTH_LOCK:
+        STORAGE_HEALTH["ok"] = error is None
+        STORAGE_HEALTH["last_error"] = str(error)[:1000] if error is not None else ""
 
 
 def load_catalog_snapshot() -> dict:
@@ -870,6 +878,17 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed_url = urllib.parse.urlsplit(self.path)
         path = parsed_url.path
+        if path == "/health":
+            with STORAGE_HEALTH_LOCK:
+                storage_ok = STORAGE_HEALTH["ok"]
+            self._send_json(
+                200 if storage_ok else 503,
+                {
+                    "ok": storage_ok,
+                    "storage": "ok" if storage_ok else "error",
+                },
+            )
+            return
         if path == "/api/status":
             query = urllib.parse.parse_qs(parsed_url.query)
             if query.get("all", [""])[0] == "1":
@@ -993,15 +1012,20 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
                     "message": status_table(updated_statuses, selected, changed_subscriptions),
                 }
 
-            storage.save_status_and_enqueue(
-                DATABASE_FILE,
-                route["status_key"],
-                payload,
-                event_id,
-                changed_keys,
-                create_message,
-            )
+            try:
+                storage.save_status_and_enqueue(
+                    DATABASE_FILE,
+                    route["status_key"],
+                    payload,
+                    event_id,
+                    changed_keys,
+                    create_message,
+                )
+            except Exception as error:
+                set_storage_health(error)
+                raise
             statuses[route["status_key"]] = payload
+            set_storage_health()
         with SITE_CHECK_LOCK:
             SITE_LAST_CHECKED[url] = time.monotonic()
         return result["state"]
@@ -1160,7 +1184,7 @@ def handle_update(state: dict, update: dict) -> None:
         subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
         show_subscription_panel(chat_id, subscriptions)
     elif command == "/status":
-        statuses = state.get("statuses", {})
+        statuses = storage.get_statuses(DATABASE_FILE)
         selected = storage.get_subscriptions(DATABASE_FILE, chat_key)
         if selected:
             send_rich_message(
@@ -1199,6 +1223,7 @@ def main() -> None:
         STATE_FILE,
         [f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes],
     )
+    set_storage_health()
     if migration is not None:
         print(
             "SQLite готова; перенесено: "
