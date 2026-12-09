@@ -22,6 +22,7 @@
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
       margin: 0;
       padding: 0 0 calc(82px + env(safe-area-inset-bottom));
@@ -93,6 +94,7 @@
       <button class="preset" type="button" data-preset="none">Снять выбор в городе</button>
     </div>
     <div id="content" class="loading">Загружаю каталог…</div>
+    <button class="preset" id="retry-load" type="button" hidden>Повторить загрузку</button>
     <div id="status" class="status" role="status" aria-live="polite"></div>
   </main>
   <div class="savebar" id="savebar" hidden>
@@ -110,11 +112,14 @@
     const statusLine = document.getElementById("status");
     const savebar = document.getElementById("savebar");
     const saveButton = document.getElementById("save-button");
+    const retryLoadButton = document.getElementById("retry-load");
     let cities = [];
     let excursions = [];
     let selected = new Set();
     let loaded = false;
     let saving = false;
+    let originalSelected = new Set();
+    let requestController = null;
 
     telegram?.ready();
     telegram?.expand();
@@ -238,12 +243,25 @@
     }
 
     async function requestApi(action, extra = {}) {
-      const response = await fetch("/api/miniapp/settings", {
+      requestController?.abort();
+      requestController = new AbortController();
+      const timeout = window.setTimeout(() => requestController?.abort(), 15000);
+      let response;
+      try {
+        response = await fetch("/api/miniapp/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
+        signal: requestController.signal,
         body: JSON.stringify({ init_data: initData, action, ...extra }),
       });
+      } catch (error) {
+        if (error.name === "AbortError") throw new Error("Запрос не завершился за 15 секунд. Проверьте соединение и повторите попытку.");
+        throw error;
+      } finally {
+        window.clearTimeout(timeout);
+        requestController = null;
+      }
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || `Ошибка запроса: ${response.status}`);
       return result;
@@ -264,7 +282,10 @@
         statusLine.textContent = sameSet(selected, submitted)
           ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
           : "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз.";
-        if (sameSet(selected, submitted)) selected = saved;
+        if (sameSet(selected, submitted)) {
+          selected = saved;
+          originalSelected = new Set(saved);
+        }
         statusLine.classList.remove("error");
         render();
         telegram?.HapticFeedback?.notificationOccurred("success");
@@ -291,6 +312,7 @@
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
         selected = new Set(result.subscriptions);
+        originalSelected = new Set(selected);
         citySelect.replaceChildren(...cities.map((city) => {
           const option = document.createElement("option");
           option.value = city.code;
@@ -312,10 +334,12 @@
           savebar.hidden = false;
         }
         content.className = "";
+        retryLoadButton.hidden = true;
         telegram?.ready();
       } catch (error) {
         content.className = "error";
         content.textContent = error.message;
+        retryLoadButton.hidden = false;
         telegram?.ready();
       }
     }
@@ -350,6 +374,13 @@
     });
     saveButton.addEventListener("click", save);
     telegram?.MainButton?.onClick(save);
+    retryLoadButton.addEventListener("click", load);
+    telegram?.onEvent?.("beforeunload", (event) => {
+      if (loaded && !sameSet(selected, originalSelected)) event.preventDefault();
+    });
+    window.addEventListener("beforeunload", (event) => {
+      if (loaded && !sameSet(selected, originalSelected)) event.preventDefault();
+    });
     load();
   </script>
 </body>

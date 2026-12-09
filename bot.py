@@ -913,18 +913,22 @@ def format_catalog_updated_at(catalog: dict) -> str:
     return catalog_updated_at
 
 
+class MiniAppAuthenticationError(ValueError):
+    pass
+
+
 def authenticate_miniapp_init_data(init_data: str) -> str:
     if not TOKEN or not init_data or len(init_data) > 16_384:
-        raise ValueError("Не удалось подтвердить вход через Telegram.")
+        raise MiniAppAuthenticationError("Не удалось подтвердить вход через Telegram.")
     parsed_items = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
     fields = {}
     for key, value in parsed_items:
         if key in fields:
-            raise ValueError("Некорректные данные Telegram.")
+            raise MiniAppAuthenticationError("Некорректные данные Telegram.")
         fields[key] = value
     received_hash = fields.get("hash", "")
     if not re.fullmatch(r"[0-9a-f]{64}", received_hash):
-        raise ValueError("Некорректная подпись Telegram.")
+        raise MiniAppAuthenticationError("Некорректная подпись Telegram.")
     data_check_string = "\n".join(
         f"{key}={value}"
         for key, value in sorted(fields.items())
@@ -937,16 +941,16 @@ def authenticate_miniapp_init_data(init_data: str) -> str:
         hashlib.sha256,
     ).hexdigest()
     if not hmac.compare_digest(received_hash, expected_hash):
-        raise ValueError("Подпись Telegram не прошла проверку.")
+        raise MiniAppAuthenticationError("Подпись Telegram не прошла проверку.")
     try:
         auth_date = int(fields.get("auth_date", ""))
         user = json.loads(fields.get("user", "{}"))
         user_id = int(user["id"])
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
-        raise ValueError("В данных Telegram нет пользователя.") from error
+        raise MiniAppAuthenticationError("В данных Telegram нет пользователя.") from error
     now = int(time.time())
     if auth_date > now + 300 or now - auth_date > 4 * 60 * 60:
-        raise ValueError("Данные входа устарели. Закройте и заново откройте настройки бота.")
+        raise MiniAppAuthenticationError("Данные входа устарели. Закройте и заново откройте настройки бота.")
     return str(user_id)
 
 
@@ -1189,8 +1193,11 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._send_json(400, {"ok": False, "error": "Не удалось прочитать запрос."})
             return
-        except ValueError as error:
+        except MiniAppAuthenticationError as error:
             self._send_json(401, {"ok": False, "error": str(error)})
+            return
+        except ValueError as error:
+            self._send_json(400, {"ok": False, "error": str(error)})
             return
         except Exception as error:
             print(f"Ошибка настроек Mini App: {error}", flush=True)
@@ -1618,6 +1625,12 @@ def main() -> None:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
     state = load_state()
     start_status_server()
+    if not STATUS_WEB_URL:
+        print(
+            "STATUS_WEB_URL не задан: пользователи не смогут выбрать подписки через Mini App. "
+            "Настройте публичный адрес сайта и перезапустите бота.",
+            flush=True,
+        )
     threading.Thread(
         target=notification_outbox_loop,
         name="notification-outbox",
