@@ -555,7 +555,7 @@ def seat_word(count: int) -> str:
 
 
 def weekday_date_label(date_text: str) -> str:
-    weekdays = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+    weekdays = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
     try:
         date = datetime.strptime(date_text, "%d.%m.%Y")
     except (TypeError, ValueError):
