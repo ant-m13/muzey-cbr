@@ -73,6 +73,17 @@ SITE_CHECK_LOCK = threading.Lock()
 STATUS_LOCK = threading.Lock()
 STORAGE_HEALTH_LOCK = threading.Lock()
 STORAGE_HEALTH = {"ok": False, "last_error": "База данных ещё не проверена."}
+DATABASE_READY = False
+SCHEDULER_LOCK = threading.Lock()
+SCHEDULER = {
+    "state": "starting",
+    "heartbeat_epoch": 0.0,
+    "successful_checks": 0,
+    "failed_checks": 0,
+    "last_scan_epoch": 0.0,
+    "last_error": "",
+    "restart_count": 0,
+}
 SITE_IN_PROGRESS: set[str] = set()
 SITE_LAST_CHECKED: dict[str, float] = {}
 
@@ -81,6 +92,25 @@ def set_storage_health(error: Exception | None = None) -> None:
     with STORAGE_HEALTH_LOCK:
         STORAGE_HEALTH["ok"] = error is None
         STORAGE_HEALTH["last_error"] = str(error)[:1000] if error is not None else ""
+
+
+def update_scheduler(**changes) -> dict:
+    with SCHEDULER_LOCK:
+        SCHEDULER.update(changes)
+        return dict(SCHEDULER)
+
+
+def scheduler_snapshot() -> dict:
+    with SCHEDULER_LOCK:
+        return dict(SCHEDULER)
+
+
+def record_scheduler_scan(successful: int, failed: int, error: str = "") -> None:
+    with SCHEDULER_LOCK:
+        SCHEDULER["successful_checks"] += successful
+        SCHEDULER["failed_checks"] += failed
+        SCHEDULER["last_scan_epoch"] = time.time()
+        SCHEDULER["last_error"] = error
 
 
 def load_catalog_snapshot() -> dict:
@@ -371,11 +401,31 @@ def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
 
 def admin_panel_text() -> str:
     stats = storage.get_subscription_statistics(DATABASE_FILE)
+    scheduler = scheduler_snapshot()
+    heartbeat_age = (
+        max(0, int(time.time() - scheduler["heartbeat_epoch"]))
+        if scheduler["heartbeat_epoch"]
+        else None
+    )
+    last_scan = (
+        datetime.fromtimestamp(scheduler["last_scan_epoch"], MOSCOW).strftime("%d.%m %H:%M:%S МСК")
+        if scheduler["last_scan_epoch"]
+        else "не выполнялся"
+    )
     sections = [
         "<b>Статистика подписок</b>",
         f"👤 Активных пользователей: <b>{stats['active_users']}</b>",
         f"🔔 Выбранных подписок: <b>{stats['subscription_count']}</b>",
+        "<b>Планировщик проверок</b>",
+        f"Состояние: <b>{html.escape(scheduler['state'])}</b> · heartbeat: "
+        f"<b>{heartbeat_age if heartbeat_age is not None else 'нет'}</b> с назад",
+        f"Проверок успешно: <b>{scheduler['successful_checks']}</b> · "
+        f"ошибок: <b>{scheduler['failed_checks']}</b> · "
+        f"перезапусков: <b>{scheduler['restart_count']}</b>",
+        f"Последний обход: <b>{last_scan}</b>",
     ]
+    if scheduler["last_error"]:
+        sections.append(f"Последняя ошибка планировщика: {html.escape(scheduler['last_error'])}")
     by_city = {}
     for entry in catalog_excursion_entries():
         group_count = stats["by_excursion_mode"].get((entry["key"], "group"), 0)
@@ -952,6 +1002,45 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed_url = urllib.parse.urlsplit(self.path)
         path = parsed_url.path
+        if path == "/healthz":
+            self._send_json(200, {"ok": True})
+            return
+        if path == "/readyz":
+            scheduler = scheduler_snapshot()
+            heartbeat_age = (
+                time.time() - scheduler["heartbeat_epoch"]
+                if scheduler["heartbeat_epoch"]
+                else None
+            )
+            database_ok = DATABASE_READY
+            if database_ok:
+                try:
+                    storage.get_statuses(DATABASE_FILE)
+                except Exception as error:
+                    database_ok = False
+                    set_storage_health(error)
+            with STORAGE_HEALTH_LOCK:
+                database_ok = database_ok and STORAGE_HEALTH["ok"]
+            scheduler_ok = (
+                scheduler["state"] in ("running", "idle")
+                and heartbeat_age is not None
+                and heartbeat_age <= 10
+            )
+            ready = database_ok and scheduler_ok
+            self._send_json(
+                200 if ready else 503,
+                {
+                    "ok": ready,
+                    "database": "ok" if database_ok else "error",
+                    "scheduler": scheduler["state"],
+                    "heartbeat_age_seconds": heartbeat_age,
+                    "scheduler_ok": scheduler_ok,
+                    "successful_checks": scheduler["successful_checks"],
+                    "failed_checks": scheduler["failed_checks"],
+                    "restart_count": scheduler["restart_count"],
+                },
+            )
+            return
         if path == "/health":
             with STORAGE_HEALTH_LOCK:
                 storage_ok = STORAGE_HEALTH["ok"]
@@ -1202,14 +1291,21 @@ def _run_full_site_scan(routes: list[dict], state: dict, minimum_age_seconds: fl
                 routes,
             ))
         available = sum(result == "available" for result in results)
-        errors = sum(result == "error" for result in results)
+        successful = sum(result in ("available", "none") for result in results)
+        errors = sum(result in ("error", "unknown") for result in results)
         checked = sum(result != "skipped" for result in results)
+        record_scheduler_scan(
+            successful,
+            errors,
+            "" if not errors else f"Ошибок проверки в обходе: {errors}",
+        )
         print(
             f"Сайт: проверено страниц записи {checked}/{len(routes)}, доступные: {available}, "
             f"ошибки: {errors}; заняло {int(time.monotonic() - started)} с.",
             flush=True,
         )
     except Exception as error:
+        record_scheduler_scan(0, max(1, len(routes)), str(error)[:1000])
         print(f"Ошибка полного обхода страниц записи: {error}", flush=True)
 
 
@@ -1217,7 +1313,10 @@ def site_availability_loop(state: dict) -> None:
     routes = catalog_booking_routes()
     if not routes:
         print("Проверка сайта: в catalog.json нет ссылок на страницы записи.", flush=True)
-        return
+        while not routes:
+            update_scheduler(state="idle", heartbeat_epoch=time.time(), last_error="")
+            time.sleep(5)
+            routes = catalog_booking_routes()
 
     saved_statuses = storage.get_statuses(DATABASE_FILE)
     now_epoch = time.time()
@@ -1232,9 +1331,11 @@ def site_availability_loop(state: dict) -> None:
             SITE_LAST_CHECKED[route["url"]] = now_monotonic - age
 
     print(f"Проверка сайта запущена: {len(routes)} уникальных страниц записи.", flush=True)
+    update_scheduler(state="running", heartbeat_epoch=time.time(), last_error="")
     next_full_scan = 0.0
     next_fast_scan = 0.0
     while True:
+        update_scheduler(heartbeat_epoch=time.time())
         now = time.monotonic()
         watch_time = is_watch_time(datetime.now(MOSCOW))
         if now >= next_full_scan:
@@ -1260,6 +1361,23 @@ def site_availability_loop(state: dict) -> None:
         elif not watch_time:
             next_fast_scan = 0.0
         time.sleep(1)
+
+
+def site_availability_supervisor(state: dict) -> None:
+    while True:
+        try:
+            update_scheduler(state="starting", heartbeat_epoch=time.time())
+            site_availability_loop(state)
+        except Exception as error:
+            scheduler = scheduler_snapshot()
+            update_scheduler(
+                state="restarting",
+                heartbeat_epoch=time.time(),
+                last_error=str(error)[:1000],
+                restart_count=scheduler["restart_count"] + 1,
+            )
+            print(f"Планировщик проверок завершился; повторный запуск через 5 с: {error}", flush=True)
+            time.sleep(5)
 
 
 def second_tuesday(year: int, month: int) -> datetime:
@@ -1337,6 +1455,7 @@ def handle_updates(state: dict, offset: int) -> int:
 
 
 def main() -> None:
+    global DATABASE_READY
     if not TOKEN:
         raise SystemExit("Задайте переменную окружения TELEGRAM_BOT_TOKEN с токеном Telegram-бота.")
     migration = storage.initialize_database(
@@ -1344,6 +1463,7 @@ def main() -> None:
         STATE_FILE,
         [f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes],
     )
+    DATABASE_READY = True
     set_storage_health()
     if migration is not None:
         print(
@@ -1369,9 +1489,9 @@ def main() -> None:
         daemon=True,
     ).start()
     threading.Thread(
-        target=site_availability_loop,
+        target=site_availability_supervisor,
         args=(state,),
-        name="site-availability",
+        name="site-availability-supervisor",
         daemon=True,
     ).start()
     offset = 0
