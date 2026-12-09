@@ -341,7 +341,6 @@
           ? "В этом городе не найдено экскурсий с таким названием."
           : "На сайте музея сейчас нет опубликованных экскурсий для этого города.");
       }
-      errorBanner.classList.remove("show");
     }
 
     function normalizeSearch(value) {
@@ -409,7 +408,6 @@
           ? "Проверка доступности ещё не завершилась. Данные появятся после первого цикла мониторинга."
           : "Подходящих экскурсий со свободными местами не найдено.");
       }
-      errorBanner.classList.remove("show");
     }
 
     function render(data) {
@@ -418,23 +416,57 @@
       else renderCityPage(data);
     }
 
+    let activeStatusController = null;
+    let statusRequestId = 0;
+    let statusRefreshTimer = null;
+
     async function loadStatus() {
+      const requestId = ++statusRequestId;
+      activeStatusController?.abort();
+      const controller = new AbortController();
+      activeStatusController = controller;
+      let timedOut = false;
+      const timeout = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 15000);
       refreshButton.disabled = true;
       try {
         const statusUrl = availableView
           ? `/api/status?all=1&ts=${Date.now()}`
           : `/api/status?branch=${encodeURIComponent(citySelect.value || selectedCity())}&ts=${Date.now()}`;
-        const response = await fetch(statusUrl, { cache: "no-store" });
+        const response = await fetch(statusUrl, { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        render(await response.json());
+        const data = await response.json();
+        if (requestId !== statusRequestId) return;
+        render(data);
+        errorBanner.classList.remove("show");
       } catch (error) {
-        errorBanner.classList.add("show");
+        if (requestId === statusRequestId && (timedOut || error.name !== "AbortError")) {
+          errorBanner.classList.add("show");
+        }
       } finally {
-        refreshButton.disabled = false;
+        window.clearTimeout(timeout);
+        if (requestId === statusRequestId) {
+          activeStatusController = null;
+          refreshButton.disabled = false;
+        }
       }
     }
 
-    refreshButton.addEventListener("click", loadStatus);
+    function scheduleStatusRefresh() {
+      window.clearTimeout(statusRefreshTimer);
+      if (document.hidden) return;
+      statusRefreshTimer = window.setTimeout(async () => {
+        await loadStatus();
+        scheduleStatusRefresh();
+      }, 30000);
+    }
+
+    refreshButton.addEventListener("click", async () => {
+      await loadStatus();
+      scheduleStatusRefresh();
+    });
     searchInput.addEventListener("input", () => {
       if (latestData) {
         if (availableView) renderAvailablePage(latestData);
@@ -445,10 +477,17 @@
       const url = new URL(window.location.href);
       url.searchParams.set("branch", citySelect.value);
       window.history.replaceState({}, "", url);
-      loadStatus();
+      loadStatus().then(scheduleStatusRefresh);
     });
-    loadStatus();
-    window.setInterval(loadStatus, 30000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        window.clearTimeout(statusRefreshTimer);
+        activeStatusController?.abort();
+      } else {
+        loadStatus().then(scheduleStatusRefresh);
+      }
+    });
+    loadStatus().then(scheduleStatusRefresh);
   </script>
 </body>
 </html>
