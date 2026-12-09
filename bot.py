@@ -1767,8 +1767,10 @@ def main() -> None:
         print(f"Старые подписки перенесены на ключи каталога: {remapped}.", flush=True)
     try:
         configure_bot_commands()
-    except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
         print(f"Не удалось обновить список команд Telegram: {error}", flush=True)
+        if isinstance(error, TelegramAPIError) and error.error_code in (401, 403):
+            print("Проверьте TELEGRAM_BOT_TOKEN и права бота: настройка команд отклонена Telegram.", flush=True)
     state = load_state()
     start_status_server()
     if not STATUS_WEB_URL:
@@ -1792,9 +1794,17 @@ def main() -> None:
     while True:
         try:
             offset = handle_updates(state, offset)
-        except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
             print(f"Ошибка Telegram API: {error}", flush=True)
-            time.sleep(3)
+            if isinstance(error, TelegramAPIError) and error.error_code in (401, 403):
+                print("Telegram отклонил авторизацию бота; проверьте TELEGRAM_BOT_TOKEN.", flush=True)
+                time.sleep(30)
+            elif isinstance(error, TelegramAPIError) and error.retry_after is not None:
+                time.sleep(error.retry_after)
+            elif isinstance(error, TelegramAPIError) and error.error_code >= 500:
+                time.sleep(2 + (time.monotonic() % 3))
+            else:
+                time.sleep(3)
 
 
 if __name__ == "__main__":
