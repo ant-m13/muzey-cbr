@@ -46,7 +46,14 @@
     .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
     .city-selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+    .search-control { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .search-control input { width: min(320px, 64vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 13px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
+    .search-control input:focus { border-color: var(--green); outline: 2px solid #063e3222; }
+    .view-link { display: inline-flex; align-items: center; min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding: 8px 13px; background: var(--paper); color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+    .view-link:hover { border-color: var(--green); background: var(--green-soft); }
+    [hidden] { display: none !important; }
     .monitoring-note { margin: 0 0 10px; border-radius: 10px; padding: 10px 13px; background: var(--amber-soft); color: var(--amber); font-size: 13px; line-height: 1.45; }
+    .city-heading td { padding: 11px 20px; border-top: 1px solid var(--line); background: #faf7f4; color: var(--green); font-size: 13px; font-weight: 750; }
     .excursion-meta { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.4; }
     .refresh {
       border: 1px solid var(--yellow); border-radius: 999px; padding: 9px 14px; background: var(--yellow);
@@ -90,6 +97,8 @@
       table, tbody { display: block; }
       thead { display: none; }
       tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; margin: 0 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 8px 24px #29292908; }
+      tbody tr.city-heading { display: block; margin: 18px 0 8px; overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+      .city-heading td { padding: 4px 2px; border: 0; background: transparent; font-size: 14px; }
       td { display: block; min-width: 0; padding: 12px; border: 0; }
       td:first-child { grid-column: 1 / -1; padding: 15px 14px 10px; }
       td:not(:first-child)::before { display: block; margin-bottom: 8px; color: #7a877f; font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
@@ -104,15 +113,20 @@
 </head>
 <body>
   <main class="page">
-    <div class="topline"><span class="mark"></span> Музей Банка России · Нижний Новгород</div>
-    <h1>Экскурсии</h1>
-    <p class="lead">Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
+    <div class="topline"><span class="mark"></span><span id="topline-label">Музей Банка России · Нижний Новгород</span></div>
+    <h1 id="page-title">Экскурсии</h1>
+    <p class="lead" id="page-lead">Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
     <section class="toolbar" aria-live="polite">
       <div class="checked" id="checked-at">Загружаю данные…</div>
       <div class="toolbar-actions">
         <label class="city-selector" for="city-select">Город
           <select id="city-select" aria-label="Выбрать город"></select>
         </label>
+        <label class="search-control" id="search-control" for="search-input" hidden>Поиск экскурсии
+          <input id="search-input" type="search" placeholder="Введите название" autocomplete="off">
+        </label>
+        <a class="view-link" id="available-link" href="/?view=available">Все города · есть места</a>
+        <a class="view-link" id="city-view-link" href="/" hidden>Выбрать город</a>
         <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
       </div>
     </section>
@@ -132,7 +146,17 @@
     const errorBanner = document.getElementById("error");
     const refreshButton = document.getElementById("refresh");
     const citySelect = document.getElementById("city-select");
+    const citySelector = document.querySelector(".city-selector");
+    const searchControl = document.getElementById("search-control");
+    const searchInput = document.getElementById("search-input");
+    const availableLink = document.getElementById("available-link");
+    const cityViewLink = document.getElementById("city-view-link");
     const monitoringNote = document.getElementById("monitoring-note");
+    const pageTitle = document.getElementById("page-title");
+    const pageLead = document.getElementById("page-lead");
+    const toplineLabel = document.getElementById("topline-label");
+    const availableView = new URLSearchParams(window.location.search).get("view") === "available";
+    let latestData = null;
 
     function selectedCity() {
       return new URLSearchParams(window.location.search).get("branch") || "nizhniy-novgorod";
@@ -187,10 +211,61 @@
       return cell;
     }
 
-    function render(data) {
+    function renderHeader(data) {
       checkedAt.textContent = data.monitored
         ? `Последняя проверка: ${data.checked_at}`
         : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;
+      monitoringNote.hidden = false;
+      monitoringNote.textContent = "Страницы записи проверяются каждые 15 минут. Во второй вторник месяца с 10:00 до 18:00 по Москве каждые 30 секунд дополнительно проверяются экскурсии, выбранные пользователями бота. Доступность может измениться до перехода на сайт бронирования.";
+    }
+
+    function appendExcursionRow(excursion) {
+      const row = document.createElement("tr");
+      const titleCell = document.createElement("td");
+      const title = document.createElement("a");
+      title.className = "excursion-link";
+      title.href = excursion.description_url;
+      title.target = "_blank";
+      title.rel = "noopener noreferrer";
+      title.textContent = excursion.name;
+      titleCell.append(title);
+      const details = [excursion.target_audience.join(", "), excursion.duration].filter(Boolean).join(" · ");
+      if (details) {
+        const meta = document.createElement("span");
+        meta.className = "excursion-meta";
+        meta.textContent = details;
+        titleCell.append(meta);
+      }
+      row.append(
+        titleCell,
+        availabilityCell(excursion.availability.group),
+        availabilityCell(excursion.availability.individual),
+      );
+      rows.append(row);
+    }
+
+    function appendEmptyRow(message) {
+      const emptyRow = document.createElement("tr");
+      const emptyCell = document.createElement("td");
+      emptyCell.colSpan = 3;
+      emptyCell.textContent = message;
+      emptyRow.append(emptyCell);
+      rows.append(emptyRow);
+    }
+
+    function renderCityPage(data) {
+      renderHeader(data);
+      citySelector.hidden = false;
+      searchControl.hidden = true;
+      availableLink.hidden = false;
+      cityViewLink.hidden = true;
+      pageTitle.textContent = "Экскурсии";
+      pageLead.textContent = "Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.";
+      toplineLabel.textContent = `Музей Банка России · ${data.city_name || "город не выбран"}`;
+      const allPageUrl = new URL("/", window.location.origin);
+      allPageUrl.searchParams.set("view", "available");
+      allPageUrl.searchParams.set("branch", data.city_code);
+      availableLink.href = `${allPageUrl.pathname}${allPageUrl.search}`;
       citySelect.replaceChildren(...data.cities.map((city) => {
         const option = document.createElement("option");
         option.value = city.code;
@@ -199,7 +274,6 @@
         return option;
       }));
       citySelect.value = data.city_code;
-      monitoringNote.hidden = false;
       if (data.suspended) {
         monitoringNote.textContent = "В этом филиале экскурсии временно не проводятся.";
       } else if (!data.monitored) {
@@ -210,41 +284,92 @@
       document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
       rows.replaceChildren();
       for (const excursion of data.excursions) {
-        const row = document.createElement("tr");
-        const titleCell = document.createElement("td");
-        const title = document.createElement("a");
-        title.className = "excursion-link";
-        title.href = excursion.description_url;
-        title.target = "_blank";
-        title.rel = "noopener noreferrer";
-        title.textContent = excursion.name;
-        titleCell.append(title);
-        const details = [excursion.target_audience.join(", "), excursion.duration].filter(Boolean).join(" · ");
-        if (details) {
-          const meta = document.createElement("span");
-          meta.className = "excursion-meta";
-          meta.textContent = details;
-          titleCell.append(meta);
-        }
-        row.append(titleCell, availabilityCell(excursion.availability.group), availabilityCell(excursion.availability.individual));
-        rows.append(row);
+        appendExcursionRow(excursion);
       }
       if (!data.excursions.length) {
-        const emptyRow = document.createElement("tr");
-        const emptyCell = document.createElement("td");
-        emptyCell.colSpan = 3;
-        emptyCell.textContent = "На сайте музея сейчас нет опубликованных экскурсий для этого города.";
-        emptyRow.append(emptyCell);
-        rows.append(emptyRow);
+        appendEmptyRow("На сайте музея сейчас нет опубликованных экскурсий для этого города.");
       }
       errorBanner.classList.remove("show");
+    }
+
+    function normalizeSearch(value) {
+      return value.normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim();
+    }
+
+    function hasAvailableSlots(availability) {
+      return availability.state === "available" && Array.isArray(availability.slots) && availability.slots.length > 0;
+    }
+
+    function excursionCountLabel(count) {
+      const lastTwo = count % 100;
+      const last = count % 10;
+      if (lastTwo >= 11 && lastTwo <= 14) return `${count} экскурсий`;
+      if (last === 1) return `${count} экскурсия`;
+      if (last >= 2 && last <= 4) return `${count} экскурсии`;
+      return `${count} экскурсий`;
+    }
+
+    function renderAvailablePage(data) {
+      renderHeader(data);
+      citySelector.hidden = true;
+      searchControl.hidden = false;
+      availableLink.hidden = true;
+      cityViewLink.hidden = false;
+      const cityPageUrl = new URL("/", window.location.origin);
+      cityPageUrl.searchParams.set("branch", selectedCity());
+      cityViewLink.href = `${cityPageUrl.pathname}${cityPageUrl.search}`;
+      pageTitle.textContent = "Экскурсии со свободными местами";
+      pageLead.textContent = "Показаны только экскурсии с подтверждёнными свободными сеансами. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.";
+      toplineLabel.textContent = "Музей Банка России · все города";
+      document.title = "Свободные экскурсии · Музей Банка России";
+      rows.replaceChildren();
+
+      const query = normalizeSearch(searchInput.value);
+      const sortedCities = [...data.cities].sort((left, right) =>
+        left.city_name.localeCompare(right.city_name, "ru", { sensitivity: "base" })
+      );
+      let totalMatches = 0;
+      for (const city of sortedCities) {
+        const excursions = city.excursions.filter((excursion) => {
+          const available = hasAvailableSlots(excursion.availability.group)
+            || hasAvailableSlots(excursion.availability.individual);
+          return available && normalizeSearch(excursion.name).includes(query);
+        });
+        if (!excursions.length) continue;
+
+        const cityRow = document.createElement("tr");
+        cityRow.className = "city-heading";
+        const cityCell = document.createElement("td");
+        cityCell.colSpan = 3;
+        cityCell.textContent = `${city.city_name} · ${excursionCountLabel(excursions.length)}`;
+        cityRow.append(cityCell);
+        rows.append(cityRow);
+        for (const excursion of excursions) appendExcursionRow(excursion);
+        totalMatches += excursions.length;
+      }
+
+      if (!totalMatches) {
+        const waiting = data.checked_at === "Проверка ещё не выполнялась";
+        appendEmptyRow(waiting
+          ? "Проверка доступности ещё не завершилась. Данные появятся после первого цикла мониторинга."
+          : "Подходящих экскурсий со свободными местами не найдено.");
+      }
+      errorBanner.classList.remove("show");
+    }
+
+    function render(data) {
+      latestData = data;
+      if (availableView) renderAvailablePage(data);
+      else renderCityPage(data);
     }
 
     async function loadStatus() {
       refreshButton.disabled = true;
       try {
-        const branch = encodeURIComponent(citySelect.value || selectedCity());
-        const response = await fetch(`/api/status?branch=${branch}&ts=${Date.now()}`, { cache: "no-store" });
+        const statusUrl = availableView
+          ? `/api/status?all=1&ts=${Date.now()}`
+          : `/api/status?branch=${encodeURIComponent(citySelect.value || selectedCity())}&ts=${Date.now()}`;
+        const response = await fetch(statusUrl, { cache: "no-store" });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         render(await response.json());
       } catch (error) {
@@ -255,6 +380,9 @@
     }
 
     refreshButton.addEventListener("click", loadStatus);
+    searchInput.addEventListener("input", () => {
+      if (latestData) renderAvailablePage(latestData);
+    });
     citySelect.addEventListener("change", () => {
       const url = new URL(window.location.href);
       url.searchParams.set("branch", citySelect.value);

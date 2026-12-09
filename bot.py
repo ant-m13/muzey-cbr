@@ -184,10 +184,11 @@ def command_keyboard(chat_id: int | str) -> dict:
     }
 
 
-def website_button_markup() -> dict | None:
-    if not STATUS_WEB_URL:
-        return None
-    return {"inline_keyboard": [[{"text": "🌐 Открыть таблицу", "url": STATUS_WEB_URL}]]}
+def available_page_url() -> str:
+    parts = urllib.parse.urlsplit(STATUS_WEB_URL)
+    query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+    query["view"] = "available"
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
 def configure_bot_commands() -> None:
@@ -235,7 +236,7 @@ def subscription_keyboard(subscriptions: set[str]) -> dict:
             {"text": f"Индив. {individual_mark}", "callback_data": f"t:{index}:i"},
         ])
     if STATUS_WEB_URL:
-        rows.append([{"text": "🌐 Открыть таблицу", "url": STATUS_WEB_URL}])
+        rows.append([{"text": "🌐 Открыть таблицу", "url": available_page_url()}])
     rows.append([{"text": "Готово", "callback_data": "close"}])
     return {"inline_keyboard": rows}
 
@@ -514,19 +515,7 @@ def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
     return "\n".join(rows)
 
 
-def web_status_payload(city_code: str | None = None) -> dict:
-    statuses = storage.get_statuses(DATABASE_FILE)
-    with CATALOG_LOCK:
-        catalog = CATALOG
-    cities = catalog.get("cities", [])
-    if not city_code:
-        city_code = "nizhniy-novgorod"
-    city = next((item for item in cities if item.get("code") == city_code), None)
-    if city is None:
-        city = next((item for item in cities if item.get("code") == "nizhniy-novgorod"), None)
-    if city is None:
-        city = {"code": city_code, "name": "", "excursions": []}
-
+def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str) -> dict:
     excursions = []
     city_status_keys = set()
     for item in city.get("excursions", []):
@@ -552,6 +541,19 @@ def web_status_payload(city_code: str | None = None) -> dict:
             "duration": item.get("duration", ""),
             "availability": availability,
         })
+    return {
+        "city_code": city.get("code", ""),
+        "city_name": city.get("name", ""),
+        "excursion_count": city.get("excursion_count", 0),
+        "suspended": city.get("suspended", False),
+        "catalog_updated_at": catalog_updated_at,
+        "monitored": bool(city_status_keys),
+        "checked_at": status_checked_label(statuses, city_status_keys),
+        "excursions": excursions,
+    }
+
+
+def format_catalog_updated_at(catalog: dict) -> str:
     catalog_updated_at = catalog.get("updated_at", "")
     try:
         parsed_catalog_time = datetime.fromisoformat(catalog_updated_at)
@@ -560,6 +562,23 @@ def web_status_payload(city_code: str | None = None) -> dict:
         catalog_updated_at = parsed_catalog_time.astimezone(MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
     except ValueError:
         pass
+    return catalog_updated_at
+
+
+def web_status_payload(city_code: str | None = None) -> dict:
+    statuses = storage.get_statuses(DATABASE_FILE)
+    with CATALOG_LOCK:
+        catalog = CATALOG
+    cities = catalog.get("cities", [])
+    if not city_code:
+        city_code = "nizhniy-novgorod"
+    city = next((item for item in cities if item.get("code") == city_code), None)
+    if city is None:
+        city = next((item for item in cities if item.get("code") == "nizhniy-novgorod"), None)
+    if city is None:
+        city = {"code": city_code, "name": "", "excursions": []}
+    catalog_updated_at = format_catalog_updated_at(catalog)
+    payload = web_city_status_payload(city, statuses, catalog_updated_at)
     return {
         "cities": [
             {
@@ -570,13 +589,32 @@ def web_status_payload(city_code: str | None = None) -> dict:
             }
             for item in cities
         ],
-        "city_code": city.get("code", ""),
-        "city_name": city.get("name", ""),
-        "suspended": city.get("suspended", False),
+        **payload,
+    }
+
+
+def web_all_status_payload() -> dict:
+    statuses = storage.get_statuses(DATABASE_FILE)
+    with CATALOG_LOCK:
+        catalog = CATALOG
+    cities = catalog.get("cities", [])
+    catalog_updated_at = format_catalog_updated_at(catalog)
+    city_payloads = [
+        web_city_status_payload(city, statuses, catalog_updated_at)
+        for city in cities
+    ]
+    status_keys = {
+        site_status_key(url, mode)
+        for city in cities
+        for excursion in city.get("excursions", [])
+        for mode, url in (excursion.get("reservation_urls") or {}).items()
+        if mode in ("group", "individual") and url
+    }
+    return {
         "catalog_updated_at": catalog_updated_at,
-        "monitored": bool(city_status_keys),
-        "checked_at": status_checked_label(statuses, city_status_keys),
-        "excursions": excursions,
+        "monitored": bool(status_keys),
+        "checked_at": status_checked_label(statuses, status_keys),
+        "cities": city_payloads,
     }
 
 
@@ -586,8 +624,12 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
         path = parsed_url.path
         if path == "/api/status":
             query = urllib.parse.parse_qs(parsed_url.query)
-            branch = query.get("branch", [""])[0]
-            payload = json.dumps(web_status_payload(branch), ensure_ascii=False).encode("utf-8")
+            if query.get("all", [""])[0] == "1":
+                status_payload = web_all_status_payload()
+            else:
+                branch = query.get("branch", [""])[0]
+                status_payload = web_status_payload(branch)
+            payload = json.dumps(status_payload, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
