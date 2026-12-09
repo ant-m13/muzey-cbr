@@ -26,6 +26,7 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 POLL_SECONDS = 30
 SITE_REFRESH_SECONDS = 15 * 60
 STATUS_STALE_SECONDS = SITE_REFRESH_SECONDS * 2
+MONITORING_ERROR_NOTIFICATION_THRESHOLD = 3
 WATCH_START = (10, 0)
 WATCH_END = (18, 0)
 BOT_DATA_DIR = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent))
@@ -342,7 +343,7 @@ def configure_bot_commands() -> None:
         })
 
 
-def subscription_keyboard(subscriptions: set[str]) -> dict:
+def subscription_keyboard(subscriptions: set[str], monitoring_errors_enabled: bool = False) -> dict:
     rows = []
     if STATUS_WEB_URL:
         rows.append([{
@@ -351,12 +352,16 @@ def subscription_keyboard(subscriptions: set[str]) -> dict:
         }])
     if STATUS_WEB_URL:
         rows.append([{"text": "🌐 Открыть таблицу", "url": available_page_url()}])
+    rows.append([{
+        "text": "Сбои мониторинга: " + ("включены" if monitoring_errors_enabled else "выключены"),
+        "callback_data": "monitoring-errors:toggle",
+    }])
     rows.append([{"text": "Выключить все уведомления", "callback_data": "p:none"}])
     rows.append([{"text": "Готово", "callback_data": "close"}])
     return {"inline_keyboard": rows}
 
 
-def subscription_panel_text(subscriptions: set[str]) -> str:
+def subscription_panel_text(subscriptions: set[str], monitoring_errors_enabled: bool = False) -> str:
     entries = catalog_excursion_entries()
     valid_subscriptions = {
         subscription_key(entry["key"], mode)
@@ -387,15 +392,20 @@ def subscription_panel_text(subscriptions: set[str]) -> str:
         if STATUS_WEB_URL
         else "Настройка мини-приложения появится после задания STATUS_WEB_URL."
     )
-    return f"<b>Настройки уведомлений</b>\n{summary}\n\n{instructions}"
+    error_notifications = "включены" if monitoring_errors_enabled else "выключены"
+    return (
+        f"<b>Настройки уведомлений</b>\n{summary}\n"
+        f"Оповещения о сбоях мониторинга: <b>{error_notifications}</b>\n\n{instructions}"
+    )
 
 
 def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
+    monitoring_errors_enabled = storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
     send_message(
         chat_id,
-        subscription_panel_text(subscriptions),
+        subscription_panel_text(subscriptions, monitoring_errors_enabled),
         parse_mode="HTML",
-        reply_markup=subscription_keyboard(subscriptions),
+        reply_markup=subscription_keyboard(subscriptions, monitoring_errors_enabled),
     )
 
 
@@ -462,12 +472,13 @@ def show_admin_panel(chat_id: int) -> None:
 
 
 def edit_subscription_panel(chat_id: int, message_id: int, subscriptions: set[str]) -> None:
+    monitoring_errors_enabled = storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
     telegram("editMessageText", {
         "chat_id": chat_id,
         "message_id": message_id,
-        "text": subscription_panel_text(subscriptions),
+        "text": subscription_panel_text(subscriptions, monitoring_errors_enabled),
         "parse_mode": "HTML",
-        "reply_markup": subscription_keyboard(subscriptions),
+        "reply_markup": subscription_keyboard(subscriptions, monitoring_errors_enabled),
     })
 
 
@@ -493,6 +504,20 @@ def handle_callback(state: dict, callback: dict) -> None:
         return
 
     data = callback.get("data", "")
+    if data == "monitoring-errors:toggle":
+        storage.ensure_user(DATABASE_FILE, chat_id)
+        enabled = not storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
+        storage.set_monitoring_error_notifications(DATABASE_FILE, chat_id, enabled)
+        telegram("answerCallbackQuery", {
+            "callback_query_id": callback["id"],
+            "text": "Оповещения о сбоях включены." if enabled else "Оповещения о сбоях выключены.",
+        })
+        edit_subscription_panel(
+            chat_id,
+            message["message_id"],
+            storage.get_subscriptions(DATABASE_FILE, chat_id),
+        )
+        return
     if data == "close":
         telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
         telegram("editMessageText", {
@@ -1167,6 +1192,19 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
             if is_success
             else previous_availability
         )
+        try:
+            previous_consecutive_errors = int(previous.get("consecutive_errors", 0))
+        except (TypeError, ValueError):
+            previous_consecutive_errors = 0
+        consecutive_errors = 0 if is_success else previous_consecutive_errors + 1
+        error_started_epoch = (
+            None
+            if is_success
+            else previous.get("error_started_epoch") or attempt_epoch
+        )
+        monitoring_error_alerted = (
+            False if is_success else bool(previous.get("monitoring_error_alerted", False))
+        )
         payload = {
             **result,
             "state": result["state"],
@@ -1179,6 +1217,9 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
             "last_success_epoch": success_epoch,
             "last_availability": last_availability,
             "error": "" if is_success else result.get("detail", result["state"]),
+            "consecutive_errors": consecutive_errors,
+            "error_started_epoch": error_started_epoch,
+            "monitoring_error_alerted": monitoring_error_alerted,
         }
         statuses = state.setdefault("statuses", {})
         was_checked = previous_success_epoch is not None
@@ -1189,10 +1230,9 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
                 or result.get("slots") != previous_availability.get("slots")
             )
         )
-        changed = (
+        changed = is_success and (
             (
                 was_checked
-                and is_success
                 and (
                     previous_availability is None
                     or result["state"] != previous_availability.get("state")
@@ -1211,6 +1251,30 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
             )
             event_id = hashlib.sha256(event_source.encode("utf-8")).hexdigest()
 
+        error_event_id = None
+        admin_messages = {}
+        if (
+            not is_success
+            and consecutive_errors >= MONITORING_ERROR_NOTIFICATION_THRESHOLD
+            and not monitoring_error_alerted
+        ):
+            error_source = f"{route['status_key']}|monitoring-error|{error_started_epoch}"
+            error_event_id = hashlib.sha256(error_source.encode("utf-8")).hexdigest()
+            payload["monitoring_error_alerted"] = True
+            detail = payload["error"] or "Неизвестная ошибка проверки"
+            error_message = (
+                f"Сбой мониторинга страницы записи после {consecutive_errors} проверок подряд.\n"
+                f"Тип: {route['mode']}\nСтраница: {url}\nОшибка: {detail}"
+            )
+            admin_messages = {
+                admin_id: {
+                    "method": "sendMessage",
+                    "chat_id": admin_id,
+                    "message": error_message,
+                }
+                for admin_id in ADMIN_IDS
+            }
+
         with STATUS_LOCK:
             updated_statuses = {**statuses, route["status_key"]: payload}
 
@@ -1222,6 +1286,16 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
                     "message": status_table(updated_statuses, selected, changed_subscriptions),
                 }
 
+            def create_error_message(chat_id: str, selected: set[str]) -> dict:
+                return {
+                    "method": "sendMessage",
+                    "chat_id": chat_id,
+                    "message": (
+                        "Сбой мониторинга выбранной вами страницы записи. "
+                        f"Ошибок подряд: {consecutive_errors}. Последняя ошибка: {payload['error']}"
+                    ),
+                }
+
             try:
                 storage.save_status_and_enqueue(
                     DATABASE_FILE,
@@ -1230,6 +1304,9 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
                     event_id,
                     changed_keys,
                     create_message,
+                    error_event_id,
+                    create_error_message,
+                    admin_messages,
                 )
             except Exception as error:
                 set_storage_health(error)
@@ -1256,7 +1333,10 @@ def notification_outbox_loop() -> None:
                 time.sleep(1)
                 continue
             message = notification["payload"]
-            send_rich_message(message["chat_id"], message["message"])
+            if message["method"] == "sendMessage":
+                send_message(message["chat_id"], message["message"])
+            else:
+                send_rich_message(message["chat_id"], message["message"])
             storage.finish_notification(DATABASE_FILE, notification["id"])
         except Exception as error:
             if notification is not None:

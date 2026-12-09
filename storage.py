@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
 
 def _connect(database_path: Path) -> sqlite3.Connection:
@@ -70,9 +70,17 @@ def initialize_database(
             """CREATE TABLE IF NOT EXISTS users (
                 chat_id TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                monitoring_error_notifications INTEGER NOT NULL DEFAULT 0
             )"""
         )
+        user_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "monitoring_error_notifications" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN monitoring_error_notifications INTEGER NOT NULL DEFAULT 0"
+            )
         connection.execute(
             """CREATE TABLE IF NOT EXISTS subscriptions (
                 chat_id TEXT NOT NULL REFERENCES users(chat_id) ON DELETE CASCADE,
@@ -314,6 +322,36 @@ def ensure_user(database_path: Path, chat_id: str | int) -> None:
         )
 
 
+def get_monitoring_error_notifications(database_path: Path, chat_id: str | int) -> bool:
+    with _connection(database_path) as connection:
+        row = connection.execute(
+            "SELECT monitoring_error_notifications FROM users WHERE chat_id = ?",
+            (str(chat_id),),
+        ).fetchone()
+    return bool(row["monitoring_error_notifications"]) if row else False
+
+
+def set_monitoring_error_notifications(
+    database_path: Path,
+    chat_id: str | int,
+    enabled: bool,
+) -> bool:
+    chat_key = str(chat_id)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """INSERT OR IGNORE INTO users(chat_id, created_at, updated_at)
+            VALUES (?, ?, ?)""",
+            (chat_key, now, now),
+        )
+        connection.execute(
+            """UPDATE users SET monitoring_error_notifications = ?, updated_at = ?
+            WHERE chat_id = ?""",
+            (int(enabled), now, chat_key),
+        )
+    return enabled
+
+
 def set_subscriptions(database_path: Path, chat_id: str | int, selections: set[str]) -> set[str]:
     chat_key = str(chat_id)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -414,6 +452,9 @@ def save_status_and_enqueue(
     event_id: str | None,
     changed_keys: set[str],
     message_factory,
+    error_event_id: str | None = None,
+    error_message_factory=None,
+    admin_messages: dict[str, dict] | None = None,
 ) -> None:
     excursion_key, separator, mode = str(status_key).rpartition("|")
     if not separator or not excursion_key or mode not in ("group", "individual"):
@@ -427,7 +468,7 @@ def save_status_and_enqueue(
                 checked_at = excluded.checked_at""",
             (excursion_key, mode, json.dumps(payload, ensure_ascii=False), str(payload.get("checked_at", ""))),
         )
-        if not event_id:
+        if not event_id and not error_event_id:
             return
         parsed_keys = []
         for selection in changed_keys:
@@ -435,28 +476,50 @@ def save_status_and_enqueue(
             if key_separator and key and key_mode in ("group", "individual"):
                 parsed_keys.append((key, key_mode))
         if not parsed_keys:
+            if error_event_id and admin_messages:
+                _enqueue_messages(connection, error_event_id, admin_messages)
             return
         subscribers: dict[str, set[str]] = {}
+        opted_in_subscribers: dict[str, set[str]] = {}
         for offset in range(0, len(parsed_keys), 300):
             chunk = parsed_keys[offset:offset + 300]
             conditions = " OR ".join("(excursion_key = ? AND mode = ?)" for _ in chunk)
             parameters = [value for pair in chunk for value in pair]
             rows = connection.execute(
-                f"SELECT chat_id, excursion_key, mode FROM subscriptions WHERE {conditions}",
+                f"""SELECT subscriptions.chat_id, subscriptions.excursion_key, subscriptions.mode,
+                    users.monitoring_error_notifications
+                    FROM subscriptions JOIN users USING (chat_id) WHERE {conditions}""",
                 parameters,
             ).fetchall()
             for row in rows:
-                subscribers.setdefault(row["chat_id"], set()).add(
-                    f"{row['excursion_key']}|{row['mode']}"
-                )
+                selection = f"{row['excursion_key']}|{row['mode']}"
+                subscribers.setdefault(row["chat_id"], set()).add(selection)
+                if row["monitoring_error_notifications"]:
+                    opted_in_subscribers.setdefault(row["chat_id"], set()).add(selection)
         for chat_id, selections in subscribers.items():
-            message = message_factory(chat_id, selections)
-            connection.execute(
-                """INSERT OR IGNORE INTO notification_outbox
-                (event_id, chat_id, payload_json, created_at)
-                VALUES (?, ?, ?, ?)""",
-                (event_id, chat_id, json.dumps(message, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
-            )
+            if event_id:
+                message = message_factory(chat_id, selections)
+                _enqueue_messages(connection, event_id, {chat_id: message})
+        if error_event_id:
+            if error_message_factory:
+                for chat_id, selections in opted_in_subscribers.items():
+                    if admin_messages and chat_id in admin_messages:
+                        continue
+                    message = error_message_factory(chat_id, selections)
+                    _enqueue_messages(connection, error_event_id, {chat_id: message})
+            if admin_messages:
+                _enqueue_messages(connection, error_event_id, admin_messages)
+
+
+def _enqueue_messages(connection: sqlite3.Connection, event_id: str, messages: dict[str, dict]) -> None:
+    created_at = datetime.now(timezone.utc).isoformat()
+    for chat_id, message in messages.items():
+        connection.execute(
+            """INSERT OR IGNORE INTO notification_outbox
+            (event_id, chat_id, payload_json, created_at)
+            VALUES (?, ?, ?, ?)""",
+            (event_id, str(chat_id), json.dumps(message, ensure_ascii=False), created_at),
+        )
 
 
 def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
