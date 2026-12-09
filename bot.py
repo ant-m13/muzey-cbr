@@ -592,8 +592,9 @@ def status_table(
         "<h2>Экскурсии</h2>",
         f"<p>{checked_label}</p>",
         "<table bordered striped compact>",
-        "<tr><th>Город</th><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr>",
+        "<tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr>",
     ]
+    last_city_code = None
     for entry in catalog_excursion_entries():
         group_key = subscription_key(entry["key"], "group")
         individual_key = subscription_key(entry["key"], "individual")
@@ -608,6 +609,11 @@ def status_table(
             show_individual = show_individual and individual_key in changed_subscriptions
         if not show_group and not show_individual:
             continue
+        if entry["city_code"] != last_city_code:
+            rows.append(
+                f"<tr><th colspan=\"3\">{html.escape(entry['city_name'])}</th></tr>"
+            )
+            last_city_code = entry["city_code"]
         description_url = entry["description_url"]
         title = html.escape(entry["name"])
         if description_url:
@@ -633,8 +639,7 @@ def status_table(
             else "—"
         )
         rows.append(
-            f"<tr><td>{html.escape(entry['city_name'])}</td><td>{title}</td>"
-            f"<td>{group_status}</td><td>{individual_status}</td></tr>"
+            f"<tr><td>{title}</td><td>{group_status}</td><td>{individual_status}</td></tr>"
         )
     rows.append("</table>")
     return "\n".join(rows)
