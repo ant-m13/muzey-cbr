@@ -155,6 +155,20 @@ def send_message(
     telegram("sendMessage", data)
 
 
+def send_rich_message(
+    chat_id: int | str,
+    message_html: str,
+    reply_markup: dict | None = None,
+) -> None:
+    data = {
+        "chat_id": chat_id,
+        "rich_message": {"html": message_html},
+    }
+    if reply_markup:
+        data["reply_markup"] = reply_markup
+    telegram("sendRichMessage", data)
+
+
 def command_keyboard(chat_id: int | str) -> dict:
     rows = [
         [{"text": "/settings"}, {"text": "/status"}],
@@ -414,18 +428,32 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
 
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
-        return "⏳"
+        return "⏳ Проверяется"
     if result["state"] == "available":
-        label = " · ".join(
-            f'{slot["date"]} {slot["time"]} · {slot["seats"]}м.'
+        slots = "<br>".join(
+            f'<a href="{html.escape(url, quote=True)}">'
+            f'{html.escape(slot["date"])} · {html.escape(slot["time"])} · '
+            f'{slot["seats"]} {seat_word(slot["seats"])}</a>'
             for slot in result.get("slots", [])
         )
-        return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
+        return f"🟢 Есть места<br>{slots}"
     if result["state"] == "none":
-        return "—"
+        return "🔴 Мест нет"
     if result["state"] == "error":
-        return "⚠️"
-    return "❔"
+        return "⚠️ Ошибка проверки"
+    return "❔ Не распознано"
+
+
+def seat_word(count: int) -> str:
+    last_two = count % 100
+    last = count % 10
+    if 11 <= last_two <= 14:
+        return "мест"
+    if last == 1:
+        return "место"
+    if 2 <= last <= 4:
+        return "места"
+    return "мест"
 
 
 def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
@@ -452,8 +480,14 @@ def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
 
 
 def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
-    sections = [f"<b>Экскурсии</b>\n{status_checked_label(statuses, subscriptions)}"]
-    for index, (name, modes) in enumerate(EXCURSIONS.items(), start=1):
+    checked_label = html.escape(status_checked_label(statuses, subscriptions))
+    rows = [
+        "<h2>Экскурсии</h2>",
+        f"<p>{checked_label}</p>",
+        "<table bordered striped compact>",
+        "<tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr>",
+    ]
+    for name, modes in EXCURSIONS.items():
         group_key = f"{name}|group"
         individual_key = f"{name}|individual"
         show_group = subscriptions is None or group_key in subscriptions
@@ -461,18 +495,23 @@ def status_table(statuses: dict, subscriptions: set[str] | None = None) -> str:
         if not (show_group or show_individual):
             continue
         description_url = re.sub(r"/reservation-(?:individual|group)/$", "/", modes["individual"])
-        title = f'<a href="{html.escape(description_url, quote=True)}"><b>{index}. {html.escape(name)}</b></a>'
-        group_status = status_cell(statuses.get(group_key), modes["group"]) if show_group else None
-        individual_status = (
-            status_cell(statuses.get(individual_key), modes["individual"]) if show_individual else None
+        title = (
+            f'<a href="{html.escape(description_url, quote=True)}">'
+            f'{html.escape(name)}</a>'
         )
-        booking = []
-        if show_group:
-            booking.append(f"👥 {group_status}")
-        if show_individual:
-            booking.append(f"🧍 {individual_status}")
-        sections.append(f"{title}\n{' | '.join(booking)}")
-    return "\n\n".join(sections)
+        group_status = (
+            status_cell(statuses.get(group_key), modes["group"])
+            if show_group
+            else "Не выбрано"
+        )
+        individual_status = (
+            status_cell(statuses.get(individual_key), modes["individual"])
+            if show_individual
+            else "Не выбрано"
+        )
+        rows.append(f"<tr><td>{title}</td><td>{group_status}</td><td>{individual_status}</td></tr>")
+    rows.append("</table>")
+    return "\n".join(rows)
 
 
 def web_status_payload(city_code: str | None = None) -> dict:
@@ -628,11 +667,9 @@ def check_all(state: dict, selected_only: bool = False) -> None:
         selected = set(selected_list)
         changed_subscriptions = selected & changed_keys
         if changed_subscriptions:
-            send_message(
+            send_rich_message(
                 chat_id,
                 status_table(previous, selected),
-                parse_mode="HTML",
-                reply_markup=website_button_markup(),
             )
     storage.save_statuses(DATABASE_FILE, status_updates)
 
@@ -774,11 +811,9 @@ def handle_updates(state: dict, offset: int) -> int:
             statuses = state.get("statuses", {})
             selected = storage.get_subscriptions(DATABASE_FILE, chat_key)
             if selected:
-                send_message(
+                send_rich_message(
                     chat_id,
                     status_table(statuses, selected),
-                    parse_mode="HTML",
-                    reply_markup=website_button_markup(),
                 )
             else:
                 send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
