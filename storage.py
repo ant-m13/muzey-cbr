@@ -236,6 +236,18 @@ def get_subscriptions(database_path: Path, chat_id: str | int) -> set[str]:
     return {f"{row['excursion_key']}|{row['mode']}" for row in rows}
 
 
+def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str], str]:
+    with _connection(database_path) as connection, _read_transaction(connection):
+        row = connection.execute(
+            "SELECT updated_at FROM users WHERE chat_id = ?", (str(chat_id),)
+        ).fetchone()
+        selections = connection.execute(
+            "SELECT excursion_key, mode FROM subscriptions WHERE chat_id = ?", (str(chat_id),)
+        ).fetchall()
+    version = row["updated_at"] if row else ""
+    return {f"{item['excursion_key']}|{item['mode']}" for item in selections}, version
+
+
 def get_subscribers_for_keys(database_path: Path, selections: set[str]) -> dict[str, list[str]]:
     parsed = []
     for selection in selections:
@@ -352,9 +364,18 @@ def set_monitoring_error_notifications(
     return enabled
 
 
-def set_subscriptions(database_path: Path, chat_id: str | int, selections: set[str]) -> set[str]:
+class SettingsConflictError(Exception):
+    pass
+
+
+def set_subscriptions(
+    database_path: Path,
+    chat_id: str | int,
+    selections: set[str],
+    expected_updated_at: str | None = None,
+) -> set[str]:
     chat_key = str(chat_id)
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     parsed = set()
     for selection in selections:
         excursion_key, separator, mode = selection.rpartition("|")
@@ -367,6 +388,11 @@ def set_subscriptions(database_path: Path, chat_id: str | int, selections: set[s
             "INSERT OR IGNORE INTO users(chat_id, created_at, updated_at) VALUES (?, ?, ?)",
             (chat_key, now, now),
         )
+        current = connection.execute(
+            "SELECT updated_at FROM users WHERE chat_id = ?", (chat_key,)
+        ).fetchone()["updated_at"]
+        if expected_updated_at is not None and current != expected_updated_at:
+            raise SettingsConflictError("Настройки уже изменились в другом окне.")
         connection.execute("UPDATE users SET updated_at = ? WHERE chat_id = ?", (now, chat_key))
         connection.execute("DELETE FROM subscriptions WHERE chat_id = ?", (chat_key,))
         connection.executemany(

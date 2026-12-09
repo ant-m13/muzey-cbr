@@ -119,6 +119,7 @@
     let loaded = false;
     let saving = false;
     let originalSelected = new Set();
+    let settingsVersion = "";
     let requestController = null;
 
     telegram?.ready();
@@ -263,7 +264,11 @@
         requestController = null;
       }
       const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || `Ошибка запроса: ${response.status}`);
+      if (!response.ok || !result.ok) {
+        const error = new Error(result.error || `Ошибка запроса: ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
       return result;
     }
 
@@ -277,7 +282,10 @@
       statusLine.textContent = "";
       try {
         const submitted = new Set(selected);
-        const result = await requestApi("save", { subscriptions: [...submitted] });
+        const result = await requestApi("save", {
+          subscriptions: [...submitted],
+          settings_version: settingsVersion,
+        });
         const saved = new Set(result.subscriptions);
         statusLine.textContent = sameSet(selected, submitted)
           ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
@@ -285,6 +293,7 @@
         if (sameSet(selected, submitted)) {
           selected = saved;
           originalSelected = new Set(saved);
+          settingsVersion = result.settings_version;
         }
         statusLine.classList.remove("error");
         render();
@@ -292,6 +301,11 @@
       } catch (error) {
         statusLine.textContent = error.message;
         statusLine.classList.add("error");
+        if (error.status === 409) {
+          statusLine.textContent += " Нажмите «Перечитать настройки», затем внесите правки заново.";
+          retryLoadButton.textContent = "Перечитать настройки";
+          retryLoadButton.hidden = false;
+        }
       } finally {
         saving = false;
         saveButton.disabled = false;
@@ -309,6 +323,7 @@
       }
       try {
         const result = await requestApi("load");
+        settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
         selected = new Set(result.subscriptions);
@@ -335,6 +350,7 @@
         }
         content.className = "";
         retryLoadButton.hidden = true;
+        retryLoadButton.textContent = "Повторить загрузку";
         telegram?.ready();
       } catch (error) {
         content.className = "error";

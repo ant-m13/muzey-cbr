@@ -979,11 +979,13 @@ def miniapp_catalog_payload(chat_id: str) -> dict:
             "duration": entry["duration"],
             "modes": modes,
         })
-    subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_id) & valid_subscriptions
+    all_subscriptions, settings_version = storage.get_user_settings(DATABASE_FILE, chat_id)
+    subscriptions = all_subscriptions & valid_subscriptions
     return {
         "cities": sorted(cities_by_code.values(), key=lambda city: city["name"].casefold()),
         "excursions": excursions,
         "subscriptions": sorted(subscriptions),
+        "settings_version": settings_version,
     }
 
 
@@ -1013,8 +1015,14 @@ def process_miniapp_request(request_data: dict) -> dict:
     }
     if not selected.issubset(available):
         raise ValueError("В списке есть экскурсия или тип записи, которых нет в каталоге.")
-    saved = storage.set_subscriptions(DATABASE_FILE, chat_id, selected)
-    return {"ok": True, "subscriptions": sorted(saved)}
+    version = request_data.get("settings_version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("Не указана версия настроек. Перечитайте данные.")
+    all_subscriptions, _ = storage.get_user_settings(DATABASE_FILE, chat_id)
+    selected.update(all_subscriptions - available)
+    saved = storage.set_subscriptions(DATABASE_FILE, chat_id, selected, version)
+    _, updated_version = storage.get_user_settings(DATABASE_FILE, chat_id)
+    return {"ok": True, "subscriptions": sorted(saved), "settings_version": updated_version}
 
 
 def web_status_payload(city_code: str | None = None) -> dict:
@@ -1195,6 +1203,9 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             return
         except MiniAppAuthenticationError as error:
             self._send_json(401, {"ok": False, "error": str(error)})
+            return
+        except storage.SettingsConflictError as error:
+            self._send_json(409, {"ok": False, "error": str(error)})
             return
         except ValueError as error:
             self._send_json(400, {"ok": False, "error": str(error)})
