@@ -96,6 +96,8 @@ SITE_FAILURE_COUNTS: dict[str, int] = {}
 SITE_ROUTE_QUEUE: queue.PriorityQueue = queue.PriorityQueue()
 SITE_QUEUE_SEQUENCE = 0
 SITE_QUEUE_WORKERS_STARTED = False
+SITE_QUEUE_THREADS: list[threading.Thread] = []
+OUTBOX_THREAD: threading.Thread | None = None
 
 
 class TelegramAPIError(Exception):
@@ -1178,7 +1180,10 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
                 and heartbeat_age is not None
                 and heartbeat_age <= 10
             )
-            ready = database_ok and scheduler_ok
+            site_workers_alive = sum(worker.is_alive() for worker in SITE_QUEUE_THREADS)
+            outbox_alive = OUTBOX_THREAD is not None and OUTBOX_THREAD.is_alive()
+            workers_ok = site_workers_alive == 4 and outbox_alive
+            ready = database_ok and scheduler_ok and workers_ok
             self._send_json(
                 200 if ready else 503,
                 {
@@ -1187,6 +1192,9 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
                     "scheduler": scheduler["state"],
                     "heartbeat_age_seconds": heartbeat_age,
                     "scheduler_ok": scheduler_ok,
+                    "site_workers_alive": site_workers_alive,
+                    "outbox_worker_alive": outbox_alive,
+                    "workers_ok": workers_ok,
                     "successful_checks": scheduler["successful_checks"],
                     "failed_checks": scheduler["failed_checks"],
                     "restart_count": scheduler["restart_count"],
@@ -1551,15 +1559,22 @@ def _schedule_site_routes(
 def _start_site_queue_workers() -> None:
     global SITE_QUEUE_WORKERS_STARTED
     with SITE_CHECK_LOCK:
-        if SITE_QUEUE_WORKERS_STARTED:
-            return
         SITE_QUEUE_WORKERS_STARTED = True
-    for worker_number in range(4):
-        threading.Thread(
-            target=_site_queue_worker,
-            name=f"site-check-{worker_number + 1}",
-            daemon=True,
-        ).start()
+        running_numbers = {
+            int(worker.name.rsplit("-", 1)[1])
+            for worker in SITE_QUEUE_THREADS
+            if worker.is_alive()
+        }
+        for worker_number in range(1, 5):
+            if worker_number in running_numbers:
+                continue
+            worker = threading.Thread(
+                target=_site_queue_worker,
+                name=f"site-check-{worker_number}",
+                daemon=True,
+            )
+            SITE_QUEUE_THREADS.append(worker)
+            worker.start()
 
 
 def notification_outbox_loop() -> None:
@@ -1630,6 +1645,7 @@ def site_availability_loop(state: dict) -> None:
     next_full_scan = 0.0
     next_fast_scan = 0.0
     while True:
+        _start_site_queue_workers()
         update_scheduler(heartbeat_epoch=time.time())
         now = time.monotonic()
         watch_time = is_watch_time(datetime.now(MOSCOW))
@@ -1753,7 +1769,7 @@ def handle_updates(state: dict, offset: int) -> int:
 
 
 def main() -> None:
-    global DATABASE_READY
+    global DATABASE_READY, OUTBOX_THREAD
     if not TOKEN:
         raise SystemExit("Задайте переменную окружения TELEGRAM_BOT_TOKEN с токеном Telegram-бота.")
     migration = storage.initialize_database(
@@ -1789,11 +1805,12 @@ def main() -> None:
             "Настройте публичный адрес сайта и перезапустите бота.",
             flush=True,
         )
-    threading.Thread(
+    OUTBOX_THREAD = threading.Thread(
         target=notification_outbox_loop,
         name="notification-outbox",
         daemon=True,
-    ).start()
+    )
+    OUTBOX_THREAD.start()
     threading.Thread(
         target=site_availability_supervisor,
         args=(state,),
