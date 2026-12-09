@@ -43,14 +43,20 @@
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 10px; }
     .checked { color: var(--muted); font-size: 13px; }
     .checked strong { color: var(--ink); font-weight: 650; }
-    .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+    .toolbar-actions {
+      display: grid; grid-template-columns: minmax(270px, 1fr) 190px 140px;
+      grid-template-areas: "city view refresh"; align-items: center; gap: 9px;
+    }
     .city-selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .city-selector { grid-area: city; justify-self: end; }
     .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
     .table-search { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .table-search input { width: min(420px, 100%); border: 1px solid var(--line); border-radius: 999px; padding: 10px 14px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
     .table-search input:focus { border-color: var(--green); outline: 2px solid #063e3222; }
     .search-control input:focus { border-color: var(--green); outline: 2px solid #063e3222; }
     .view-link { display: inline-flex; align-items: center; min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding: 8px 13px; background: var(--paper); color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+    #available-link, #city-view-link { grid-area: view; justify-content: center; }
+    #refresh { grid-area: refresh; width: 100%; }
     .view-link:hover { border-color: var(--green); background: var(--green-soft); }
     [hidden] { display: none !important; }
     .monitoring-note { margin: 0 0 10px; border-radius: 10px; padding: 10px 13px; background: var(--amber-soft); color: var(--amber); font-size: 13px; line-height: 1.45; }
@@ -94,6 +100,13 @@
       h1 { margin-top: 6px; }
       .lead { font-size: 14px; }
       .toolbar { align-items: flex-start; margin-top: 14px; }
+      .toolbar-actions {
+        width: 100%; grid-template-columns: minmax(0, 1fr) 140px;
+        grid-template-rows: 42px 36px; grid-template-areas: "city city" "view refresh";
+      }
+      .city-selector { width: 100%; justify-content: flex-end; }
+      .city-selector select { width: min(250px, 62vw); max-width: none; }
+      #available-link, #city-view-link, #refresh { width: 100%; }
       .table-shell { overflow: visible; border: 0; background: transparent; box-shadow: none; }
       table, tbody { display: block; }
       thead { display: none; }
