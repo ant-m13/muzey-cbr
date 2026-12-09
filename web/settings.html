@@ -288,16 +288,17 @@
           settings_version: settingsVersion,
         });
         const saved = new Set(result.subscriptions);
+        settingsVersion = result.settings_version;
+        originalSelected = new Set(saved);
         statusLine.textContent = sameSet(selected, submitted)
           ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
           : "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз.";
         if (sameSet(selected, submitted)) {
           selected = saved;
-          originalSelected = new Set(saved);
-          settingsVersion = result.settings_version;
         }
         statusLine.classList.remove("error");
         render();
+        updateClosingConfirmation();
         telegram?.HapticFeedback?.notificationOccurred("success");
       } catch (error) {
         statusLine.textContent = error.message;
@@ -342,6 +343,7 @@
         summary.hidden = false;
         loaded = true;
         render();
+        updateClosingConfirmation();
         if (telegram?.MainButton) {
           savebar.hidden = true;
           telegram.MainButton.setText("Сохранить настройки");
@@ -392,12 +394,17 @@
     saveButton.addEventListener("click", save);
     telegram?.MainButton?.onClick(save);
     retryLoadButton.addEventListener("click", load);
-    telegram?.onEvent?.("beforeunload", (event) => {
-      if (loaded && !sameSet(selected, originalSelected)) event.preventDefault();
-    });
+    function updateClosingConfirmation() {
+      if (!telegram || !loaded) return;
+      if (sameSet(selected, originalSelected)) telegram.disableClosingConfirmation?.();
+      else telegram.enableClosingConfirmation?.();
+    }
     window.addEventListener("beforeunload", (event) => {
       if (loaded && !sameSet(selected, originalSelected)) event.preventDefault();
     });
+    content.addEventListener("click", updateClosingConfirmation);
+    presets.addEventListener("click", updateClosingConfirmation);
+    updateClosingConfirmation();
     load();
   </script>
 </body>
