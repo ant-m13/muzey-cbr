@@ -41,6 +41,9 @@
     .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #fae84b55; }
     h1 { margin: 7px 0 4px; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-weight: 650; font-size: clamp(30px, 3.8vw, 40px); letter-spacing: -.025em; }
     .lead { max-width: 760px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+    .resource-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; }
+    .resource-links a { color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
+    .resource-links a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 10px; }
     .checked { color: var(--muted); font-size: 13px; }
     .checked strong { color: var(--ink); font-weight: 650; }
@@ -131,6 +134,10 @@
     <div class="topline"><span class="mark"></span><span id="topline-label">Музей Банка России · Нижний Новгород</span></div>
     <h1 id="page-title">Экскурсии</h1>
     <p class="lead" id="page-lead">Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
+    <nav class="resource-links" aria-label="Полезные ссылки">
+      <a href="https://museum.cbr.ru/excursions/" target="_blank" rel="noopener noreferrer">Экскурсии на сайте музея</a>
+      <a href="https://t.me/ExcursionsCBR_Bot" target="_blank" rel="noopener noreferrer">Уведомления в Telegram</a>
+    </nav>
     <section class="toolbar" aria-live="polite">
       <div class="checked" id="checked-at">Загружаю данные…</div>
       <div class="toolbar-actions">
@@ -239,7 +246,11 @@
         ? `Последняя проверка: ${data.checked_at}`
         : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;
       monitoringNote.hidden = false;
-      monitoringNote.textContent = "Страницы записи проверяются каждые 15 минут. Во второй вторник месяца с 10:00 до 18:00 по Москве каждые 30 секунд дополнительно проверяются экскурсии, выбранные пользователями бота. Доступность может измениться до перехода на сайт бронирования.";
+      monitoringNote.textContent = data.suspended
+        ? "В этом филиале экскурсии временно не проводятся."
+        : !availableView && !data.monitored
+          ? "Для экскурсий этого города пока не опубликованы страницы записи."
+          : "Страницы записи проверяются каждые 15 минут. Во второй вторник месяца с 10:00 до 18:00 по Москве страницы экскурсий, выбранных в боте, проверяются каждые 30 секунд. Наличие мест может измениться до перехода к бронированию.";
     }
 
     function appendExcursionRow(excursion) {
@@ -296,13 +307,6 @@
         return option;
       }));
       citySelect.value = data.city_code;
-      if (data.suspended) {
-        monitoringNote.textContent = "В этом филиале экскурсии временно не проводятся.";
-      } else if (!data.monitored) {
-        monitoringNote.textContent = "Для экскурсий этого города пока не опубликованы страницы записи.";
-      } else {
-        monitoringNote.textContent = "Страницы записи обновляются каждые 15 минут. Во второй вторник месяца с 10:00 до 18:00 по Москве экскурсии, выбранные пользователями бота, проверяются каждые 30 секунд.";
-      }
       document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
       rows.replaceChildren();
       const query = normalizeSearch(searchInput.value);
