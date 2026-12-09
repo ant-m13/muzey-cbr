@@ -530,7 +530,7 @@ def status_cell(result: dict | None, url: str) -> str:
     if result["state"] == "available":
         slots = "<br>".join(
             f'<a href="{html.escape(url, quote=True)}">'
-            f'{html.escape(slot["date"])} · {html.escape(slot["time"])} · '
+            f'{html.escape(weekday_date_label(slot["date"]))} · {html.escape(slot["time"])} · '
             f'{slot["seats"]} {seat_word(slot["seats"])}</a>'
             for slot in result.get("slots", [])
         )
@@ -552,6 +552,15 @@ def seat_word(count: int) -> str:
     if 2 <= last <= 4:
         return "места"
     return "мест"
+
+
+def weekday_date_label(date_text: str) -> str:
+    weekdays = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+    try:
+        date = datetime.strptime(date_text, "%d.%m.%Y")
+    except (TypeError, ValueError):
+        return date_text
+    return f"{weekdays[date.weekday()]}, {date_text}"
 
 
 def latest_checked_label(statuses: dict, status_keys: set[str]) -> str:

@@ -192,6 +192,15 @@
       return `${count} мест`;
     }
 
+    function weekdayDateLabel(dateText) {
+      const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(dateText);
+      if (!match) return dateText;
+      const [, day, month, year] = match;
+      const weekdays = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+      const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+      return `${weekdays[date.getUTCDay()]}, ${dateText}`;
+    }
+
     function availabilityCell(result) {
       const cell = document.createElement("td");
       const status = document.createElement("div");
@@ -206,7 +215,7 @@
           link.href = result.booking_url;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
-          link.textContent = `${slot.date} · ${slot.time} · ${seatLabel(slot.seats)}`;
+          link.textContent = `${weekdayDateLabel(slot.date)} · ${slot.time} · ${seatLabel(slot.seats)}`;
           slots.append(link);
         }
         status.append(slots);
