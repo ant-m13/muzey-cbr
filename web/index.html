@@ -224,7 +224,12 @@
       const cell = document.createElement("td");
       const status = document.createElement("div");
       status.className = "status";
-      if (result.state === "available" && result.slots.length) {
+      if (result.stale) {
+        status.append(makeBadge("Данные устарели", "error"));
+        status.title = result.error || (result.last_success_at
+          ? `Последняя успешная проверка: ${result.last_success_at}`
+          : "Успешных проверок ещё не было");
+      } else if (result.state === "available" && result.slots.length) {
         status.append(makeBadge("Есть места", "available"));
         const slots = document.createElement("div");
         slots.className = "slots";
@@ -240,8 +245,9 @@
         status.append(slots);
       } else if (result.state === "none" || result.state === "available") {
         status.append(makeBadge("Мест нет", "none"));
-      } else if (result.state === "error") {
+      } else if (result.state === "error" || result.state === "unknown") {
         status.append(makeBadge("Ошибка проверки", "error"));
+        status.title = result.error || "Не удалось подтвердить наличие мест";
       } else if (result.state === "unmonitored") {
         status.append(makeBadge("Пока без мониторинга", "waiting"));
       } else if (result.state === "no_route") {
@@ -255,8 +261,10 @@
 
     function renderHeader(data) {
       checkedAt.textContent = data.monitored
-        ? `Последняя проверка: ${data.checked_at}`
-        : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;
+        ? `Проверено маршрутов: ${data.coverage.checked_routes}/${data.coverage.total_routes} · ${data.coverage.time_range} · проблемных: ${data.coverage.problem_routes}`
+        : data.suspended
+          ? `Мониторинг приостановлен · ${data.coverage.checked_routes}/${data.coverage.total_routes} маршрутов`
+          : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;
       monitoringNote.hidden = false;
       monitoringNote.textContent = data.suspended
         ? "В этом филиале экскурсии временно не проводятся."
@@ -341,7 +349,10 @@
     }
 
     function hasAvailableSlots(availability) {
-      return availability.state === "available" && Array.isArray(availability.slots) && availability.slots.length > 0;
+      return !availability.stale
+        && availability.state === "available"
+        && Array.isArray(availability.slots)
+        && availability.slots.length > 0;
     }
 
     function excursionCountLabel(count) {
@@ -373,6 +384,7 @@
       );
       let totalMatches = 0;
       for (const city of sortedCities) {
+        if (city.suspended) continue;
         const excursions = city.excursions.filter((excursion) => {
           const available = hasAvailableSlots(excursion.availability.group)
             || hasAvailableSlots(excursion.availability.individual);

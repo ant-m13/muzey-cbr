@@ -25,6 +25,7 @@ import storage
 MOSCOW = ZoneInfo("Europe/Moscow")
 POLL_SECONDS = 30
 SITE_REFRESH_SECONDS = 15 * 60
+STATUS_STALE_SECONDS = SITE_REFRESH_SECONDS * 2
 WATCH_START = (10, 0)
 WATCH_END = (18, 0)
 BOT_DATA_DIR = Path(os.environ.get("BOT_DATA_DIR", Path(__file__).parent))
@@ -535,6 +536,8 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
         return "⏳ Проверяется"
+    if route_status_view(result)["stale"]:
+        return "⚠️ Данные устарели"
     if result["state"] == "available":
         slots = "<br>".join(
             f'<a href="{html.escape(url, quote=True)}">'
@@ -572,21 +575,86 @@ def weekday_date_label(date_text: str) -> str:
 
 
 def latest_checked_label(statuses: dict, status_keys: set[str]) -> str:
-    checked_at = [statuses[key].get("checked_at", "") for key in status_keys if key in statuses]
-    dated_checks = []
-    time_only_checks = []
-    for value in checked_at:
+    return city_coverage(statuses, status_keys)["time_range"]
+
+
+def status_timestamp_epoch(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
         try:
-            dated_checks.append(datetime.strptime(value, "%d.%m.%Y %H:%M:%S"))
-        except (TypeError, ValueError):
-            if re.fullmatch(r"\d{2}:\d{2}:\d{2}", value or ""):
-                time_only_checks.append(value)
-    if dated_checks:
-        latest = max(dated_checks)
-        return f"Проверено {latest:%d.%m %H:%M:%S}"
-    if time_only_checks:
-        return f"Проверено в {max(time_only_checks)}"
-    return "Проверка ещё не выполнялась"
+            parsed = datetime.strptime(str(value), "%d.%m.%Y %H:%M:%S").replace(tzinfo=MOSCOW)
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=MOSCOW)
+    return parsed.timestamp()
+
+
+def route_status_view(result: dict, booking_url: str = "") -> dict:
+    attempt_epoch = result.get("last_attempt_epoch", result.get("checked_epoch"))
+    attempt_epoch = status_timestamp_epoch(attempt_epoch)
+    if attempt_epoch is None:
+        attempt_epoch = status_timestamp_epoch(result.get("last_attempt_at", result.get("checked_at")))
+    success_epoch = result.get("last_success_epoch")
+    if success_epoch is None and result.get("state") in ("available", "none"):
+        success_epoch = result.get("checked_epoch")
+    success_epoch = status_timestamp_epoch(success_epoch)
+    if success_epoch is None and result.get("state") in ("available", "none"):
+        success_epoch = status_timestamp_epoch(result.get("last_success_at", result.get("checked_at")))
+    is_stale = (
+        attempt_epoch is not None and success_epoch is None
+    ) or (
+        success_epoch is not None and time.time() - success_epoch > STATUS_STALE_SECONDS
+    )
+    last_availability = result.get("last_availability")
+    if last_availability is None and result.get("state") in ("available", "none"):
+        last_availability = {"state": result["state"], "slots": result.get("slots", [])}
+    return {
+        "state": result.get("state", "unknown"),
+        "slots": [] if is_stale else result.get("slots", []),
+        "booking_url": booking_url,
+        "last_attempt_at": result.get("last_attempt_at", result.get("checked_at", "")),
+        "last_attempt_epoch": attempt_epoch,
+        "last_success_at": result.get("last_success_at") or (
+            result.get("checked_at", "") if success_epoch is not None else ""
+        ),
+        "last_success_epoch": success_epoch,
+        "last_availability": last_availability,
+        "error": result.get("error", result.get("detail", "")),
+        "stale": is_stale,
+    }
+
+
+def city_coverage(statuses: dict, status_keys: set[str]) -> dict:
+    checked = []
+    problems = 0
+    for key in status_keys:
+        result = statuses.get(key, {})
+        view = route_status_view(result)
+        if view["last_attempt_epoch"] is not None:
+            checked.append(view["last_attempt_epoch"])
+        if not view["last_attempt_epoch"] or view["state"] in ("error", "unknown") or view["stale"]:
+            problems += 1
+    oldest = min(checked) if checked else None
+    newest = max(checked) if checked else None
+    time_range = "Проверка ещё не выполнялась"
+    if oldest is not None and newest is not None:
+        oldest_at = datetime.fromtimestamp(oldest, MOSCOW)
+        newest_at = datetime.fromtimestamp(newest, MOSCOW)
+        time_range = f"{oldest_at:%d.%m %H:%M}–{newest_at:%d.%m %H:%M} МСК"
+    return {
+        "checked_routes": len(checked),
+        "total_routes": len(status_keys),
+        "problem_routes": problems,
+        "time_range": time_range,
+    }
 
 
 def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
@@ -672,14 +740,16 @@ def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str)
         for mode in ("group", "individual"):
             url = reservation_urls.get(mode, "")
             key = site_status_key(url, mode) if url else ""
-            if key:
+            if key and not city.get("suspended", False):
                 city_status_keys.add(key)
             result = statuses.get(key, {}) if key else {}
-            availability[mode] = {
-                "state": result.get("state", "unknown") if key else "no_route",
-                "slots": result.get("slots", []),
-                "booking_url": url,
-            }
+            availability[mode] = (
+                {**route_status_view(result, url), "state": "unmonitored", "slots": [], "stale": False}
+                if city.get("suspended", False)
+                else route_status_view(result, url)
+                if key
+                else route_status_view({"state": "no_route"}, url)
+            )
         excursions.append({
             "id": item.get("id", ""),
             "name": item.get("name", ""),
@@ -696,6 +766,7 @@ def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str)
         "catalog_updated_at": catalog_updated_at,
         "monitored": bool(city_status_keys),
         "checked_at": latest_checked_label(statuses, city_status_keys),
+        "coverage": city_coverage(statuses, city_status_keys),
         "excursions": excursions,
     }
 
@@ -853,14 +924,17 @@ def web_all_status_payload() -> dict:
     status_keys = {
         site_status_key(url, mode)
         for city in cities
+        if not city.get("suspended", False)
         for excursion in city.get("excursions", [])
         for mode, url in (excursion.get("reservation_urls") or {}).items()
         if mode in ("group", "individual") and url
     }
+    coverage = city_coverage(statuses, status_keys)
     return {
         "catalog_updated_at": catalog_updated_at,
         "monitored": bool(status_keys),
-        "checked_at": latest_checked_label(statuses, status_keys),
+        "checked_at": coverage["time_range"],
+        "coverage": coverage,
         "cities": city_payloads,
     }
 
@@ -976,18 +1050,65 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
 
     try:
         status_name = route["status_key"].rsplit("|", 1)[0]
-        _, result = fetch_page(((status_name, route["mode"]), url))
+        attempt_epoch = time.time()
+        attempt_at = datetime.fromtimestamp(attempt_epoch, MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
+        try:
+            _, result = fetch_page(((status_name, route["mode"]), url))
+        except Exception as error:
+            result = {"state": "error", "detail": f"Ошибка проверки: {error}"}
+        previous = state.setdefault("statuses", {}).get(route["status_key"], {})
+        previous_availability = previous.get("last_availability")
+        if not isinstance(previous_availability, dict) and previous.get("state") in ("available", "none"):
+            previous_availability = {
+                "state": previous["state"],
+                "slots": previous.get("slots", []),
+            }
+        previous_success_epoch = previous.get("last_success_epoch")
+        if previous_success_epoch is None and previous.get("state") in ("available", "none"):
+            previous_success_epoch = previous.get("checked_epoch")
+        is_success = result["state"] in ("available", "none")
+        success_epoch = time.time() if is_success else previous_success_epoch
+        success_at = (
+            datetime.fromtimestamp(success_epoch, MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
+            if is_success
+            else previous.get("last_success_at", "")
+        )
+        last_availability = (
+            {"state": result["state"], "slots": result.get("slots", [])}
+            if is_success
+            else previous_availability
+        )
         payload = {
             **result,
-            "checked_at": datetime.now(MOSCOW).strftime("%d.%m.%Y %H:%M:%S"),
-            "checked_epoch": time.time(),
+            "state": result["state"],
+            "slots": result.get("slots", []) if is_success else [],
+            "checked_at": attempt_at,
+            "checked_epoch": attempt_epoch,
+            "last_attempt_at": attempt_at,
+            "last_attempt_epoch": attempt_epoch,
+            "last_success_at": success_at,
+            "last_success_epoch": success_epoch,
+            "last_availability": last_availability,
+            "error": "" if is_success else result.get("detail", result["state"]),
         }
         statuses = state.setdefault("statuses", {})
-        previous = statuses.get(route["status_key"], {})
-        was_checked = bool(previous.get("checked_at"))
-        availability_changed = result["state"] == "available" and result.get("slots") != previous.get("slots")
+        was_checked = previous_success_epoch is not None
+        availability_changed = (
+            result["state"] == "available"
+            and (
+                not isinstance(previous_availability, dict)
+                or result.get("slots") != previous_availability.get("slots")
+            )
+        )
         changed = (
-            (was_checked and result["state"] != previous.get("state"))
+            (
+                was_checked
+                and is_success
+                and (
+                    previous_availability is None
+                    or result["state"] != previous_availability.get("state")
+                )
+            )
             or availability_changed
             or (not was_checked and result["state"] == "available")
         )
@@ -995,7 +1116,7 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
         changed_keys = set(route["subscription_keys"])
         if changed:
             event_source = json.dumps(
-                [route["status_key"], payload["checked_epoch"], result["state"], result.get("slots")],
+                [route["status_key"], attempt_epoch, result["state"], result.get("slots")],
                 ensure_ascii=False,
                 sort_keys=True,
             )
