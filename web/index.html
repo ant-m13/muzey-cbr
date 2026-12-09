@@ -46,8 +46,9 @@
     .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
     .city-selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
-    .search-control { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
-    .search-control input { width: min(320px, 64vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 13px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
+    .table-search { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .table-search input { width: min(420px, 100%); border: 1px solid var(--line); border-radius: 999px; padding: 10px 14px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
+    .table-search input:focus { border-color: var(--green); outline: 2px solid #063e3222; }
     .search-control input:focus { border-color: var(--green); outline: 2px solid #063e3222; }
     .view-link { display: inline-flex; align-items: center; min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding: 8px 13px; background: var(--paper); color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
     .view-link:hover { border-color: var(--green); background: var(--green-soft); }
@@ -122,9 +123,6 @@
         <label class="city-selector" for="city-select">Город
           <select id="city-select" aria-label="Выбрать город"></select>
         </label>
-        <label class="search-control" id="search-control" for="search-input" hidden>Поиск экскурсии
-          <input id="search-input" type="search" placeholder="Введите название" autocomplete="off">
-        </label>
         <a class="view-link" id="available-link" href="/?view=available">Все города · есть места</a>
         <a class="view-link" id="city-view-link" href="/" hidden>Выбрать город</a>
         <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
@@ -132,6 +130,9 @@
     </section>
     <div class="error-banner" id="error" role="status">Не удалось загрузить статусы. Попробуйте обновить страницу.</div>
     <p class="monitoring-note" id="monitoring-note" hidden></p>
+    <label class="table-search" for="search-input">Поиск по названию экскурсии
+      <input id="search-input" type="search" placeholder="Введите название экскурсии" autocomplete="off">
+    </label>
     <div class="table-shell">
       <table>
         <thead><tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr></thead>
@@ -147,7 +148,6 @@
     const refreshButton = document.getElementById("refresh");
     const citySelect = document.getElementById("city-select");
     const citySelector = document.querySelector(".city-selector");
-    const searchControl = document.getElementById("search-control");
     const searchInput = document.getElementById("search-input");
     const availableLink = document.getElementById("available-link");
     const cityViewLink = document.getElementById("city-view-link");
@@ -256,7 +256,6 @@
     function renderCityPage(data) {
       renderHeader(data);
       citySelector.hidden = false;
-      searchControl.hidden = true;
       availableLink.hidden = false;
       cityViewLink.hidden = true;
       pageTitle.textContent = "Экскурсии";
@@ -283,11 +282,17 @@
       }
       document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
       rows.replaceChildren();
-      for (const excursion of data.excursions) {
+      const query = normalizeSearch(searchInput.value);
+      const excursions = data.excursions.filter((excursion) =>
+        normalizeSearch(excursion.name).includes(query)
+      );
+      for (const excursion of excursions) {
         appendExcursionRow(excursion);
       }
-      if (!data.excursions.length) {
-        appendEmptyRow("На сайте музея сейчас нет опубликованных экскурсий для этого города.");
+      if (!excursions.length) {
+        appendEmptyRow(query
+          ? "В этом городе не найдено экскурсий с таким названием."
+          : "На сайте музея сейчас нет опубликованных экскурсий для этого города.");
       }
       errorBanner.classList.remove("show");
     }
@@ -312,7 +317,6 @@
     function renderAvailablePage(data) {
       renderHeader(data);
       citySelector.hidden = true;
-      searchControl.hidden = false;
       availableLink.hidden = true;
       cityViewLink.hidden = false;
       const cityPageUrl = new URL("/", window.location.origin);
@@ -381,7 +385,10 @@
 
     refreshButton.addEventListener("click", loadStatus);
     searchInput.addEventListener("input", () => {
-      if (latestData) renderAvailablePage(latestData);
+      if (latestData) {
+        if (availableView) renderAvailablePage(latestData);
+        else renderCityPage(latestData);
+      }
     });
     citySelect.addEventListener("change", () => {
       const url = new URL(window.location.href);
