@@ -208,8 +208,19 @@ def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
         f"https://api.telegram.org/bot{TOKEN}/{method}",
         data=urllib.parse.urlencode(encoded).encode("utf-8"),
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        response_body = error.read().decode("utf-8", errors="replace")
+        try:
+            description = json.loads(response_body).get("description")
+        except (json.JSONDecodeError, AttributeError):
+            description = None
+        reason = description or error.reason
+        raise urllib.error.URLError(
+            f"{method}: HTTP Error {error.code}: {reason}"
+        ) from error
 
 
 def send_message(
@@ -1059,57 +1070,65 @@ def is_watch_time(now: datetime) -> bool:
     return opening <= now <= closing
 
 
+def handle_update(state: dict, update: dict) -> None:
+    callback = update.get("callback_query")
+    if callback:
+        handle_callback(state, callback)
+        return
+    message = update.get("message", {})
+    text = message.get("text", "").strip().split("@", 1)[0].split()
+    if not text:
+        return
+    chat_id = message["chat"]["id"]
+    chat_key = str(chat_id)
+    command = text[0].lower()
+    if message["chat"].get("type") != "private":
+        send_message(chat_id, "Настраивать уведомления можно в личном чате с ботом.")
+    elif command == "/myid":
+        user_id = message.get("from", {}).get("id", "не удалось определить")
+        send_message(chat_id, f"Ваш Telegram ID: {user_id}")
+    elif command == "/start":
+        storage.ensure_user(DATABASE_FILE, chat_key)
+        subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
+        send_message(
+            chat_id,
+            "Быстрые команды доступны на клавиатуре ниже.",
+            reply_markup=command_keyboard(chat_id),
+        )
+        show_subscription_panel(chat_id, subscriptions)
+    elif command in ("/watch", "/settings", "/subscribe"):
+        storage.ensure_user(DATABASE_FILE, chat_key)
+        subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
+        show_subscription_panel(chat_id, subscriptions)
+    elif command == "/status":
+        statuses = state.get("statuses", {})
+        selected = storage.get_subscriptions(DATABASE_FILE, chat_key)
+        if selected:
+            send_rich_message(
+                chat_id,
+                status_table(statuses, selected),
+            )
+        else:
+            send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
+    elif command == "/admin":
+        if str(message.get("from", {}).get("id", "")) in ADMIN_IDS:
+            show_admin_panel(chat_id)
+        else:
+            send_message(chat_id, "Команда доступна только администратору бота.")
+    elif command in ("/stop", "/unsubscribe"):
+        storage.set_subscriptions(DATABASE_FILE, chat_key, set())
+        show_subscription_panel(chat_id, set())
+
+
 def handle_updates(state: dict, offset: int) -> int:
     updates = telegram("getUpdates", {"offset": offset, "timeout": 1}, timeout=5).get("result", [])
     for update in updates:
-        offset = max(offset, update["update_id"] + 1)
-        callback = update.get("callback_query")
-        if callback:
-            handle_callback(state, callback)
-            continue
-        message = update.get("message", {})
-        text = message.get("text", "").strip().split("@", 1)[0].split()
-        if not text:
-            continue
-        chat_id = message["chat"]["id"]
-        chat_key = str(chat_id)
-        command = text[0].lower()
-        if message["chat"].get("type") != "private":
-            send_message(chat_id, "Настраивать уведомления можно в личном чате с ботом.")
-        elif command == "/myid":
-            user_id = message.get("from", {}).get("id", "не удалось определить")
-            send_message(chat_id, f"Ваш Telegram ID: {user_id}")
-        elif command == "/start":
-            storage.ensure_user(DATABASE_FILE, chat_key)
-            subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
-            send_message(
-                chat_id,
-                "Быстрые команды доступны на клавиатуре ниже.",
-                reply_markup=command_keyboard(chat_id),
-            )
-            show_subscription_panel(chat_id, subscriptions)
-        elif command in ("/watch", "/settings", "/subscribe"):
-            storage.ensure_user(DATABASE_FILE, chat_key)
-            subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
-            show_subscription_panel(chat_id, subscriptions)
-        elif command == "/status":
-            statuses = state.get("statuses", {})
-            selected = storage.get_subscriptions(DATABASE_FILE, chat_key)
-            if selected:
-                send_rich_message(
-                    chat_id,
-                    status_table(statuses, selected),
-                )
-            else:
-                send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
-        elif command == "/admin":
-            if str(message.get("from", {}).get("id", "")) in ADMIN_IDS:
-                show_admin_panel(chat_id)
-            else:
-                send_message(chat_id, "Команда доступна только администратору бота.")
-        elif command in ("/stop", "/unsubscribe"):
-            storage.set_subscriptions(DATABASE_FILE, chat_key, set())
-            show_subscription_panel(chat_id, set())
+        update_id = update["update_id"]
+        offset = max(offset, update_id + 1)
+        try:
+            handle_update(state, update)
+        except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+            print(f"Ошибка обработки обновления Telegram {update_id}: {error}", flush=True)
     return offset
 
 
