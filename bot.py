@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import concurrent.futures
 import hashlib
 import hmac
 import html
 import json
 import os
+import queue
+import random
 import re
 import threading
 import time
@@ -88,6 +89,13 @@ SCHEDULER = {
 }
 SITE_IN_PROGRESS: set[str] = set()
 SITE_LAST_CHECKED: dict[str, float] = {}
+SITE_LAST_ATTEMPT_EPOCH: dict[str, float] = {}
+SITE_SCHEDULED: dict[str, tuple[int, int]] = {}
+SITE_RETRY_AFTER: dict[str, float] = {}
+SITE_FAILURE_COUNTS: dict[str, int] = {}
+SITE_ROUTE_QUEUE: queue.PriorityQueue = queue.PriorityQueue()
+SITE_QUEUE_SEQUENCE = 0
+SITE_QUEUE_WORKERS_STARTED = False
 
 
 class TelegramAPIError(Exception):
@@ -679,6 +687,7 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
             return key, {"state": "unknown", "detail": "Формат статуса пока не распознан"}
         return key, {"state": "error", "detail": f"Неожиданный ответ HTTP {response.getcode()}"}
     except (
+        urllib.error.HTTPError,
         OSError,
         urllib.error.URLError,
         TimeoutError,
@@ -687,7 +696,14 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
         TypeError,
         ValueError,
     ) as error:
-        return key, {"state": "error", "detail": f"Ошибка запроса: {error}"}
+        result = {"state": "error", "detail": f"Ошибка запроса: {error}"}
+        if isinstance(error, urllib.error.HTTPError):
+            result["http_status"] = error.code
+            try:
+                result["retry_after"] = max(0, float(error.headers.get("Retry-After", "0")))
+            except (TypeError, ValueError):
+                result["retry_after"] = 0
+        return key, result
 
 
 def status_cell(result: dict | None, url: str) -> str:
@@ -779,6 +795,8 @@ def route_status_view(result: dict, booking_url: str = "") -> dict:
         "booking_url": booking_url,
         "last_attempt_at": result.get("last_attempt_at", result.get("checked_at", "")),
         "last_attempt_epoch": attempt_epoch,
+        "actual_interval_seconds": result.get("actual_interval_seconds"),
+        "expected_interval_seconds": result.get("expected_interval_seconds"),
         "last_success_at": result.get("last_success_at") or (
             result.get("checked_at", "") if success_epoch is not None else ""
         ),
@@ -1186,6 +1204,20 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if path == "/favicon.svg":
+            favicon_file = Path(__file__).parent / "web" / "favicon.svg"
+            try:
+                payload = favicon_file.read_bytes()
+            except OSError:
+                self.send_error(500, "Favicon is unavailable")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if path == "/settings":
             web_file = SETTINGS_WEB_FILE
         elif path in ("/", "/index.html"):
@@ -1251,7 +1283,12 @@ def start_status_server() -> None:
     print(f"Страница экскурсий запущена на порту {STATUS_WEB_PORT}.", flush=True)
 
 
-def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> str:
+def _check_site_route(
+    route: dict,
+    minimum_age_seconds: float,
+    state: dict,
+    expected_interval_seconds: int,
+) -> str:
     url = route["url"]
     now = time.monotonic()
     with SITE_CHECK_LOCK:
@@ -1261,6 +1298,7 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
         if last_checked is not None and now - last_checked < minimum_age_seconds:
             return "skipped"
         SITE_IN_PROGRESS.add(url)
+        previous_attempt_epoch = SITE_LAST_ATTEMPT_EPOCH.get(url)
 
     try:
         status_name = route["status_key"].rsplit("|", 1)[0]
@@ -1281,6 +1319,20 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
         if previous_success_epoch is None and previous.get("state") in ("available", "none"):
             previous_success_epoch = previous.get("checked_epoch")
         is_success = result["state"] in ("available", "none")
+        if is_success:
+            with SITE_CHECK_LOCK:
+                SITE_FAILURE_COUNTS.pop(url, None)
+                SITE_RETRY_AFTER.pop(url, None)
+        elif result.get("http_status") == 429 or int(result.get("http_status", 0)) >= 500:
+            with SITE_CHECK_LOCK:
+                failure_count = SITE_FAILURE_COUNTS.get(url, 0) + 1
+                SITE_FAILURE_COUNTS[url] = failure_count
+                exponential_delay = min(300, 30 * (2 ** min(failure_count - 1, 4)))
+                retry_delay = result.get("retry_after") or random.uniform(
+                    exponential_delay * 0.75,
+                    exponential_delay * 1.25,
+                )
+                SITE_RETRY_AFTER[url] = time.monotonic() + retry_delay
         success_epoch = time.time() if is_success else previous_success_epoch
         success_at = (
             datetime.fromtimestamp(success_epoch, MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
@@ -1313,6 +1365,12 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
             "checked_epoch": attempt_epoch,
             "last_attempt_at": attempt_at,
             "last_attempt_epoch": attempt_epoch,
+            "actual_interval_seconds": (
+                round(attempt_epoch - previous_attempt_epoch, 1)
+                if previous_attempt_epoch is not None
+                else None
+            ),
+            "expected_interval_seconds": expected_interval_seconds,
             "last_success_at": success_at,
             "last_success_epoch": success_epoch,
             "last_availability": last_availability,
@@ -1415,6 +1473,7 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
             set_storage_health()
         with SITE_CHECK_LOCK:
             SITE_LAST_CHECKED[url] = time.monotonic()
+            SITE_LAST_ATTEMPT_EPOCH[url] = attempt_epoch
         return result["state"]
     except Exception as error:
         print(f"Не удалось обновить страницу записи {url}: {error}", flush=True)
@@ -1422,6 +1481,70 @@ def _check_site_route(route: dict, minimum_age_seconds: float, state: dict) -> s
     finally:
         with SITE_CHECK_LOCK:
             SITE_IN_PROGRESS.discard(url)
+
+
+def _site_queue_worker() -> None:
+    while True:
+        priority, sequence, route, minimum_age_seconds, expected_interval_seconds, state = SITE_ROUTE_QUEUE.get()
+        with SITE_CHECK_LOCK:
+            if SITE_SCHEDULED.get(route["url"]) != (priority, sequence):
+                SITE_ROUTE_QUEUE.task_done()
+                continue
+        try:
+            result = _check_site_route(route, minimum_age_seconds, state, expected_interval_seconds)
+            if result not in ("skipped",):
+                record_scheduler_scan(int(result in ("available", "none")), int(result in ("error", "unknown")))
+        except Exception as error:
+            print(f"Ошибка проверки страницы записи {route['url']}: {error}", flush=True)
+        finally:
+            with SITE_CHECK_LOCK:
+                if SITE_SCHEDULED.get(route["url"]) == (priority, sequence):
+                    SITE_SCHEDULED.pop(route["url"], None)
+            SITE_ROUTE_QUEUE.task_done()
+
+
+def _schedule_site_routes(
+    routes: list[dict],
+    state: dict,
+    minimum_age_seconds: float,
+    expected_interval_seconds: int,
+    priority: int,
+) -> None:
+    global SITE_QUEUE_SEQUENCE
+    with SITE_CHECK_LOCK:
+        for route in routes:
+            url = route["url"]
+            if url in SITE_IN_PROGRESS:
+                continue
+            if SITE_RETRY_AFTER.get(url, 0) > time.monotonic():
+                continue
+            scheduled = SITE_SCHEDULED.get(url)
+            if scheduled and scheduled[0] <= priority:
+                continue
+            SITE_QUEUE_SEQUENCE += 1
+            SITE_SCHEDULED[url] = (priority, SITE_QUEUE_SEQUENCE)
+            SITE_ROUTE_QUEUE.put((
+                priority,
+                SITE_QUEUE_SEQUENCE,
+                route,
+                minimum_age_seconds,
+                expected_interval_seconds,
+                state,
+            ))
+
+
+def _start_site_queue_workers() -> None:
+    global SITE_QUEUE_WORKERS_STARTED
+    with SITE_CHECK_LOCK:
+        if SITE_QUEUE_WORKERS_STARTED:
+            return
+        SITE_QUEUE_WORKERS_STARTED = True
+    for worker_number in range(4):
+        threading.Thread(
+            target=_site_queue_worker,
+            name=f"site-check-{worker_number + 1}",
+            daemon=True,
+        ).start()
 
 
 def notification_outbox_loop() -> None:
@@ -1465,35 +1588,6 @@ def notification_outbox_loop() -> None:
                 time.sleep(3)
 
 
-def _run_full_site_scan(routes: list[dict], state: dict, minimum_age_seconds: float) -> None:
-    started = time.monotonic()
-    try:
-        if not routes:
-            return
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(routes))) as pool:
-            results = list(pool.map(
-                lambda route: _check_site_route(route, minimum_age_seconds, state),
-                routes,
-            ))
-        available = sum(result == "available" for result in results)
-        successful = sum(result in ("available", "none") for result in results)
-        errors = sum(result in ("error", "unknown") for result in results)
-        checked = sum(result != "skipped" for result in results)
-        record_scheduler_scan(
-            successful,
-            errors,
-            "" if not errors else f"Ошибок проверки в обходе: {errors}",
-        )
-        print(
-            f"Сайт: проверено страниц записи {checked}/{len(routes)}, доступные: {available}, "
-            f"ошибки: {errors}; заняло {int(time.monotonic() - started)} с.",
-            flush=True,
-        )
-    except Exception as error:
-        record_scheduler_scan(0, max(1, len(routes)), str(error)[:1000])
-        print(f"Ошибка полного обхода страниц записи: {error}", flush=True)
-
-
 def site_availability_loop(state: dict) -> None:
     routes = catalog_booking_routes()
     if not routes:
@@ -1516,6 +1610,7 @@ def site_availability_loop(state: dict) -> None:
             SITE_LAST_CHECKED[route["url"]] = now_monotonic - age
 
     print(f"Проверка сайта запущена: {len(routes)} уникальных страниц записи.", flush=True)
+    _start_site_queue_workers()
     update_scheduler(state="running", heartbeat_epoch=time.time(), last_error="")
     next_full_scan = 0.0
     next_fast_scan = 0.0
@@ -1526,22 +1621,12 @@ def site_availability_loop(state: dict) -> None:
         if now >= next_full_scan:
             selected_urls = selected_bot_urls() if watch_time else set()
             full_routes = [route for route in routes if route["url"] not in selected_urls]
-            threading.Thread(
-                target=_run_full_site_scan,
-                args=(full_routes, state, 10),
-                name="site-availability-scan",
-                daemon=True,
-            ).start()
+            _schedule_site_routes(full_routes, state, 10, SITE_REFRESH_SECONDS, 1)
             next_full_scan = now + SITE_REFRESH_SECONDS
         if watch_time and now >= next_fast_scan:
             selected_keys = storage.get_all_subscription_keys(DATABASE_FILE)
             fast_routes = [route for route in routes if route["subscription_keys"] & selected_keys]
-            threading.Thread(
-                target=_run_full_site_scan,
-                args=(fast_routes, state, POLL_SECONDS - 5),
-                name="selected-availability-scan",
-                daemon=True,
-            ).start()
+            _schedule_site_routes(fast_routes, state, POLL_SECONDS - 5, POLL_SECONDS, 0)
             next_fast_scan = now + POLL_SECONDS
         elif not watch_time:
             next_fast_scan = 0.0
