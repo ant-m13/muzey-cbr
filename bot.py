@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -546,6 +547,75 @@ def handle_callback(state: dict, callback: dict) -> None:
     edit_subscription_panel(chat_id, message["message_id"], subscriptions)
 
 
+class ReservationFormParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.forms: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.casefold() == "reservation-form":
+            self.forms.append({name.casefold(): value for name, value in attrs})
+
+
+def parse_reservation_forms(page_html: str) -> list[dict[str, str | None]]:
+    parser = ReservationFormParser()
+    parser.feed(page_html)
+    parser.close()
+    return parser.forms
+
+
+def valid_excursion_payload(value: str | None) -> bool:
+    if not value:
+        return False
+    try:
+        excursion = json.loads(html.unescape(value))
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return isinstance(excursion, dict) and excursion.get("id") is not None and isinstance(excursion.get("name"), str)
+
+
+def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
+    if not isinstance(schedule, list):
+        return "unknown", [], "Структура расписания должна быть списком месяцев"
+    slots = []
+    for month in schedule:
+        if not isinstance(month, dict) or not isinstance(month.get("weeks"), list):
+            return "unknown", [], "В расписании отсутствует список недель"
+        for week in month["weeks"]:
+            if not isinstance(week, dict) or not isinstance(week.get("days"), list):
+                return "unknown", [], "В неделе отсутствует список дней"
+            for day in week["days"]:
+                if not isinstance(day, dict) or not isinstance(day.get("times"), list):
+                    return "unknown", [], "В дне отсутствует список сеансов"
+                for slot in day["times"]:
+                    if not isinstance(slot, dict) or "seats" not in slot:
+                        return "unknown", [], "В сеансе отсутствует количество мест"
+                    try:
+                        seats = int(slot.get("seats") or 0)
+                    except (TypeError, ValueError):
+                        return "unknown", [], "Некорректное количество мест в расписании"
+                    enabled_calendar = all(
+                        level.get("disabledAll") is not True
+                        for level in (month, week, day)
+                    )
+                    if seats <= 0 or slot.get("disabledSeats") is True or not enabled_calendar:
+                        continue
+                    if "dateTS" not in slot or not isinstance(slot.get("time"), str):
+                        return "unknown", [], "В доступном сеансе отсутствует дата или время"
+                    try:
+                        date = datetime.fromtimestamp(float(slot["dateTS"]), MOSCOW)
+                    except (OSError, OverflowError, TypeError, ValueError):
+                        return "unknown", [], "Некорректная дата сеанса в расписании"
+                    slots.append({
+                        "date": date.strftime("%d.%m.%Y"),
+                        "time": slot["time"],
+                        "seats": seats,
+                    })
+    if slots:
+        return "available", slots, ""
+    return "none", [], "Нет доступного времени"
+
+
 def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict]:
     key, url = item
     name, mode = key
@@ -556,6 +626,19 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             raw = response.read().decode(response.headers.get_content_charset() or "utf-8", errors="replace")
+        forms = parse_reservation_forms(raw)
+        form = next((attrs for attrs in forms if ":schedule" in attrs), forms[0] if forms else {})
+        if ":schedule" in form:
+            try:
+                schedule = json.loads(html.unescape(form[":schedule"] or ""))
+            except json.JSONDecodeError as error:
+                return key, {"state": "error", "detail": f"Некорректный JSON расписания: {error}"}
+            state, slots, detail = parse_schedule(schedule)
+            return key, {"state": state, "slots": slots, "detail": detail}
+
+        if form and valid_excursion_payload(form.get(":excursion")):
+            return key, {"state": "none", "detail": "Страница не передала расписание"}
+
         plain = html.unescape(re.sub(r"<[^>]+>", " ", raw))
         plain = re.sub(r"\s+", " ", plain).strip()
         normalized_plain = "".join(plain.casefold().split())
@@ -563,36 +646,8 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
         if normalized_no_slots in normalized_plain:
             return key, {"state": "none", "detail": "Нет доступного времени"}
 
-        schedule_match = re.search(r':schedule="(.*?)"(?=\s+:[\w-]+=)', raw, re.DOTALL)
-        if schedule_match:
-            schedule = json.loads(html.unescape(schedule_match.group(1)))
-            slots = []
-            for month in schedule:
-                for week in month.get("weeks", []):
-                    for day in week.get("days", []):
-                        for slot in day.get("times", []):
-                            seats = int(slot.get("seats") or 0)
-                            enabled_calendar = all(
-                                level.get("disabledAll") is not True
-                                for level in (month, week, day)
-                            )
-                            if (
-                                seats > 0
-                                and slot.get("disabledSeats") is not True
-                                and enabled_calendar
-                            ):
-                                date = datetime.fromtimestamp(slot["dateTS"], MOSCOW)
-                                slots.append({
-                                    "date": date.strftime("%d.%m.%Y"),
-                                    "time": slot.get("time", ""),
-                                    "seats": seats,
-                                })
-            if slots:
-                return key, {"state": "available", "slots": slots}
-            return key, {"state": "none", "detail": "Нет доступного времени"}
-
-        if "<reservation-form" in raw and ":excursion=" in raw:
-            return key, {"state": "none", "detail": "Нет доступного времени"}
+        if form:
+            return key, {"state": "unknown", "detail": "Форма записи не содержит подтверждённых данных экскурсии или расписания"}
         if response.getcode() == 200 and "museum.cbr.ru" in response.url:
             return key, {"state": "unknown", "detail": "Формат статуса пока не распознан"}
         return key, {"state": "error", "detail": f"Неожиданный ответ HTTP {response.getcode()}"}
