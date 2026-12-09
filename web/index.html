@@ -42,7 +42,8 @@
     h1 { margin: 7px 0 4px; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-weight: 650; font-size: clamp(30px, 3.8vw, 40px); letter-spacing: -.025em; }
     .lead { max-width: 760px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
     .resource-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; }
-    .resource-links a { color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
+    .resource-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
+    .resource-links svg { width: 16px; height: 16px; flex: 0 0 auto; }
     .resource-links a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 10px; }
     .checked { color: var(--muted); font-size: 13px; }
@@ -135,8 +136,19 @@
     <h1 id="page-title">Экскурсии</h1>
     <p class="lead" id="page-lead">Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
     <nav class="resource-links" aria-label="Полезные ссылки">
-      <a href="https://museum.cbr.ru/excursions/" target="_blank" rel="noopener noreferrer">Экскурсии на сайте музея</a>
-      <a href="https://t.me/ExcursionsCBR_Bot" target="_blank" rel="noopener noreferrer">Уведомления в Telegram</a>
+      <a href="https://museum.cbr.ru/excursions/" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-7h6v7M8 10h.01M12 10h.01M16 10h.01" />
+        </svg>
+        <span>Экскурсии на сайте музея</span>
+      </a>
+      <a href="https://t.me/ExcursionsCBR_Bot" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m22 2-7 20-4-9-9-4Z" />
+          <path d="M22 2 11 13" />
+        </svg>
+        <span>Уведомления в Telegram</span>
+      </a>
     </nav>
     <section class="toolbar" aria-live="polite">
       <div class="checked" id="checked-at">Загружаю данные…</div>
