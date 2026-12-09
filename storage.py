@@ -120,6 +120,13 @@ def initialize_database(
                 UNIQUE(event_id, chat_id)
             )"""
         )
+        outbox_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(notification_outbox)").fetchall()
+        }
+        if "status_key" not in outbox_columns:
+            connection.execute("ALTER TABLE notification_outbox ADD COLUMN status_key TEXT NOT NULL DEFAULT ''")
+        if "status_checked_at" not in outbox_columns:
+            connection.execute("ALTER TABLE notification_outbox ADD COLUMN status_checked_at TEXT NOT NULL DEFAULT ''")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS notification_outbox_ready "
             "ON notification_outbox(state, available_at, lease_until, id)"
@@ -560,7 +567,7 @@ def save_status_and_enqueue(
         for chat_id, selections in subscribers.items():
             if event_id:
                 message = message_factory(chat_id, selections)
-                _enqueue_messages(connection, event_id, {chat_id: message})
+                _enqueue_messages(connection, event_id, {chat_id: message}, status_key, str(payload.get("checked_at", "")))
         if error_event_id:
             if error_message_factory:
                 for chat_id, selections in opted_in_subscribers.items():
@@ -572,23 +579,52 @@ def save_status_and_enqueue(
                 _enqueue_messages(connection, error_event_id, admin_messages)
 
 
-def _enqueue_messages(connection: sqlite3.Connection, event_id: str, messages: dict[str, dict]) -> None:
+def _enqueue_messages(
+    connection: sqlite3.Connection,
+    event_id: str,
+    messages: dict[str, dict],
+    status_key: str = "",
+    status_checked_at: str = "",
+) -> None:
     created_at = datetime.now(timezone.utc).isoformat()
     for chat_id, message in messages.items():
         connection.execute(
             """INSERT OR IGNORE INTO notification_outbox
-            (event_id, chat_id, payload_json, created_at)
-            VALUES (?, ?, ?, ?)""",
-            (event_id, str(chat_id), json.dumps(message, ensure_ascii=False), created_at),
+            (event_id, chat_id, payload_json, created_at, status_key, status_checked_at)
+            VALUES (?, ?, ?, ?, ?, ?)""",
+            (event_id, str(chat_id), json.dumps(message, ensure_ascii=False), created_at, status_key, status_checked_at),
         )
 
 
 def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
     with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """UPDATE notification_outbox SET state = 'sent', lease_until = 0,
+                last_error = 'Отменено: подписка отключена или событие устарело.'
+            WHERE state IN ('pending', 'processing') AND status_key != ''
+            AND NOT EXISTS (
+                SELECT 1 FROM statuses JOIN subscriptions
+                ON subscriptions.excursion_key = statuses.excursion_key
+                AND subscriptions.mode = statuses.mode
+                WHERE statuses.excursion_key || '|' || statuses.mode = notification_outbox.status_key
+                AND statuses.checked_at = notification_outbox.status_checked_at
+                AND subscriptions.chat_id = notification_outbox.chat_id
+            )"""
+        )
         row = connection.execute(
-            """SELECT id, chat_id, payload_json, attempts FROM notification_outbox
-            WHERE (state = 'pending' AND available_at <= ?)
-                OR (state = 'processing' AND lease_until <= ?)
+            """SELECT notification_outbox.id, notification_outbox.chat_id,
+                notification_outbox.payload_json, notification_outbox.attempts
+            FROM notification_outbox
+            WHERE ((state = 'pending' AND available_at <= ?)
+                OR (state = 'processing' AND lease_until <= ?))
+                AND (status_key = '' OR EXISTS (
+                    SELECT 1 FROM statuses JOIN subscriptions
+                    ON subscriptions.excursion_key = statuses.excursion_key
+                    AND subscriptions.mode = statuses.mode
+                    WHERE statuses.excursion_key || '|' || statuses.mode = notification_outbox.status_key
+                    AND statuses.checked_at = notification_outbox.status_checked_at
+                    AND subscriptions.chat_id = notification_outbox.chat_id
+                ))
             ORDER BY id LIMIT 1""",
             (now, now),
         ).fetchone()
@@ -628,12 +664,20 @@ def retry_notification(
 
     delay = min(3600, 5 * (2 ** min(max(attempts - 1, 0), 9)))
     delay = max(retry_after or 0, random.uniform(delay * 0.75, delay * 1.25))
+    available_at = datetime.now(timezone.utc).timestamp() + delay
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """UPDATE notification_outbox SET state = 'pending', available_at = ?, lease_until = 0,
                 last_error = ? WHERE id = ?""",
-            (datetime.now(timezone.utc).timestamp() + delay, error[:1000], notification_id),
+            (available_at, error[:1000], notification_id),
         )
+        if retry_after:
+            connection.execute(
+                """UPDATE notification_outbox SET available_at = MAX(available_at, ?)
+                WHERE chat_id = (SELECT chat_id FROM notification_outbox WHERE id = ?)
+                AND state = 'pending' AND id != ?""",
+                (available_at, notification_id, notification_id),
+            )
 
 
 def is_update_processed(database_path: Path, update_id: int) -> bool:
