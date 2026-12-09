@@ -1070,8 +1070,7 @@ def process_miniapp_request(request_data: dict) -> dict:
         raise ValueError("Не указана версия настроек. Перечитайте данные.")
     all_subscriptions, _ = storage.get_user_settings(DATABASE_FILE, chat_id)
     selected.update(all_subscriptions - available)
-    saved = storage.set_subscriptions(DATABASE_FILE, chat_id, selected, version)
-    _, updated_version = storage.get_user_settings(DATABASE_FILE, chat_id)
+    saved, updated_version = storage.save_user_settings(DATABASE_FILE, chat_id, selected, version)
     return {"ok": True, "subscriptions": sorted(saved), "settings_version": updated_version}
 
 

@@ -81,6 +81,8 @@ def initialize_database(
             connection.execute(
                 "ALTER TABLE users ADD COLUMN monitoring_error_notifications INTEGER NOT NULL DEFAULT 0"
             )
+        if "settings_revision" not in user_columns:
+            connection.execute("ALTER TABLE users ADD COLUMN settings_revision INTEGER NOT NULL DEFAULT 1")
         connection.execute(
             """CREATE TABLE IF NOT EXISTS subscriptions (
                 chat_id TEXT NOT NULL REFERENCES users(chat_id) ON DELETE CASCADE,
@@ -242,12 +244,12 @@ def get_subscriptions(database_path: Path, chat_id: str | int) -> set[str]:
 def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str], str]:
     with _connection(database_path) as connection, _read_transaction(connection):
         row = connection.execute(
-            "SELECT updated_at FROM users WHERE chat_id = ?", (str(chat_id),)
+            "SELECT settings_revision FROM users WHERE chat_id = ?", (str(chat_id),)
         ).fetchone()
         selections = connection.execute(
             "SELECT excursion_key, mode FROM subscriptions WHERE chat_id = ?", (str(chat_id),)
         ).fetchall()
-    version = row["updated_at"] if row else ""
+    version = str(row["settings_revision"]) if row else ""
     return {f"{item['excursion_key']}|{item['mode']}" for item in selections}, version
 
 
@@ -332,7 +334,7 @@ def ensure_user(database_path: Path, chat_id: str | int) -> None:
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """INSERT INTO users(chat_id, created_at, updated_at) VALUES (?, ?, ?)
-            ON CONFLICT(chat_id) DO UPDATE SET updated_at = excluded.updated_at""",
+            ON CONFLICT(chat_id) DO NOTHING""",
             (str(chat_id), now, now),
         )
 
@@ -376,7 +378,8 @@ def set_subscriptions(
     chat_id: str | int,
     selections: set[str],
     expected_updated_at: str | None = None,
-) -> set[str]:
+    return_revision: bool = False,
+) -> set[str] | tuple[set[str], str]:
     chat_key = str(chat_id)
     now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     parsed = set()
@@ -392,17 +395,43 @@ def set_subscriptions(
             (chat_key, now, now),
         )
         current = connection.execute(
-            "SELECT updated_at FROM users WHERE chat_id = ?", (chat_key,)
-        ).fetchone()["updated_at"]
-        if expected_updated_at is not None and current != expected_updated_at:
+            "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
+        ).fetchone()["settings_revision"]
+        if expected_updated_at is not None and str(current) != expected_updated_at:
             raise SettingsConflictError("Настройки уже изменились в другом окне.")
-        connection.execute("UPDATE users SET updated_at = ? WHERE chat_id = ?", (now, chat_key))
+        current_selections = {
+            (row["excursion_key"], row["mode"])
+            for row in connection.execute(
+                "SELECT excursion_key, mode FROM subscriptions WHERE chat_id = ?", (chat_key,)
+            )
+        }
+        if current_selections == parsed:
+            saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
+            return (saved, str(current)) if return_revision else saved
+        connection.execute(
+            "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1 WHERE chat_id = ?",
+            (now, chat_key),
+        )
         connection.execute("DELETE FROM subscriptions WHERE chat_id = ?", (chat_key,))
         connection.executemany(
             "INSERT INTO subscriptions(chat_id, excursion_key, mode, created_at) VALUES (?, ?, ?, ?)",
             [(chat_key, excursion_key, mode, now) for excursion_key, mode in sorted(parsed)],
         )
-    return {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
+        revision = str(connection.execute(
+            "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
+        ).fetchone()["settings_revision"])
+    saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
+    return (saved, revision) if return_revision else saved
+
+
+def save_user_settings(
+    database_path: Path,
+    chat_id: str | int,
+    selections: set[str],
+    expected_revision: str,
+) -> tuple[set[str], str]:
+    result = set_subscriptions(database_path, chat_id, selections, expected_revision, True)
+    return result
 
 
 def toggle_subscription(database_path: Path, chat_id: str | int, selection: str) -> set[str]:
@@ -416,7 +445,10 @@ def toggle_subscription(database_path: Path, chat_id: str | int, selection: str)
             "INSERT OR IGNORE INTO users(chat_id, created_at, updated_at) VALUES (?, ?, ?)",
             (chat_key, now, now),
         )
-        connection.execute("UPDATE users SET updated_at = ? WHERE chat_id = ?", (now, chat_key))
+        connection.execute(
+            "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1 WHERE chat_id = ?",
+            (now, chat_key),
+        )
         current = connection.execute(
             """SELECT 1 FROM subscriptions
             WHERE chat_id = ? AND excursion_key = ? AND mode = ?""",
