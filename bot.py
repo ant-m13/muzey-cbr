@@ -543,14 +543,8 @@ def seat_word(count: int) -> str:
     return "мест"
 
 
-def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
-    keys = {
-        site_status_key(url, mode)
-        for entry in catalog_excursion_entries()
-        for mode, url in entry["reservation_urls"].items()
-        if subscriptions is None or subscription_key(entry["key"], mode) in subscriptions
-    }
-    checked_at = [statuses[key].get("checked_at", "") for key in keys if key in statuses]
+def latest_checked_label(statuses: dict, status_keys: set[str]) -> str:
+    checked_at = [statuses[key].get("checked_at", "") for key in status_keys if key in statuses]
     dated_checks = []
     time_only_checks = []
     for value in checked_at:
@@ -565,6 +559,16 @@ def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
     if time_only_checks:
         return f"Проверено в {max(time_only_checks)}"
     return "Проверка ещё не выполнялась"
+
+
+def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
+    status_keys = {
+        site_status_key(url, mode)
+        for entry in catalog_excursion_entries()
+        for mode, url in entry["reservation_urls"].items()
+        if subscriptions is None or subscription_key(entry["key"], mode) in subscriptions
+    }
+    return latest_checked_label(statuses, status_keys)
 
 
 def status_table(
@@ -658,7 +662,7 @@ def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str)
         "suspended": city.get("suspended", False),
         "catalog_updated_at": catalog_updated_at,
         "monitored": bool(city_status_keys),
-        "checked_at": status_checked_label(statuses, city_status_keys),
+        "checked_at": latest_checked_label(statuses, city_status_keys),
         "excursions": excursions,
     }
 
@@ -823,7 +827,7 @@ def web_all_status_payload() -> dict:
     return {
         "catalog_updated_at": catalog_updated_at,
         "monitored": bool(status_keys),
-        "checked_at": status_checked_label(statuses, status_keys),
+        "checked_at": latest_checked_label(statuses, status_keys),
         "cities": city_payloads,
     }
 
