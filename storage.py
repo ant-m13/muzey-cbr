@@ -574,7 +574,7 @@ def save_status_and_enqueue(
                     if admin_messages and chat_id in admin_messages:
                         continue
                     message = error_message_factory(chat_id, selections)
-                    _enqueue_messages(connection, error_event_id, {chat_id: message})
+                    _enqueue_messages(connection, error_event_id, {chat_id: message}, status_key)
             if admin_messages:
                 _enqueue_messages(connection, error_event_id, admin_messages)
 
@@ -607,7 +607,8 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
                 ON subscriptions.excursion_key = statuses.excursion_key
                 AND subscriptions.mode = statuses.mode
                 WHERE statuses.excursion_key || '|' || statuses.mode = notification_outbox.status_key
-                AND statuses.checked_at = notification_outbox.status_checked_at
+                AND (notification_outbox.status_checked_at = ''
+                    OR statuses.checked_at = notification_outbox.status_checked_at)
                 AND subscriptions.chat_id = notification_outbox.chat_id
             )"""
         )
@@ -622,7 +623,8 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
                     ON subscriptions.excursion_key = statuses.excursion_key
                     AND subscriptions.mode = statuses.mode
                     WHERE statuses.excursion_key || '|' || statuses.mode = notification_outbox.status_key
-                    AND statuses.checked_at = notification_outbox.status_checked_at
+                    AND (notification_outbox.status_checked_at = ''
+                        OR statuses.checked_at = notification_outbox.status_checked_at)
                     AND subscriptions.chat_id = notification_outbox.chat_id
                 ))
             ORDER BY id LIMIT 1""",
