@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f2f2f2">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>Настройки уведомлений · Экскурсии</title>
   <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
   <style>
@@ -245,31 +246,31 @@
 
     async function requestApi(action, extra = {}) {
       requestController?.abort();
-      requestController = new AbortController();
-      const timeout = window.setTimeout(() => requestController?.abort(), 15000);
-      let response;
+      const controller = new AbortController();
+      requestController = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 15000);
       try {
-        response = await fetch("/api/miniapp/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        signal: requestController.signal,
-        body: JSON.stringify({ init_data: initData, action, ...extra }),
-      });
+        const response = await fetch("/api/miniapp/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          signal: controller.signal,
+          body: JSON.stringify({ init_data: initData, action, ...extra }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) {
+          const error = new Error(result.error || `Ошибка запроса: ${response.status}`);
+          error.status = response.status;
+          throw error;
+        }
+        return result;
       } catch (error) {
         if (error.name === "AbortError") throw new Error("Запрос не завершился за 15 секунд. Проверьте соединение и повторите попытку.");
         throw error;
       } finally {
         window.clearTimeout(timeout);
-        requestController = null;
+        if (requestController === controller) requestController = null;
       }
-      const result = await response.json();
-      if (!response.ok || !result.ok) {
-        const error = new Error(result.error || `Ошибка запроса: ${response.status}`);
-        error.status = response.status;
-        throw error;
-      }
-      return result;
     }
 
     async function save() {
