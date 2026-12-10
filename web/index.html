@@ -315,7 +315,9 @@
 
     function renderHeader(data) {
       checkedAt.textContent = data.monitored
-        ? `Последняя успешная проверка: ${data.coverage.last_successful_at}`
+        ? data.coverage.last_successful_at === "Нет данных"
+          ? "Успешных проверок ещё не было"
+          : `Проверено ${data.coverage.last_successful_at}`
         : data.suspended
           ? `Мониторинг приостановлен · ${data.coverage.checked_routes}/${data.coverage.total_routes} маршрутов`
           : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;

@@ -884,10 +884,6 @@ def weekday_date_label(date_text: str) -> str:
     return f"{weekdays[date.weekday()]}, {date_text}"
 
 
-def latest_checked_label(statuses: dict, status_keys: set[str]) -> str:
-    return city_coverage(statuses, status_keys)["time_range"]
-
-
 def status_timestamp_epoch(value: object) -> float | None:
     if value is None or value == "":
         return None
@@ -1005,7 +1001,10 @@ def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
         for mode, url in entry["reservation_urls"].items()
         if subscriptions is None or subscription_key(entry["key"], mode) in subscriptions
     }
-    return latest_checked_label(statuses, status_keys)
+    coverage = city_coverage(statuses, status_keys)
+    if coverage["last_successful_at"] == "Нет данных":
+        return "Успешных проверок ещё не было"
+    return f"Проверено {coverage['last_successful_at']}"
 
 
 def status_table(
