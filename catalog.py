@@ -21,10 +21,18 @@ from urllib.request import Request, urlopen
 
 @contextlib.contextmanager
 def _publication_lock(artifacts: list[tuple[Path, bytes]]):
-    destinations = sorted(str(path.resolve()) for path, _ in artifacts)
-    lock_id = hashlib.sha256('\n'.join(destinations).encode('utf-8')).hexdigest()[:20]
-    lock_path = Path(destinations[0]).parent / f'.catalog-publish-{lock_id}.lock'
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    destinations = sorted({os.path.normcase(str(path.resolve())) for path, _ in artifacts})
+    with contextlib.ExitStack() as locks:
+        for destination in destinations:
+            lock_id = hashlib.sha256(str(destination).encode('utf-8')).hexdigest()[:20]
+            lock_path = Path(destination).parent / f'.catalog-publish-{lock_id}.lock'
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            locks.enter_context(_lock_file(lock_path))
+        yield
+
+
+@contextlib.contextmanager
+def _lock_file(lock_path: Path):
     with lock_path.open('a+b') as lock_file:
         if os.name == 'nt':
             import msvcrt

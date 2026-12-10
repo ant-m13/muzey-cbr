@@ -10,17 +10,58 @@
   <style>
     :root {
       color-scheme: light;
-      --ink: #202b27;
-      --muted: #727a77;
+      --ink: var(--tg-theme-text-color, #202b27);
+      --muted: var(--tg-theme-hint-color, #727a77);
       --green: #0a5946;
       --green-soft: #e5f1eb;
       --blue: #147ead;
       --line: #e0e6e2;
-      --paper: #fff;
-      --canvas: #f2f4f1;
+      --paper: var(--tg-theme-secondary-bg-color, #fff);
+      --canvas: var(--tg-theme-bg-color, #f2f4f1);
       --yellow: #f5df3a;
       --danger: #a74637;
+      --notice-bg: #fff8df;
+      --notice-text: #715b09;
+      --error-bg: #fff0ec;
+      --button-bg: var(--tg-theme-button-color, #0a5946);
+      --button-text: var(--tg-theme-button-text-color, #fff);
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --ink: var(--tg-theme-text-color, #f1f3f5);
+      --muted: var(--tg-theme-hint-color, #a4abb3);
+      --green: #8ad7b2;
+      --green-soft: #1d3a30;
+      --blue: #78c9f0;
+      --line: #3a4048;
+      --paper: var(--tg-theme-secondary-bg-color, #20252d);
+      --canvas: var(--tg-theme-bg-color, #121418);
+      --danger: #ff9a89;
+      --notice-bg: #3b351c;
+      --notice-text: #f1df91;
+      --error-bg: #432924;
+      --button-bg: #8ad7b2;
+      --button-text: #14251d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme]) {
+        color-scheme: dark;
+        --ink: #f1f3f5;
+        --muted: #a4abb3;
+        --green: #8ad7b2;
+        --green-soft: #1d3a30;
+        --blue: #78c9f0;
+        --line: #3a4048;
+        --paper: #20252d;
+        --canvas: #121418;
+        --danger: #ff9a89;
+        --notice-bg: #3b351c;
+        --notice-text: #f1df91;
+        --error-bg: #432924;
+        --button-bg: #8ad7b2;
+        --button-text: #14251d;
+      }
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
@@ -52,16 +93,16 @@
     .excursion-name:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
     .meta { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.4; }
     .switches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-    .switch { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 39px; border: 1px solid var(--line); border-radius: 10px; padding: 7px; background: #fff; color: #656d69; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .switch { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 39px; border: 1px solid var(--line); border-radius: 10px; padding: 7px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
     .switch[aria-pressed="true"] { border-color: #9dcbb5; background: var(--green-soft); color: var(--green); }
-    .switch:disabled { border-style: dashed; background: #f5f6f5; color: #a0a6a2; cursor: not-allowed; }
+    .switch:disabled { border-style: dashed; background: var(--canvas); color: var(--muted); cursor: not-allowed; }
     .check { display: inline-grid; place-items: center; width: 17px; height: 17px; border: 1px solid currentColor; border-radius: 5px; font-size: 11px; line-height: 1; }
     .switch[aria-pressed="true"] .check { border-color: var(--green); background: var(--green); color: white; }
-    .empty, .error { border-radius: 12px; padding: 13px; background: #fff8df; color: #715b09; font-size: 13px; line-height: 1.45; }
-    .error { background: #fff0ec; color: var(--danger); }
+    .empty, .error { border-radius: 12px; padding: 13px; background: var(--notice-bg); color: var(--notice-text); font-size: 13px; line-height: 1.45; }
+    .error { background: var(--error-bg); color: var(--danger); }
     .status { min-height: 20px; margin: 10px 2px 0; color: var(--muted); font-size: 12px; }
     .savebar { position: fixed; z-index: 3; right: 0; bottom: 0; left: 0; padding: 11px max(14px, calc((100vw - 732px) / 2)) calc(11px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--tg-theme-bg-color, var(--canvas)) 92%, transparent); backdrop-filter: blur(12px); }
-    .save { display: block; width: 100%; min-height: 46px; border: 0; border-radius: 12px; background: var(--green); color: white; font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; }
+    .save { display: block; width: 100%; min-height: 46px; border: 0; border-radius: 12px; background: var(--button-bg); color: var(--button-text); font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; }
     .save:disabled { opacity: .55; cursor: wait; }
     .loading { padding: 30px 12px; color: var(--muted); text-align: center; }
     @media (max-width: 560px) {
@@ -104,6 +145,18 @@
   <script>
     const telegram = window.Telegram?.WebApp;
     const initData = telegram?.initData || "";
+    function syncTheme() {
+      if (telegram?.colorScheme === "dark" || telegram?.colorScheme === "light") {
+        document.documentElement.dataset.theme = telegram.colorScheme;
+      }
+      const buttonStyles = getComputedStyle(document.documentElement);
+      telegram?.MainButton?.setParams?.({
+        color: buttonStyles.getPropertyValue("--button-bg").trim(),
+        text_color: buttonStyles.getPropertyValue("--button-text").trim(),
+      });
+    }
+    syncTheme();
+    telegram?.onEvent?.("themeChanged", syncTheme);
     const citySelect = document.getElementById("city-select");
     const excursionSearch = document.getElementById("excursion-search");
     const summary = document.getElementById("summary");

@@ -721,6 +721,53 @@ class CatalogAuditTests(unittest.TestCase):
             pair = (report.read_bytes(), candidate.read_bytes())
             self.assertIn(pair, ((b'report-a', b'candidate-a'), (b'report-b', b'candidate-b')))
 
+    def test_overlapping_publications_serialize_shared_report_with_different_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report, output_a, output_b = [root / name for name in ('report.json', 'output-a.json', 'output-b.json')]
+            first_at_replace = threading.Event()
+            second_started = threading.Event()
+            second_at_replace = threading.Event()
+            allow_first = threading.Event()
+            original_replace = Path.replace
+            entered = False
+
+            def paused_replace(path, destination):
+                nonlocal entered
+                if destination == report and not entered:
+                    entered = True
+                    first_at_replace.set()
+                    self.assertTrue(allow_first.wait(5))
+                elif destination == report and path.read_bytes() == b'report-b':
+                    second_at_replace.set()
+                return original_replace(path, destination)
+
+            first = [(report, b'report-a'), (output_a, b'output-a')]
+            second = [(report, b'report-b'), (output_b, b'output-b')]
+
+            def publish_second():
+                second_started.set()
+                catalog._publish_artifacts(second)
+
+            with patch.object(Path, 'replace', paused_replace):
+                thread_a = threading.Thread(target=catalog._publish_artifacts, args=(first,))
+                thread_b = threading.Thread(target=publish_second)
+                thread_a.start()
+                self.assertTrue(first_at_replace.wait(5))
+                thread_b.start()
+                self.assertTrue(second_started.wait(5))
+                self.assertFalse(second_at_replace.wait(0.1))
+                allow_first.set()
+                thread_a.join(5)
+                thread_b.join(5)
+
+            self.assertFalse(thread_a.is_alive())
+            self.assertFalse(thread_b.is_alive())
+            self.assertTrue(second_at_replace.is_set())
+            self.assertEqual(report.read_bytes(), b'report-b')
+            self.assertEqual(output_a.read_bytes(), b'output-a')
+            self.assertEqual(output_b.read_bytes(), b'output-b')
+
     def test_cli_protects_main_and_collisions_and_invalid_candidate_preserve_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
