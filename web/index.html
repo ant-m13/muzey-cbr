@@ -56,6 +56,9 @@
     }
     .city-selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .city-selector { grid-area: city; justify-self: end; }
+    .city-step { display: inline-grid; flex: 0 0 34px; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--ink); font: inherit; font-size: 17px; cursor: pointer; }
+    .city-step:hover:not(:disabled) { border-color: var(--green); background: var(--brand-soft); }
+    .city-step:disabled { opacity: .4; cursor: not-allowed; }
     .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
     .city-selector select:disabled { opacity: .65; cursor: not-allowed; }
     .table-search { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
@@ -163,7 +166,9 @@
       <div class="checked" id="checked-at">Загружаю данные…</div>
       <div class="toolbar-actions">
         <div class="city-selector">
+          <button class="city-step" id="previous-city" type="button" aria-label="Предыдущий город" title="Предыдущий город" hidden>←</button>
           <select id="city-select" aria-label="Выбрать город"></select>
+          <button class="city-step" id="next-city" type="button" aria-label="Следующий город" title="Следующий город" hidden>→</button>
         </div>
         <a class="view-link" id="available-link" href="/?view=available">Все города · есть места</a>
         <a class="view-link" id="city-view-link" href="/" hidden>Выбрать город</a>
@@ -190,6 +195,8 @@
     const refreshButton = document.getElementById("refresh");
     const citySelect = document.getElementById("city-select");
     const citySelector = document.querySelector(".city-selector");
+    const previousCityButton = document.getElementById("previous-city");
+    const nextCityButton = document.getElementById("next-city");
     const searchInput = document.getElementById("search-input");
     const availableLink = document.getElementById("available-link");
     const cityViewLink = document.getElementById("city-view-link");
@@ -202,6 +209,30 @@
 
     function selectedCity() {
       return new URLSearchParams(window.location.search).get("branch") || "nizhniy-novgorod";
+    }
+
+    function updateCityNavigation(cities, selectedCode, visible) {
+      const selectedIndex = cities.findIndex((city) => (city.code || city.city_code) === selectedCode);
+      const showButtons = visible && cities.length > 1;
+      previousCityButton.hidden = !showButtons;
+      nextCityButton.hidden = !showButtons;
+      previousCityButton.disabled = selectedIndex <= 0;
+      nextCityButton.disabled = selectedIndex < 0 || selectedIndex >= cities.length - 1;
+    }
+
+    function navigateCityBy(offset) {
+      if (!latestData?.cities) return;
+      const selectedIndex = latestData.cities.findIndex((city) =>
+        (city.code || city.city_code) === (citySelect.value || selectedCity())
+      );
+      const city = latestData.cities[selectedIndex + offset];
+      if (!city) return;
+      const cityCode = city.code || city.city_code;
+      const cityUrl = new URL(window.location.href);
+      cityUrl.searchParams.delete("view");
+      cityUrl.searchParams.set("branch", cityCode);
+      citySelect.value = cityCode;
+      navigateTo(cityUrl);
     }
 
     function navigateTo(url, replace = false) {
@@ -361,6 +392,7 @@
       allPageUrl.searchParams.set("branch", data.city_code);
       availableLink.href = `${allPageUrl.pathname}${allPageUrl.search}`;
       renderCityOptions(data.cities, data.city_code);
+      updateCityNavigation(data.cities, data.city_code, true);
       document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
       rows.replaceChildren();
       const query = normalizeSearch(searchInput.value);
@@ -402,6 +434,7 @@
       citySelector.hidden = false;
       citySelect.disabled = true;
       renderCityOptions(data.cities, selectedCity());
+      updateCityNavigation(data.cities, selectedCity(), false);
       availableLink.hidden = true;
       cityViewLink.hidden = false;
       const cityPageUrl = new URL("/", window.location.origin);
@@ -521,6 +554,8 @@
       await loadStatus();
       scheduleStatusRefresh();
     });
+    previousCityButton.addEventListener("click", () => navigateCityBy(-1));
+    nextCityButton.addEventListener("click", () => navigateCityBy(1));
     searchInput.addEventListener("input", () => {
       if (latestData) {
         if (availableView) renderAvailablePage(latestData);
