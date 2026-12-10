@@ -113,12 +113,17 @@ class RouteQueue(queue.PriorityQueue):
                 _, index = min(ordinary)
                 item = self.queue.pop(index)
                 heapq.heapify(self.queue)
-                return item
-        return super()._get()
+            else:
+                item = super()._get()
+        else:
+            item = super()._get()
+        priority = item[0]
+        self.fast_streak = self.fast_streak + 1 if priority == 0 else 0
+        return item
 
     def record_served(self, priority: int) -> None:
-        with self.mutex:
-            self.fast_streak = self.fast_streak + 1 if priority == 0 else 0
+        # Kept for older callers; _get accounts for the item while holding mutex.
+        return None
 
     def remove_url(self, url: str) -> None:
         with self.mutex:
@@ -1054,6 +1059,22 @@ def status_table(
         rows.append(
             f"<tr><td>{title}</td><td>{group_status}</td><td>{individual_status}</td></tr>"
         )
+    if subscriptions is not None:
+        known_keys = {entry['key'] for entry in selected_catalog_entries(None)}
+        suspended: dict[str, set[str]] = {}
+        for selection in subscriptions:
+            excursion_key, separator, mode = selection.rpartition('|')
+            if separator and mode in ('group', 'individual') and excursion_key not in known_keys:
+                suspended.setdefault(excursion_key, set()).add(mode)
+        if suspended:
+            rows.append('<tr><th colspan="3">Приостановленные подписки</th></tr>')
+            for excursion_key, modes in sorted(suspended.items()):
+                group_status = 'Подписка приостановлена' if 'group' in modes else '—'
+                individual_status = 'Подписка приостановлена' if 'individual' in modes else '—'
+                rows.append(
+                    f"<tr><td>{html.escape(excursion_key)}</td>"
+                    f"<td>{group_status}</td><td>{individual_status}</td></tr>"
+                )
     rows.append("</table>")
     return "\n".join(rows)
 
@@ -1818,7 +1839,6 @@ def _site_queue_worker() -> None:
             if SITE_SCHEDULED.get(route["url"]) != (priority, sequence):
                 SITE_ROUTE_QUEUE.task_done()
                 continue
-            SITE_ROUTE_QUEUE.record_served(priority)
         try:
             # Re-evaluate the interval at dequeue: the fast window or last
             # subscription may have disappeared while the route was waiting.
@@ -1913,7 +1933,6 @@ def deliver_one_notification() -> bool:
     except Exception as error:
         set_storage_health(error, 'outbox')
         raise
-    set_storage_health(component='outbox')
     if notification is None:
         return False
     try:
@@ -1925,17 +1944,20 @@ def deliver_one_notification() -> bool:
                 storage.cancel_notification(
                     DATABASE_FILE, notification['id'], 'Событие заменено более актуальным статусом.'
                 )
+                set_storage_health(component='outbox')
                 return True
             availability = result.get('last_availability') or result
             view = route_status_view({**result, **availability})
             if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
                 storage.cancel_notification(DATABASE_FILE, notification['id'], 'Сеансы начались или данные устарели.')
+                set_storage_health(component='outbox')
                 return True
             selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
             route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
             changed = route.get('subscription_keys', set()) & selected
             if not changed:
                 storage.cancel_notification(DATABASE_FILE, notification['id'], 'Подписка отключена.')
+                set_storage_health(component='outbox')
                 return True
             delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
             message['message'] = status_table(delivery_statuses, selected, changed)
@@ -1956,10 +1978,16 @@ def deliver_one_notification() -> bool:
         else:
             storage.retry_notification(DATABASE_FILE, notification['id'], notification['attempts'], str(error),
                                        error.retry_after if isinstance(error, TelegramAPIError) else None)
+        set_storage_health(component='outbox')
         print(f"Доставка {notification['id']}: {'постоянная ошибка' if permanent else 'повтор запланирован'}: {error}", flush=True)
     else:
         TELEGRAM_DELIVERY.update(state='running', pause_until=0.0, last_error='')
-        storage.finish_notification(DATABASE_FILE, notification['id'])
+        try:
+            storage.finish_notification(DATABASE_FILE, notification['id'])
+        except Exception as error:
+            set_storage_health(error, 'outbox')
+            raise
+        set_storage_health(component='outbox')
         LAST_DELIVERY_EPOCH = time.time()
     OUTBOX_HEARTBEAT = time.time()
     return True
@@ -2004,10 +2032,10 @@ def site_availability_loop(state: dict) -> None:
     for route in routes:
         saved = saved_statuses.get(route['status_key'], {})
         checked_epoch = saved.get('completed_epoch', saved.get('checked_epoch'))
-        retry_epoch = saved.get('retry_after_epoch', 0)
-        if retry_epoch > now_epoch:
+        retry_epoch = saved.get('retry_after_epoch')
+        if retry_epoch is not None and float(retry_epoch) > now_epoch:
             with SITE_CHECK_LOCK:
-                SITE_RETRY_AFTER[route['url']] = now_monotonic + retry_epoch - now_epoch
+                SITE_RETRY_AFTER[route['url']] = now_monotonic + float(retry_epoch) - now_epoch
         try:
             age = max(0, now_epoch - float(checked_epoch))
         except (TypeError, ValueError):

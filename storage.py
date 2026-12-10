@@ -286,15 +286,8 @@ def _import_legacy_state(
                         raise ValueError(
                             f'Некорректное поле statuses.{key}{availability_name}.slots[{index}].date/time.'
                         ) from error
-                    try:
-                        seats = int(slot["seats"])
-                    except (TypeError, ValueError) as error:
-                        raise ValueError(
-                            f'Некорректное поле statuses.{key}{availability_name}.slots[{index}].seats.'
-                        ) from error
-                    if isinstance(slot["seats"], bool) or seats <= 0 or (
-                        not isinstance(slot["seats"], (int, str))
-                    ):
+                    seats = slot["seats"]
+                    if isinstance(seats, bool) or not isinstance(seats, int) or seats <= 0:
                         raise ValueError(
                             f'Некорректное поле statuses.{key}{availability_name}.slots[{index}].seats.'
                         )
@@ -949,13 +942,8 @@ def _validate_restore_source(path: Path) -> None:
                             datetime.strptime(f"{slot['date']} {slot['time']}", '%d.%m.%Y %H:%M')
                         except (KeyError, TypeError, ValueError) as error:
                             raise ValueError(f'Некорректная запись {field_path}.date/time.') from error
-                        try:
-                            seats = int(slot['seats'])
-                        except (TypeError, ValueError) as error:
-                            raise ValueError(f'Некорректная запись {field_path}.seats.') from error
-                        if isinstance(slot['seats'], bool) or seats <= 0 or (
-                            not isinstance(slot['seats'], (int, str))
-                        ):
+                        seats = slot['seats']
+                        if isinstance(seats, bool) or not isinstance(seats, int) or seats <= 0:
                             raise ValueError(f'Некорректная запись {field_path}.seats.')
             for row in connection.execute("SELECT id, kind, payload_json FROM notification_outbox"):
                 try:

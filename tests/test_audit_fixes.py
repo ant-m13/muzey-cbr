@@ -225,6 +225,73 @@ class RestoreAndImportTests(unittest.TestCase):
             self.assertEqual(result['users'], 0)
             self.assertFalse(state.exists())
 
+    def test_import_and_restore_reject_non_integer_seats_and_accept_positive_integer(self):
+        for seats in ('3', 'bad', True, 0, -1):
+            with self.subTest(seats=seats), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                state, db = root / 'state.json', root / 'db.sqlite3'
+                state.write_text(json.dumps({'subscribers': {'7': [A]}, 'statuses': {
+                    KEY: {'state': 'available', 'slots': [{**SLOT, 'seats': seats}]}
+                }}), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'seats'):
+                    storage.initialize_database(db, state, [])
+                self.assertTrue(state.exists())
+                self.assertEqual(storage.get_subscriptions(db, 7), set())
+                source = root / 'source.sqlite3'
+                storage.initialize_database(source, root / 'absent', [])
+                storage.save_statuses(source, {KEY: {'state': 'available', 'slots': [SLOT]}})
+                with storage._connection(source) as connection:
+                    connection.execute('UPDATE statuses SET payload_json = ?', (json.dumps(
+                        {'state': 'available', 'slots': [{**SLOT, 'seats': seats}]}, ensure_ascii=False),))
+                storage.set_subscriptions(db, 8, {B})
+                before = db.read_bytes()
+                response = subprocess.run([sys.executable, storage.__file__, 'restore', str(source), str(db), '--offline'],
+                                          capture_output=True, timeout=10)
+                self.assertNotEqual(response.returncode, 0)
+                self.assertEqual(db.read_bytes(), before)
+                self.assertEqual(storage.get_subscriptions(db, 8), {B})
+
+    def test_restore_nullable_retry_epoch_starts_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / 'source.sqlite3', root / 'target.sqlite3'
+            storage.initialize_database(source, root / 'absent', [])
+            storage.save_statuses(source, {KEY: {'state': 'none', 'slots': [], 'retry_after_epoch': None}})
+            storage.restore_database(source, target)
+            bot.CATALOG = copy.deepcopy(CATALOG)
+            bot.SITE_RETRY_AFTER.clear()
+            with patch.object(bot, 'DATABASE_FILE', target), patch.object(bot, 'DATABASE_READY', True), \
+                    patch.object(bot.time, 'time', return_value=1000), \
+                    patch.object(bot, '_start_site_queue_workers'), \
+                    patch.object(bot.SITE_CHECK_REQUESTED, 'wait', side_effect=RuntimeError('scheduler reached wait')):
+                with self.assertRaisesRegex(RuntimeError, 'scheduler reached wait'):
+                    bot.site_availability_loop(bot.load_state())
+                self.assertIsNone(bot.storage.get_statuses(target)[KEY].get('retry_after_epoch'))
+
+    def test_queue_four_simultaneous_workers_enforce_fast_fairness(self):
+        route_queue = bot.RouteQueue()
+        start = threading.Barrier(5)
+        got = []
+        original_get = route_queue._get
+        def capture_issued():
+            item = original_get()
+            got.append(item[2]['url'])
+            return item
+        route_queue._get = capture_issued
+        for index in range(4):
+            route_queue.put((0, index, {'url': f'fast-{index}'}, 0, 30, {}))
+        route_queue.put((1, 4, {'url': 'ordinary'}, 900, 900, {}))
+        def worker():
+            start.wait()
+            route_queue.get()
+        workers = [threading.Thread(target=worker) for _ in range(4)]
+        for worker_thread in workers:
+            worker_thread.start()
+        start.wait()
+        for worker_thread in workers:
+            worker_thread.join(timeout=3)
+        self.assertEqual(got[3], 'ordinary')
+
 
 class SchedulerAuditTests(DatabaseCase):
     def run_workers(self, count):
@@ -313,6 +380,53 @@ class SchedulerAuditTests(DatabaseCase):
 
 
 class NotificationAuditTests(DatabaseCase):
+    def test_finish_failure_keeps_ready_unhealthy_until_expired_lease_is_recovered(self):
+        self.enqueue()
+        server = bot.BoundedHTTPServer(('127.0.0.1', 0), bot.StatusRequestHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        now = time.time()
+        alive = Mock()
+        alive.is_alive.return_value = True
+        ready_url = f'http://127.0.0.1:{server.server_port}/readyz'
+        with patch.object(bot, 'DATABASE_READY', True), patch.object(bot, 'SITE_QUEUE_THREADS', [alive] * 4), \
+                patch.object(bot, 'OUTBOX_THREAD', alive), patch.object(bot, 'OUTBOX_HEARTBEAT', now), \
+                patch.dict(bot.SCHEDULER, state='running', heartbeat_epoch=now, last_scan_epoch=now), \
+                patch.dict(bot.TELEGRAM_POLL, state='running', last_success_epoch=now), \
+                patch.object(bot.time, 'time', return_value=now), patch.object(bot, 'send_message') as send:
+            with patch.object(storage, 'finish_notification', side_effect=sqlite3.OperationalError('commit failed')):
+                with self.assertRaisesRegex(sqlite3.OperationalError, 'commit failed'):
+                    bot.deliver_one_notification()
+            self.assertEqual(self.rows()[0]['state'], 'processing')
+            for _ in range(2):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(ready_url)
+                self.assertEqual(caught.exception.code, 503)
+                caught.exception.close()
+            self.assertFalse(bot.deliver_one_notification())
+            self.assertFalse(bot.STORAGE_HEALTH['ok'])
+            with patch.object(bot.time, 'time', return_value=now + 61):
+                self.assertTrue(bot.deliver_one_notification())
+            with urllib.request.urlopen(ready_url) as response:
+                self.assertEqual(response.status, 200)
+            self.assertEqual(self.rows()[0]['state'], 'sent')
+            self.assertTrue(self.rows()[0]['sent_at'])
+            self.assertEqual(send.call_count, 2)
+
+    def test_removed_excursion_is_visible_in_status_and_miniapp(self):
+        deleted = 'catalog:retired:old-excursion'
+        storage.set_subscriptions(self.db, 1, {deleted + '|group', A})
+        bot.CATALOG = copy.deepcopy(CATALOG)
+        table = bot.status_table(storage.get_statuses(self.db), {deleted + '|group', A})
+        self.assertIn(deleted, table)
+        self.assertIn('Подписка приостановлена', table)
+        self.assertNotIn('booking', table)
+        payload = bot.miniapp_catalog_payload('1')
+        self.assertIn(deleted + '|group', payload['subscriptions'])
+        retired = next(item for item in payload['excursions'] if item['key'] == deleted)
+        self.assertEqual(retired['paused_modes'], ['group'])
+
     def set_distinct_urls(self):
         bot.CATALOG = copy.deepcopy(CATALOG)
         bot.CATALOG['cities'][0]['excursions'][1]['reservation_urls']['group'] = URL + '?b'
@@ -574,6 +688,39 @@ class ApiAuditTests(DatabaseCase):
 
 
 class CatalogAuditTests(unittest.TestCase):
+    def test_concurrent_publications_leave_a_matching_report_and_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report, candidate = root / 'report.json', root / 'candidate.json'
+            first_at_replace = threading.Event()
+            allow_first = threading.Event()
+            original_replace = Path.replace
+            entered = False
+            def paused_replace(path, destination):
+                nonlocal entered
+                if destination == report and not entered:
+                    entered = True
+                    first_at_replace.set()
+                    self.assertTrue(allow_first.wait(5))
+                return original_replace(path, destination)
+            first = [(report, b'report-a'), (candidate, b'candidate-a')]
+            second = [(report, b'report-b'), (candidate, b'candidate-b')]
+            with patch.object(Path, 'replace', paused_replace):
+                thread_a = threading.Thread(target=catalog._publish_artifacts, args=(first,))
+                thread_b = threading.Thread(target=catalog._publish_artifacts, args=(second,))
+                thread_a.start()
+                self.assertTrue(first_at_replace.wait(5))
+                thread_b.start()
+                time.sleep(0.1)
+                self.assertTrue(thread_b.is_alive())
+                allow_first.set()
+                thread_a.join(5)
+                thread_b.join(5)
+            self.assertFalse(thread_a.is_alive())
+            self.assertFalse(thread_b.is_alive())
+            pair = (report.read_bytes(), candidate.read_bytes())
+            self.assertIn(pair, ((b'report-a', b'candidate-a'), (b'report-b', b'candidate-b')))
+
     def test_cli_protects_main_and_collisions_and_invalid_candidate_preserve_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -625,7 +772,7 @@ class CatalogAuditTests(unittest.TestCase):
                 catalog.main()
             self.assertEqual(report.read_bytes(), original_report)
             self.assertFalse(output.exists())
-            self.assertEqual(sorted(path.name for path in root.iterdir()),
+            self.assertEqual(sorted(path.name for path in root.iterdir() if not path.name.endswith('.lock')),
                              ['compare.json', 'input.json', 'report.json'])
 
             blocked_parent = root / 'not-a-directory'

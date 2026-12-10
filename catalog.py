@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -15,6 +17,40 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
+
+
+@contextlib.contextmanager
+def _publication_lock(artifacts: list[tuple[Path, bytes]]):
+    destinations = sorted(str(path.resolve()) for path, _ in artifacts)
+    lock_id = hashlib.sha256('\n'.join(destinations).encode('utf-8')).hexdigest()[:20]
+    lock_path = Path(destinations[0]).parent / f'.catalog-publish-{lock_id}.lock'
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open('a+b') as lock_file:
+        if os.name == 'nt':
+            import msvcrt
+            lock_file.seek(0)
+            if not lock_file.read(1):
+                lock_file.write(b'0')
+                lock_file.flush()
+            while True:
+                try:
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 SOURCE_URL = "https://museum.cbr.ru/excursions/"
@@ -337,6 +373,11 @@ def main() -> None:
 
 
 def _publish_artifacts(artifacts: list[tuple[Path, bytes]]) -> None:
+    with _publication_lock(artifacts):
+        _publish_artifacts_locked(artifacts)
+
+
+def _publish_artifacts_locked(artifacts: list[tuple[Path, bytes]]) -> None:
     staged: dict[Path, Path] = {}
     backups: dict[Path, Path | None] = {}
     try:
