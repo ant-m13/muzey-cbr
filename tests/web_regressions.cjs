@@ -23,6 +23,7 @@ function surface(filename, fetch, search = '') {
   const confirmations = [];
   const context = vm.createContext({
     console, URL, URLSearchParams, AbortController,
+    getComputedStyle: () => ({ getPropertyValue: () => "" }),
     document: { hidden: true, getElementById: get, querySelector: get,
       createElement: element, addEventListener() {}, title: '' },
     window: { location: { search, origin: 'https://test.invalid', href: 'https://test.invalid/' + search },
