@@ -6,3 +6,10 @@ __pycache__
 *.py[cod]
 state.json
 *.log
+*.sqlite3*
+state.json.pre-sqlite-*
+backups
+docs
+tests
+catalog.candidate.json
+catalog.diff.json

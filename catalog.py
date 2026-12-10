@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import tempfile
 import time
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -230,23 +232,107 @@ def fetch_catalog(delay_seconds: float = BRANCH_DELAY_SECONDS) -> dict:
 
 
 def write_catalog(path: Path, catalog: dict) -> None:
+    validate_catalog(catalog)
+    write_json_atomic(path, catalog)
+
+
+def write_json_atomic(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_suffix(path.suffix + ".tmp")
-    temporary_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary_path.replace(path)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix=path.name + '.', suffix='.tmp', delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def same_file(first: Path, second: Path) -> bool:
+    if first.resolve() == second.resolve():
+        return True
+    try:
+        return first.samefile(second)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def validate_catalog(catalog: object) -> None:
+    if not isinstance(catalog, dict) or not isinstance(catalog.get('cities'), list) or not catalog['cities']:
+        raise ValueError('Каталог пуст или повреждён: ожидается непустой список cities.')
+    if not isinstance(catalog.get('updated_at'), str) or not catalog['updated_at']:
+        raise ValueError('Некорректное поле updated_at.')
+    codes = set()
+    count = 0
+    for city in catalog['cities']:
+        if not isinstance(city, dict) or not city.get('code') or not city.get('name') or not isinstance(city.get('excursions'), list):
+            raise ValueError('Повреждена запись города в каталоге.')
+        if city['code'] in codes:
+            raise ValueError(f"Повтор кода города: {city['code']}")
+        codes.add(city['code'])
+        if type(city.get('excursion_count')) is not int or city['excursion_count'] != len(city['excursions']):
+            raise ValueError(f"Некорректное поле excursion_count города {city['code']}.")
+        ids = set()
+        for item in city['excursions']:
+            if not isinstance(item, dict) or not item.get('id') or not item.get('name') or not isinstance(item.get('reservation_urls'), dict):
+                raise ValueError(f"Повреждена экскурсия города {city['code']}.")
+            if str(item['id']) in ids:
+                raise ValueError(f"Повтор ID экскурсии в городе {city['code']}: {item['id']}")
+            ids.add(str(item['id']))
+            for mode, url in item['reservation_urls'].items():
+                parsed = urlsplit(url)
+                if mode not in ('group', 'individual') or parsed.scheme != 'https' or parsed.netloc != 'museum.cbr.ru' or not re.search(rf'/reservation-{mode}/?$', parsed.path):
+                    raise ValueError(f"Некорректная ссылка записи: {url}")
+            count += 1
+    if not count:
+        raise ValueError('Каталог не содержит ни одной экскурсии.')
+
+
+def catalog_diff(old: dict, new: dict) -> dict:
+    validate_catalog(old)
+    validate_catalog(new)
+    def index(value):
+        return {f"{city['code']}:{item['id']}": {**item, 'city_name': city['name'], 'suspended': city.get('suspended', False)}
+                for city in value.get('cities', []) for item in city.get('excursions', [])}
+    before, after = index(old), index(new)
+    return {'added': {key: after[key] for key in sorted(after.keys() - before.keys())},
+            'removed': {key: before[key] for key in sorted(before.keys() - after.keys())},
+            'changed': {key: {'before': before[key], 'after': after[key]} for key in sorted(before.keys() & after.keys())
+                        if before[key] != after[key]}}
 
 
 def main() -> None:
     argument_parser = argparse.ArgumentParser(description="Refresh the Museum of the Bank of Russia catalog.")
-    argument_parser.add_argument("--output", type=Path, default=Path(__file__).with_name("catalog.json"))
+    argument_parser.add_argument("--output", type=Path, default=Path(__file__).with_name("catalog.candidate.json"))
+    argument_parser.add_argument("--compare", type=Path, default=Path(__file__).with_name("catalog.json"))
+    argument_parser.add_argument("--input", type=Path, help='Проверить сохранённый кандидат без сетевых запросов.')
+    argument_parser.add_argument("--report", type=Path, default=Path('catalog.diff.json'))
     arguments = argument_parser.parse_args()
-    catalog = fetch_catalog()
-    write_catalog(arguments.output, catalog)
-    excursion_count = sum(city["excursion_count"] for city in catalog["cities"])
-    print(
-        f"Saved {len(catalog['cities'])} cities and {excursion_count} excursions "
-        f"to {arguments.output} ({catalog['updated_at']})."
-    )
+    protected = [arguments.compare, arguments.output, Path(__file__).with_name('catalog.json')]
+    if arguments.input:
+        protected.append(arguments.input)
+    if arguments.report.is_dir() or any(same_file(arguments.report, path) for path in protected):
+        raise ValueError('Отчёт --report должен записываться в отдельный файл, не совпадающий с каталогом.')
+    if arguments.output.is_dir() or any(same_file(arguments.output, path) for path in
+                                       (arguments.compare, Path(__file__).with_name('catalog.json'))):
+        raise ValueError('Сначала сохраните и проверьте отдельный кандидат; заменяйте catalog.json вручную.')
+    catalog = json.loads(arguments.input.read_text(encoding='utf-8')) if arguments.input else fetch_catalog()
+    previous = json.loads(arguments.compare.read_text(encoding='utf-8'))
+    report = catalog_diff(previous, catalog)
+    excursion_count = sum(city['excursion_count'] for city in catalog['cities'])
+    summary = (f"Saved {len(catalog['cities'])} cities and {excursion_count} excursions "
+               f"to {arguments.output} ({catalog['updated_at']}).")
+    # Serialize both artifacts before the first write.
+    json.dumps(report, ensure_ascii=False)
+    json.dumps(catalog, ensure_ascii=False)
+    write_json_atomic(arguments.report, report)
+    if arguments.input is None or not same_file(arguments.input, arguments.output):
+        write_catalog(arguments.output, catalog)
+    print(summary)
 
 
 if __name__ == "__main__":

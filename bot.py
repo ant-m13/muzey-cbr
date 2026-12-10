@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import hmac
 import html
 import json
+import math
 import os
 import queue
 import random
 import re
+import socket
+import sqlite3
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html.parser import HTMLParser
 from pathlib import Path
@@ -73,6 +78,7 @@ EXCURSIONS = {
 NO_SLOTS = "К сожалению, нет доступного времени для записи в этом месяце"
 CATALOG_LOCK = threading.Lock()
 SITE_CHECK_LOCK = threading.Lock()
+SITE_CHECK_REQUESTED = threading.Event()
 STATUS_LOCK = threading.Lock()
 STORAGE_HEALTH_LOCK = threading.Lock()
 STORAGE_HEALTH = {"ok": False, "last_error": "База данных ещё не проверена."}
@@ -93,11 +99,41 @@ SITE_LAST_ATTEMPT_EPOCH: dict[str, float] = {}
 SITE_SCHEDULED: dict[str, tuple[int, int]] = {}
 SITE_RETRY_AFTER: dict[str, float] = {}
 SITE_FAILURE_COUNTS: dict[str, int] = {}
-SITE_ROUTE_QUEUE: queue.PriorityQueue = queue.PriorityQueue()
+class RouteQueue(queue.PriorityQueue):
+    """Serve at most three fast tasks before an ordinary task already waiting."""
+
+    def __init__(self):
+        super().__init__()
+        self.fast_streak = 0
+
+    def _get(self):
+        if self.queue[0][0] != -1 and self.fast_streak >= 3:
+            ordinary = [(item[1], index) for index, item in enumerate(self.queue) if item[0] == 1]
+            if ordinary:
+                _, index = min(ordinary)
+                item = self.queue.pop(index)
+                heapq.heapify(self.queue)
+                self.fast_streak = 0
+                return item
+        item = super()._get()
+        self.fast_streak = self.fast_streak + 1 if item[0] == 0 else 0
+        return item
+
+
+SITE_ROUTE_QUEUE: queue.PriorityQueue = RouteQueue()
 SITE_QUEUE_SEQUENCE = 0
 SITE_QUEUE_WORKERS_STARTED = False
 SITE_QUEUE_THREADS: list[threading.Thread] = []
 OUTBOX_THREAD: threading.Thread | None = None
+SITE_FAST_URLS: set[str] = set()
+SITE_ENQUEUED: dict[str, float] = {}
+SITE_ACTIVE_SINCE: dict[str, float] = {}
+SERVICE_STARTED = time.time()
+OUTBOX_HEARTBEAT = 0.0
+LAST_DELIVERY_EPOCH = 0.0
+TELEGRAM_POLL = {'state': 'starting', 'last_success_epoch': 0.0, 'pause_until': 0.0, 'last_error': ''}
+TELEGRAM_DELIVERY = {'state': 'running', 'pause_until': 0.0, 'last_error': ''}
+TELEGRAM_AUTH_RETRY_SECONDS = 30
 
 
 class TelegramAPIError(Exception):
@@ -112,15 +148,21 @@ class TelegramAPIError(Exception):
     def retry_after(self) -> float | None:
         value = self.parameters.get("retry_after")
         try:
-            return max(0, float(value)) if value is not None else None
+            seconds = float(value) if value is not None else None
+            return max(0, seconds) if seconds is not None and math.isfinite(seconds) else None
         except (TypeError, ValueError):
             return None
 
 
-def set_storage_health(error: Exception | None = None) -> None:
+def set_storage_health(error: Exception | None = None, component: str = 'general') -> None:
     with STORAGE_HEALTH_LOCK:
-        STORAGE_HEALTH["ok"] = error is None
-        STORAGE_HEALTH["last_error"] = str(error)[:1000] if error is not None else ""
+        errors = STORAGE_HEALTH.setdefault('errors', {})
+        if error is None:
+            errors.pop(component, None)
+        else:
+            errors[component] = str(error)[:1000]
+        STORAGE_HEALTH['ok'] = not errors
+        STORAGE_HEALTH['last_error'] = '; '.join(errors.values())
 
 
 def update_scheduler(**changes) -> dict:
@@ -145,11 +187,11 @@ def record_scheduler_scan(successful: int, failed: int, error: str = "") -> None
 def load_catalog_snapshot() -> dict:
     try:
         catalog = json.loads(CATALOG_BUNDLED_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {"updated_at": "", "cities": []}
-    if isinstance(catalog.get("cities"), list) and catalog["cities"]:
-        return catalog
-    return {"updated_at": "", "cities": []}
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Не удалось загрузить каталог {CATALOG_BUNDLED_FILE}: {error}") from error
+    from catalog import validate_catalog
+    validate_catalog(catalog)
+    return catalog
 
 
 CATALOG = load_catalog_snapshot()
@@ -180,6 +222,10 @@ def catalog_excursion_entries(catalog: dict | None = None) -> list[dict]:
     if catalog is None:
         with CATALOG_LOCK:
             catalog = CATALOG
+    return catalog_index(catalog)['entries']
+
+
+def _catalog_entries(catalog: dict) -> list[dict]:
     entries = []
     for city in catalog.get("cities", []):
         for excursion in city.get("excursions", []):
@@ -239,8 +285,43 @@ def site_status_key(url: str, mode: str) -> str:
 
 
 def catalog_booking_routes(catalog: dict | None = None) -> list[dict]:
+    if catalog is None:
+        with CATALOG_LOCK:
+            catalog = CATALOG
+    return catalog_index(catalog)['routes']
+
+
+def catalog_index(catalog: dict) -> dict:
+    # Catalogs are immutable after loading. Identity also supports test replacement.
+    global _CATALOG_INDEX_SOURCE, _CATALOG_INDEX
+    with CATALOG_INDEX_LOCK:
+        if _CATALOG_INDEX_SOURCE is catalog:
+            return _CATALOG_INDEX
+        entries = _catalog_entries(catalog)
+        routes = _catalog_routes(entries)
+        _CATALOG_INDEX = {
+            'entries': entries, 'routes': routes,
+            'entry_order': {entry['key']: number for number, entry in enumerate(entries)},
+            'by_city': {str(city['code']): [entry for entry in entries if entry['city_code'] == str(city['code'])]
+                        for city in catalog.get('cities', [])},
+            'cities': {str(city['code']): city for city in catalog.get('cities', [])},
+            'selections': {subscription_key(entry['key'], mode): entry for entry in entries
+                           for mode in entry['reservation_urls']},
+            'by_status': {route['status_key']: route for route in routes},
+            'by_url': {route['url']: route for route in routes},
+        }
+        _CATALOG_INDEX_SOURCE = catalog
+        return _CATALOG_INDEX
+
+
+CATALOG_INDEX_LOCK = threading.Lock()
+_CATALOG_INDEX_SOURCE = None
+_CATALOG_INDEX = {}
+
+
+def _catalog_routes(entries: list[dict]) -> list[dict]:
     routes = {}
-    for entry in catalog_excursion_entries(catalog):
+    for entry in entries:
         if entry["city_suspended"]:
             continue
         for mode, url in entry["reservation_urls"].items():
@@ -252,6 +333,15 @@ def catalog_booking_routes(catalog: dict | None = None) -> list[dict]:
             })
             route["subscription_keys"].add(subscription_key(entry["key"], mode))
     return list(routes.values())
+
+
+def selected_catalog_entries(subscriptions: set[str] | None) -> list[dict]:
+    index = catalog_index(CATALOG)
+    if subscriptions is None:
+        return index['entries']
+    entries = {entry['key']: entry for selection in subscriptions
+               if (entry := index['selections'].get(selection)) is not None}
+    return sorted(entries.values(), key=lambda entry: index['entry_order'][entry['key']])
 
 
 def selected_bot_urls() -> set[str]:
@@ -288,7 +378,10 @@ def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
             )
         return payload
     except urllib.error.HTTPError as error:
-        response_body = error.read().decode("utf-8", errors="replace")
+        try:
+            response_body = error.read().decode("utf-8", errors="replace")
+        finally:
+            error.close()
         try:
             payload = json.loads(response_body)
         except (json.JSONDecodeError, AttributeError):
@@ -620,7 +713,7 @@ def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
     if not isinstance(schedule, list):
         return "unknown", [], "Структура расписания должна быть списком месяцев"
     slots_by_key = {}
-    now = datetime.now(MOSCOW)
+    now = time.time()
     for month in schedule:
         if not isinstance(month, dict) or not isinstance(month.get("weeks"), list):
             return "unknown", [], "В расписании отсутствует список недель"
@@ -655,7 +748,7 @@ def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
                     session_datetime = datetime.combine(
                         date.date(), datetime.strptime(session_time, "%H:%M").time(), tzinfo=MOSCOW
                     )
-                    if session_datetime <= now:
+                    if session_datetime.timestamp() <= now:
                         continue
                     parsed_slot = {
                         "date": date.strftime("%d.%m.%Y"),
@@ -718,17 +811,26 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
         if isinstance(error, urllib.error.HTTPError):
             result["http_status"] = error.code
             try:
-                result["retry_after"] = max(0, float(error.headers.get("Retry-After", "0")))
-            except (TypeError, ValueError):
+                value = error.headers.get('Retry-After', '0')
+                try:
+                    result['retry_after'] = max(0, float(value))
+                except ValueError:
+                    result['retry_after'] = max(0, parsedate_to_datetime(value).timestamp() - time.time())
+                if not math.isfinite(result['retry_after']):
+                    result['retry_after'] = 0
+            except (TypeError, ValueError, OverflowError):
                 result["retry_after"] = 0
+            finally:
+                error.close()
         return key, result
 
 
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
         return "⏳ Проверяется"
-    if route_status_view(result)["stale"]:
-        return "⚠️ Данные устарели"
+    result = route_status_view(result)
+    if result["stale"]:
+        return "⚠️ Данные устарели — нужна повторная проверка"
     if result["state"] == "available":
         slots = "<br>".join(
             f'<a href="{html.escape(url, quote=True)}">'
@@ -788,7 +890,21 @@ def status_timestamp_epoch(value: object) -> float | None:
     return parsed.timestamp()
 
 
-def route_status_view(result: dict, booking_url: str = "") -> dict:
+def future_slots(slots: list[dict], now: float) -> list[dict]:
+    # Saved snapshots, including legacy rows, store a calendar date and Moscow time.
+    future = []
+    for slot in slots:
+        try:
+            start = datetime.strptime(f"{slot['date']} {slot['time']}", "%d.%m.%Y %H:%M").replace(tzinfo=MOSCOW)
+            if start.timestamp() > now:
+                future.append(slot)
+        except (KeyError, TypeError, ValueError):
+            continue
+    return future
+
+
+def route_status_view(result: dict, booking_url: str = "", now: float | None = None) -> dict:
+    now = time.time() if now is None else now
     attempt_epoch = result.get("last_attempt_epoch", result.get("checked_epoch"))
     attempt_epoch = status_timestamp_epoch(attempt_epoch)
     if attempt_epoch is None:
@@ -802,14 +918,21 @@ def route_status_view(result: dict, booking_url: str = "") -> dict:
     is_stale = (
         attempt_epoch is not None and success_epoch is None
     ) or (
-        success_epoch is not None and time.time() - success_epoch > STATUS_STALE_SECONDS
+        success_epoch is not None and now - success_epoch > STATUS_STALE_SECONDS
     )
     last_availability = result.get("last_availability")
     if last_availability is None and result.get("state") in ("available", "none"):
         last_availability = {"state": result["state"], "slots": result.get("slots", [])}
+    slots = future_slots(result['slots'], now) if result.get('slots') else []
+    if result.get('state') == 'available' and not slots:
+        is_stale = True
+    if last_availability is not None:
+        previous_slots = last_availability.get('slots', [])
+        last_availability = {**last_availability, 'slots': slots if previous_slots == result.get('slots', [])
+                             else future_slots(previous_slots, now) if previous_slots else []}
     return {
-        "state": result.get("state", "unknown"),
-        "slots": [] if is_stale else result.get("slots", []),
+        "state": result.get("state", "pending" if attempt_epoch is None else "unknown"),
+        "slots": [] if is_stale else slots,
         "booking_url": booking_url,
         "last_attempt_at": result.get("last_attempt_at", result.get("checked_at", "")),
         "last_attempt_epoch": attempt_epoch,
@@ -825,12 +948,12 @@ def route_status_view(result: dict, booking_url: str = "") -> dict:
     }
 
 
-def city_coverage(statuses: dict, status_keys: set[str]) -> dict:
+def city_coverage(statuses: dict, status_keys: set[str], views: dict | None = None) -> dict:
     checked = []
     problems = 0
     for key in status_keys:
         result = statuses.get(key, {})
-        view = route_status_view(result)
+        view = views[key] if views is not None else route_status_view(result)
         if view["last_attempt_epoch"] is not None:
             checked.append(view["last_attempt_epoch"])
         if not view["last_attempt_epoch"] or view["state"] in ("error", "unknown") or view["stale"]:
@@ -853,7 +976,7 @@ def city_coverage(statuses: dict, status_keys: set[str]) -> dict:
 def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
     status_keys = {
         site_status_key(url, mode)
-        for entry in catalog_excursion_entries()
+        for entry in selected_catalog_entries(subscriptions)
         for mode, url in entry["reservation_urls"].items()
         if subscriptions is None or subscription_key(entry["key"], mode) in subscriptions
     }
@@ -873,7 +996,7 @@ def status_table(
         "<tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr>",
     ]
     last_city_code = None
-    for entry in catalog_excursion_entries():
+    for entry in selected_catalog_entries(subscriptions):
         group_key = subscription_key(entry["key"], "group")
         individual_key = subscription_key(entry["key"], "individual")
         show_group = "group" in entry["reservation_urls"] and (
@@ -882,9 +1005,6 @@ def status_table(
         show_individual = "individual" in entry["reservation_urls"] and (
             subscriptions is None or individual_key in subscriptions
         )
-        if changed_subscriptions is not None:
-            show_group = show_group and group_key in changed_subscriptions
-            show_individual = show_individual and individual_key in changed_subscriptions
         if not show_group and not show_individual:
             continue
         if entry["city_code"] != last_city_code:
@@ -916,6 +1036,11 @@ def status_table(
             if changed_subscriptions is None and subscriptions is not None and individual_key not in subscriptions
             else "—"
         )
+        if changed_subscriptions:
+            if show_group and group_key in changed_subscriptions:
+                group_status = '<b>Изменилось:</b> ' + group_status
+            if show_individual and individual_key in changed_subscriptions:
+                individual_status = '<b>Изменилось:</b> ' + individual_status
         rows.append(
             f"<tr><td>{title}</td><td>{group_status}</td><td>{individual_status}</td></tr>"
         )
@@ -923,7 +1048,24 @@ def status_table(
     return "\n".join(rows)
 
 
-def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str) -> dict:
+class RouteViews(dict):
+    """One snapshot and clock per request; compute each route only on demand."""
+
+    def __init__(self, statuses: dict, now: float | None = None):
+        super().__init__()
+        self.statuses = statuses
+        self.now = time.time() if now is None else now
+
+    def __missing__(self, key):
+        value = route_status_view(self.statuses.get(key, {}), now=self.now)
+        self[key] = value
+        return value
+
+
+def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str,
+                            views: RouteViews | None = None) -> dict:
+    if views is None:
+        views = RouteViews(statuses)
     excursions = []
     city_status_keys = set()
     for item in city.get("excursions", []):
@@ -935,13 +1077,12 @@ def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str)
             key = site_status_key(url, mode) if url else ""
             if key and not city.get("suspended", False):
                 city_status_keys.add(key)
-            result = statuses.get(key, {}) if key else {}
             availability[mode] = (
-                {**route_status_view(result, url), "state": "unmonitored", "slots": [], "stale": False}
+                {**route_status_view({'state': 'unmonitored'}, url, views.now)}
                 if city.get("suspended", False)
-                else route_status_view(result, url)
+                else {**views[key], 'booking_url': url}
                 if key
-                else route_status_view({"state": "no_route"}, url)
+                else route_status_view({"state": "no_route"}, url, views.now)
             )
         excursions.append({
             "id": item.get("id", ""),
@@ -951,6 +1092,7 @@ def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str)
             "duration": item.get("duration", ""),
             "availability": availability,
         })
+    coverage = city_coverage(statuses, city_status_keys, views)
     return {
         "city_code": city.get("code", ""),
         "city_name": city.get("name", ""),
@@ -958,8 +1100,8 @@ def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str)
         "suspended": city.get("suspended", False),
         "catalog_updated_at": catalog_updated_at,
         "monitored": bool(city_status_keys),
-        "checked_at": latest_checked_label(statuses, city_status_keys),
-        "coverage": city_coverage(statuses, city_status_keys),
+        "checked_at": coverage['time_range'],
+        "coverage": coverage,
         "excursions": excursions,
     }
 
@@ -1017,8 +1159,10 @@ def authenticate_miniapp_init_data(init_data: str) -> str:
     return str(user_id)
 
 
-def miniapp_catalog_payload(chat_id: str) -> dict:
+def miniapp_catalog_payload(chat_id: str, all_subscriptions: set[str] | None = None, settings_version: str = '') -> dict:
     entries = catalog_excursion_entries()
+    if all_subscriptions is None:
+        all_subscriptions, settings_version = storage.get_user_settings(DATABASE_FILE, chat_id)
     selectable_entries = [entry for entry in entries if not entry["city_suspended"]]
     cities_by_code = {}
     excursions = []
@@ -1042,8 +1186,23 @@ def miniapp_catalog_payload(chat_id: str) -> dict:
             "duration": entry["duration"],
             "modes": modes,
         })
-    all_subscriptions, settings_version = storage.get_user_settings(DATABASE_FILE, chat_id)
-    subscriptions = all_subscriptions & valid_subscriptions
+    # Keep unavailable subscriptions visible and removable, including deleted catalog items.
+    known = {item['key']: item for item in entries}
+    paused = all_subscriptions - valid_subscriptions
+    for selection in sorted(paused):
+        key, mode = selection.rsplit('|', 1)
+        entry = known.get(key, {})
+        code = entry.get('city_code') or 'unavailable'
+        cities_by_code.setdefault(code, {'code': code, 'name': entry.get('city_name') or 'Недоступные экскурсии'})
+        item = next((item for item in excursions if item['key'] == key), None)
+        if item is None:
+            item = {'key': key, 'city_code': code, 'name': entry.get('name') or key,
+                    'description_url': entry.get('description_url', ''),
+                    'target_audience': entry.get('target_audience', []), 'duration': entry.get('duration', ''),
+                    'modes': [], 'paused_modes': []}
+            excursions.append(item)
+        item.setdefault('paused_modes', []).append(mode)
+    subscriptions = all_subscriptions
     return {
         "cities": sorted(cities_by_code.values(), key=lambda city: city["name"].casefold()),
         "excursions": excursions,
@@ -1076,31 +1235,31 @@ def process_miniapp_request(request_data: dict) -> dict:
         for excursion in catalog_payload["excursions"]
         for mode in excursion["modes"]
     }
-    if not selected.issubset(available):
+    if not selected.issubset(available | set(catalog_payload['subscriptions'])):
         raise ValueError("В списке есть экскурсия или тип записи, которых нет в каталоге.")
     version = request_data.get("settings_version")
     if not isinstance(version, str) or not version:
         raise ValueError("Не указана версия настроек. Перечитайте данные.")
-    all_subscriptions, _ = storage.get_user_settings(DATABASE_FILE, chat_id)
-    selected.update(all_subscriptions - available)
     saved, updated_version = storage.save_user_settings(DATABASE_FILE, chat_id, selected, version)
-    return {"ok": True, "subscriptions": sorted(saved), "settings_version": updated_version}
+    return {"ok": True, **miniapp_catalog_payload(chat_id, saved, updated_version)}
 
 
 def web_status_payload(city_code: str | None = None) -> dict:
+    now = time.time()
     statuses = storage.get_statuses(DATABASE_FILE)
     with CATALOG_LOCK:
         catalog = CATALOG
     cities = catalog.get("cities", [])
     if not city_code:
         city_code = "nizhniy-novgorod"
-    city = next((item for item in cities if item.get("code") == city_code), None)
+    city_index = catalog_index(catalog)['cities']
+    city = city_index.get(city_code)
     if city is None:
-        city = next((item for item in cities if item.get("code") == "nizhniy-novgorod"), None)
+        city = city_index.get('nizhniy-novgorod')
     if city is None:
         city = {"code": city_code, "name": "", "excursions": []}
     catalog_updated_at = format_catalog_updated_at(catalog)
-    payload = web_city_status_payload(city, statuses, catalog_updated_at)
+    payload = web_city_status_payload(city, statuses, catalog_updated_at, RouteViews(statuses, now))
     return {
         "cities": [
             {
@@ -1115,25 +1274,28 @@ def web_status_payload(city_code: str | None = None) -> dict:
     }
 
 
-def web_all_status_payload() -> dict:
+def web_all_status_payload(compact: bool = False) -> dict:
+    now = time.time()
     statuses = storage.get_statuses(DATABASE_FILE)
     with CATALOG_LOCK:
         catalog = CATALOG
     cities = catalog.get("cities", [])
     catalog_updated_at = format_catalog_updated_at(catalog)
+    views = RouteViews(statuses, now)
     city_payloads = [
-        web_city_status_payload(city, statuses, catalog_updated_at)
+        web_city_status_payload(city, statuses, catalog_updated_at, views)
         for city in cities
     ]
-    status_keys = {
-        site_status_key(url, mode)
-        for city in cities
-        if not city.get("suspended", False)
-        for excursion in city.get("excursions", [])
-        for mode, url in (excursion.get("reservation_urls") or {}).items()
-        if mode in ("group", "individual") and url
-    }
-    coverage = city_coverage(statuses, status_keys)
+    status_keys = set(catalog_index(catalog)['by_status'])
+    coverage = city_coverage(statuses, status_keys, views)
+    if compact:
+        for city in city_payloads:
+            city['excursions'] = [item for item in city['excursions'] if any(
+                result['state'] == 'available' and result['slots'] and not result['stale']
+                for result in item['availability'].values()) and not city['suspended']]
+            for item in city['excursions']:
+                for result in item['availability'].values():
+                    result.pop('last_availability', None)
     return {
         "catalog_updated_at": catalog_updated_at,
         "monitored": bool(status_keys),
@@ -1143,7 +1305,102 @@ def web_all_status_payload() -> dict:
     }
 
 
+def service_progress(statuses: dict | None = None, now: float | None = None) -> dict:
+    now = time.time() if now is None else now
+    routes = catalog_booking_routes()
+    if statuses is None:
+        statuses = storage.get_statuses(DATABASE_FILE)
+    coverage = city_coverage(statuses, {route['status_key'] for route in routes}, RouteViews(statuses, now))
+    scheduler = scheduler_snapshot()
+    with SITE_CHECK_LOCK:
+        active_age = max((now - epoch for epoch in SITE_ACTIVE_SINCE.values()), default=0)
+        waiting_age = max((now - epoch for epoch in SITE_ENQUEUED.values()), default=0)
+        pending = bool(SITE_ENQUEUED or SITE_IN_PROGRESS)
+        cooldown_routes = sum(value > time.monotonic() for value in SITE_RETRY_AFTER.values())
+        overdue_queued = sum(
+            now - epoch > max(120, 2 * (POLL_SECONDS if url in SITE_FAST_URLS else SITE_REFRESH_SECONDS))
+            for url, epoch in SITE_ENQUEUED.items() if url not in SITE_IN_PROGRESS
+        )
+    last_scan = scheduler['last_scan_epoch']
+    last_completed = last_scan or max((
+        value.get('completed_epoch', 0) for value in statuses.values()
+    ), default=0)
+    never_checked = bool(routes) and coverage['checked_routes'] == 0
+    starting = never_checked and not last_scan and now - SERVICE_STARTED <= 60
+    delayed = active_age > 60 or (pending and now - (last_scan or SERVICE_STARTED) > 120)
+    delayed = delayed or (never_checked and not last_scan and now - SERVICE_STARTED > 60)
+    delayed = delayed or overdue_queued > 0
+    poll = dict(TELEGRAM_POLL)
+    poll_age = now - (poll['last_success_epoch'] or SERVICE_STARTED)
+    polling_ok = poll['state'] == 'running' and poll_age <= 90
+    if poll['state'] == 'paused':
+        polling_ok = now <= poll['pause_until'] + 90
+    outbox_age = now - (OUTBOX_HEARTBEAT or SERVICE_STARTED)
+    return {'state': 'starting' if starting else 'delayed' if delayed else 'running' if pending else 'idle',
+            'progress_ok': not starting and not delayed and outbox_age <= 60 and TELEGRAM_DELIVERY['state'] != 'auth_error',
+            'last_completed_check_epoch': last_completed or None,
+            'fresh_route_fraction': (coverage['total_routes'] - coverage['problem_routes']) / coverage['total_routes'] if coverage['total_routes'] else 1.0,
+            'coverage': coverage, 'oldest_queued_route_age_seconds': waiting_age,
+            'overdue_queued_routes': overdue_queued,
+            'oldest_active_check_age_seconds': active_age, 'routes_in_retry_pause': cooldown_routes,
+            'outbox_heartbeat_age_seconds': outbox_age, 'last_delivery_epoch': LAST_DELIVERY_EPOCH or None,
+            'notification_queue': storage.queue_metrics(DATABASE_FILE, now),
+            'telegram_delivery': dict(TELEGRAM_DELIVERY),
+            'telegram_poll': {**poll, 'age_seconds': poll_age, 'ok': polling_ok}}
+
+
+class BoundedHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 32
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.slots = threading.BoundedSemaphore(32)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 class StatusRequestHandler(BaseHTTPRequestHandler):
+    read_timeout = 5
+
+    def setup(self):
+        self.request.settimeout(self.read_timeout)
+        super().setup()
+
+    def handle(self):
+        def expire():
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        deadline = threading.Timer(20, expire)
+        deadline.daemon = True
+        deadline.start()
+        try:
+            super().handle()
+        finally:
+            deadline.cancel()
+
     def _send_json(self, status_code: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status_code)
@@ -1154,22 +1411,31 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        try:
+            self._do_GET()
+        except sqlite3.Error as error:
+            set_storage_health(error)
+            self._send_json(503, {'ok': False, 'error': 'Хранилище временно недоступно. Повторите запрос позже.'})
+
+    def _do_GET(self) -> None:
         parsed_url = urllib.parse.urlsplit(self.path)
         path = parsed_url.path
         if path == "/healthz":
             self._send_json(200, {"ok": True})
             return
         if path == "/readyz":
+            now = time.time()
             scheduler = scheduler_snapshot()
             heartbeat_age = (
-                time.time() - scheduler["heartbeat_epoch"]
+                now - scheduler["heartbeat_epoch"]
                 if scheduler["heartbeat_epoch"]
                 else None
             )
             database_ok = DATABASE_READY
             if database_ok:
                 try:
-                    storage.get_statuses(DATABASE_FILE)
+                    statuses = storage.get_statuses(DATABASE_FILE)
+                    set_storage_health()
                 except Exception as error:
                     database_ok = False
                     set_storage_health(error)
@@ -1183,7 +1449,8 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             site_workers_alive = sum(worker.is_alive() for worker in SITE_QUEUE_THREADS)
             outbox_alive = OUTBOX_THREAD is not None and OUTBOX_THREAD.is_alive()
             workers_ok = site_workers_alive == 4 and outbox_alive
-            ready = database_ok and scheduler_ok and workers_ok
+            progress = service_progress(statuses, now) if database_ok else {}
+            ready = database_ok and scheduler_ok and workers_ok and progress.get('progress_ok', False) and progress.get('telegram_poll', {}).get('ok', False)
             self._send_json(
                 200 if ready else 503,
                 {
@@ -1198,6 +1465,7 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
                     "successful_checks": scheduler["successful_checks"],
                     "failed_checks": scheduler["failed_checks"],
                     "restart_count": scheduler["restart_count"],
+                    'progress': progress,
                 },
             )
             return
@@ -1215,7 +1483,7 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/status":
             query = urllib.parse.parse_qs(parsed_url.query)
             if query.get("all", [""])[0] == "1":
-                status_payload = web_all_status_payload()
+                status_payload = web_all_status_payload(compact=query.get('compact', [''])[0] == '1')
             else:
                 branch = query.get("branch", [""])[0]
                 status_payload = web_status_payload(branch)
@@ -1262,6 +1530,19 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_POST(self) -> None:
+        if urllib.parse.urlsplit(self.path).path == "/internal/check":
+            if self.client_address[0] != "127.0.0.1":
+                self._send_json(403, {"ok": False, "error": "Команда доступна только внутри контейнера."})
+                return
+            if not DATABASE_READY or scheduler_snapshot()["state"] not in ("running", "idle"):
+                self._send_json(503, {"ok": False, "error": "Планировщик ещё не готов. Повторите команду позже."})
+                return
+            SITE_CHECK_REQUESTED.set()
+            self._send_json(202, {
+                "ok": True,
+                "message": "Внеочередная проверка всех страниц записи запрошена. Результаты появятся в таблице сайта.",
+            })
+            return
         if urllib.parse.urlsplit(self.path).path != "/api/miniapp/settings":
             self.send_error(404)
             return
@@ -1280,6 +1561,14 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
         try:
             request_data = json.loads(self.rfile.read(content_length).decode("utf-8"))
             response = process_miniapp_request(request_data)
+        except TimeoutError:
+            self.close_connection = True
+            self._send_json(408, {'ok': False, 'error': 'Истекло время чтения запроса.'})
+            return
+        except sqlite3.Error as error:
+            set_storage_health(error)
+            self._send_json(503, {'ok': False, 'error': 'Хранилище временно недоступно. Повторите запрос позже.'})
+            return
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._send_json(400, {"ok": False, "error": "Не удалось прочитать запрос."})
             return
@@ -1300,7 +1589,7 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
 
 
 def start_status_server() -> None:
-    server = ThreadingHTTPServer(("0.0.0.0", STATUS_WEB_PORT), StatusRequestHandler)
+    server = BoundedHTTPServer(("0.0.0.0", STATUS_WEB_PORT), StatusRequestHandler)
     thread = threading.Thread(target=server.serve_forever, name="status-web", daemon=True)
     thread.start()
     print(f"Страница экскурсий запущена на порту {STATUS_WEB_PORT}.", flush=True)
@@ -1317,11 +1606,16 @@ def _check_site_route(
     with SITE_CHECK_LOCK:
         if url in SITE_IN_PROGRESS:
             return "skipped"
+        if SITE_RETRY_AFTER.get(url, 0) > now:
+            return "skipped"
         last_checked = SITE_LAST_CHECKED.get(url)
         if last_checked is not None and now - last_checked < minimum_age_seconds:
             return "skipped"
         SITE_IN_PROGRESS.add(url)
+        SITE_ACTIVE_SINCE[url] = time.time()
         previous_attempt_epoch = SITE_LAST_ATTEMPT_EPOCH.get(url)
+        SITE_LAST_CHECKED[url] = now
+        SITE_LAST_ATTEMPT_EPOCH[url] = time.time()
 
     try:
         status_name = route["status_key"].rsplit("|", 1)[0]
@@ -1386,6 +1680,8 @@ def _check_site_route(
             "slots": result.get("slots", []) if is_success else [],
             "checked_at": attempt_at,
             "checked_epoch": attempt_epoch,
+            "completed_epoch": time.time(),
+            "retry_after_epoch": time.time() + max(0, SITE_RETRY_AFTER.get(url, 0) - time.monotonic()),
             "last_attempt_at": attempt_at,
             "last_attempt_epoch": attempt_epoch,
             "actual_interval_seconds": (
@@ -1403,7 +1699,7 @@ def _check_site_route(
             "monitoring_error_alerted": monitoring_error_alerted,
         }
         statuses = state.setdefault("statuses", {})
-        was_checked = previous_success_epoch is not None
+        was_checked = previous_availability is not None
         availability_changed = (
             result["state"] == "available"
             and (
@@ -1457,14 +1753,10 @@ def _check_site_route(
             }
 
         with STATUS_LOCK:
-            updated_statuses = {**statuses, route["status_key"]: payload}
-
             def create_message(chat_id: str, selected: set[str]) -> dict:
-                changed_subscriptions = selected & changed_keys
                 return {
                     "method": "sendRichMessage",
                     "chat_id": chat_id,
-                    "message": status_table(updated_statuses, selected, changed_subscriptions),
                 }
 
             def create_error_message(chat_id: str, selected: set[str]) -> dict:
@@ -1490,10 +1782,12 @@ def _check_site_route(
                     admin_messages,
                 )
             except Exception as error:
-                set_storage_health(error)
+                set_storage_health(error, route['status_key'])
+                with SITE_CHECK_LOCK:
+                    SITE_RETRY_AFTER[url] = max(SITE_RETRY_AFTER.get(url, 0), time.monotonic() + POLL_SECONDS)
                 raise
             statuses[route["status_key"]] = payload
-            set_storage_health()
+            set_storage_health(component=route['status_key'])
         with SITE_CHECK_LOCK:
             SITE_LAST_CHECKED[url] = time.monotonic()
             SITE_LAST_ATTEMPT_EPOCH[url] = attempt_epoch
@@ -1504,6 +1798,7 @@ def _check_site_route(
     finally:
         with SITE_CHECK_LOCK:
             SITE_IN_PROGRESS.discard(url)
+            SITE_ACTIVE_SINCE.pop(url, None)
 
 
 def _site_queue_worker() -> None:
@@ -1514,6 +1809,10 @@ def _site_queue_worker() -> None:
                 SITE_ROUTE_QUEUE.task_done()
                 continue
         try:
+            # Re-evaluate the interval at dequeue: the fast window or last
+            # subscription may have disappeared while the route was waiting.
+            expected_interval_seconds = POLL_SECONDS if route['url'] in SITE_FAST_URLS else SITE_REFRESH_SECONDS
+            minimum_age_seconds = 0 if priority == -1 else expected_interval_seconds
             result = _check_site_route(route, minimum_age_seconds, state, expected_interval_seconds)
             if result not in ("skipped",):
                 record_scheduler_scan(int(result in ("available", "none")), int(result in ("error", "unknown")))
@@ -1523,6 +1822,7 @@ def _site_queue_worker() -> None:
             with SITE_CHECK_LOCK:
                 if SITE_SCHEDULED.get(route["url"]) == (priority, sequence):
                     SITE_SCHEDULED.pop(route["url"], None)
+                    SITE_ENQUEUED.pop(route['url'], None)
             SITE_ROUTE_QUEUE.task_done()
 
 
@@ -1541,11 +1841,16 @@ def _schedule_site_routes(
                 continue
             if SITE_RETRY_AFTER.get(url, 0) > time.monotonic():
                 continue
+            if time.monotonic() - SITE_LAST_CHECKED.get(url, float('-inf')) < minimum_age_seconds:
+                continue
             scheduled = SITE_SCHEDULED.get(url)
             if scheduled and scheduled[0] <= priority:
                 continue
+            # Upgrade an ordinary entry when its fast window opens. Workers
+            # ignore superseded entries; RouteQueue bounds the fast burst.
             SITE_QUEUE_SEQUENCE += 1
             SITE_SCHEDULED[url] = (priority, SITE_QUEUE_SEQUENCE)
+            SITE_ENQUEUED.setdefault(url, time.time())
             SITE_ROUTE_QUEUE.put((
                 priority,
                 SITE_QUEUE_SEQUENCE,
@@ -1577,49 +1882,92 @@ def _start_site_queue_workers() -> None:
             worker.start()
 
 
+def deliver_one_notification() -> bool:
+    global OUTBOX_HEARTBEAT, LAST_DELIVERY_EPOCH
+    OUTBOX_HEARTBEAT = time.time()
+    if TELEGRAM_DELIVERY['pause_until'] > OUTBOX_HEARTBEAT:
+        return False
+    if TELEGRAM_DELIVERY['state'] == 'auth_error':
+        try:
+            telegram('getMe')
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
+            TELEGRAM_DELIVERY.update(pause_until=time.time() + TELEGRAM_AUTH_RETRY_SECONDS, last_error=str(error))
+            print(f"Не удалось восстановить авторизацию Telegram: {error}", flush=True)
+            return False
+        TELEGRAM_DELIVERY.update(state='running', pause_until=0.0, last_error='')
+    notification = storage.claim_notification(DATABASE_FILE, time.time())
+    set_storage_health()
+    if notification is None:
+        return False
+    try:
+        message = dict(notification['payload'])
+        if notification['kind'] == 'availability':
+            statuses = storage.get_statuses(DATABASE_FILE)
+            result = statuses.get(notification['status_key'], {})
+            availability = result.get('last_availability') or result
+            view = route_status_view({**result, **availability})
+            if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
+                storage.cancel_notification(DATABASE_FILE, notification['id'], 'Сеансы начались или данные устарели.')
+                return True
+            selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
+            route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
+            changed = route.get('subscription_keys', set()) & selected
+            if not changed:
+                storage.cancel_notification(DATABASE_FILE, notification['id'], 'Подписка отключена.')
+                return True
+            delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
+            message['message'] = status_table(delivery_statuses, selected, changed)
+        if message['method'] == 'sendMessage':
+            send_message(message['chat_id'], message['message'])
+        else:
+            send_rich_message(message['chat_id'], message['message'])
+    except Exception as error:
+        if isinstance(error, TelegramAPIError) and error.error_code == 401:
+            TELEGRAM_DELIVERY.update(state='auth_error', pause_until=time.time() + TELEGRAM_AUTH_RETRY_SECONDS,
+                                     last_error=str(error))
+            storage.defer_notification(DATABASE_FILE, notification['id'], str(error), TELEGRAM_AUTH_RETRY_SECONDS)
+            print(f"Авторизация Telegram отклонена; доставка приостановлена: {error}", flush=True)
+            return False
+        permanent = isinstance(error, TelegramAPIError) and 400 <= error.error_code < 500 and error.error_code != 429
+        if permanent:
+            storage.fail_notification(DATABASE_FILE, notification['id'], str(error))
+        else:
+            storage.retry_notification(DATABASE_FILE, notification['id'], notification['attempts'], str(error),
+                                       error.retry_after if isinstance(error, TelegramAPIError) else None)
+        print(f"Доставка {notification['id']}: {'постоянная ошибка' if permanent else 'повтор запланирован'}: {error}", flush=True)
+    else:
+        TELEGRAM_DELIVERY.update(state='running', pause_until=0.0, last_error='')
+        storage.finish_notification(DATABASE_FILE, notification['id'])
+        LAST_DELIVERY_EPOCH = time.time()
+    OUTBOX_HEARTBEAT = time.time()
+    return True
+
+
 def notification_outbox_loop() -> None:
     while True:
-        notification = None
         try:
-            notification = storage.claim_notification(DATABASE_FILE, time.time())
-            if notification is None:
+            if not deliver_one_notification():
                 time.sleep(1)
-                continue
-            message = notification["payload"]
-            if message["method"] == "sendMessage":
-                send_message(message["chat_id"], message["message"])
-            else:
-                send_rich_message(message["chat_id"], message["message"])
-            storage.finish_notification(DATABASE_FILE, notification["id"])
         except Exception as error:
-            if notification is not None:
-                try:
-                    if isinstance(error, TelegramAPIError) and error.error_code == 403:
-                        storage.finish_notification(DATABASE_FILE, notification["id"])
-                        print(f"Telegram заблокирован пользователем {notification['chat_id']}; уведомление снято.", flush=True)
-                        continue
-                    storage.retry_notification(
-                        DATABASE_FILE,
-                        notification["id"],
-                        notification["attempts"],
-                        str(error),
-                        error.retry_after if isinstance(error, TelegramAPIError) and error.error_code == 429 else None,
-                    )
-                    print(
-                        f"Не удалось отправить уведомление пользователю {notification['chat_id']}; "
-                        f"повтор запланирован: {error}",
-                        flush=True,
-                    )
-                except Exception as retry_error:
-                    print(f"Не удалось запланировать повтор доставки: {retry_error}", flush=True)
-                    time.sleep(3)
-            else:
-                print(f"Ошибка обработчика очереди уведомлений: {error}", flush=True)
-                time.sleep(3)
+            set_storage_health(error)
+            print(f"Ошибка обработчика очереди уведомлений: {error}", flush=True)
+            time.sleep(3)
+
+
+def schedule_due_routes(routes: list[dict], state: dict, watch_time: bool, selected_keys: set[str]) -> None:
+    fast = [route for route in routes if watch_time and route['subscription_keys'] & selected_keys]
+    fast_urls = {route['url'] for route in fast}
+    with SITE_CHECK_LOCK:
+        SITE_FAST_URLS.clear()
+        SITE_FAST_URLS.update(fast_urls)
+    ordinary = [route for route in routes if route['url'] not in fast_urls]
+    _schedule_site_routes(ordinary, state, SITE_REFRESH_SECONDS, SITE_REFRESH_SECONDS, 1)
+    _schedule_site_routes(fast, state, POLL_SECONDS, POLL_SECONDS, 0)
 
 
 def site_availability_loop(state: dict) -> None:
     routes = catalog_booking_routes()
+    _start_site_queue_workers()
     if not routes:
         print("Проверка сайта: в catalog.json нет ссылок на страницы записи.", flush=True)
         while not routes:
@@ -1631,7 +1979,12 @@ def site_availability_loop(state: dict) -> None:
     now_epoch = time.time()
     now_monotonic = time.monotonic()
     for route in routes:
-        checked_epoch = saved_statuses.get(route["status_key"], {}).get("checked_epoch")
+        saved = saved_statuses.get(route['status_key'], {})
+        checked_epoch = saved.get('completed_epoch', saved.get('checked_epoch'))
+        retry_epoch = saved.get('retry_after_epoch', 0)
+        if retry_epoch > now_epoch:
+            with SITE_CHECK_LOCK:
+                SITE_RETRY_AFTER[route['url']] = now_monotonic + retry_epoch - now_epoch
         try:
             age = max(0, now_epoch - float(checked_epoch))
         except (TypeError, ValueError):
@@ -1642,26 +1995,25 @@ def site_availability_loop(state: dict) -> None:
     print(f"Проверка сайта запущена: {len(routes)} уникальных страниц записи.", flush=True)
     _start_site_queue_workers()
     update_scheduler(state="running", heartbeat_epoch=time.time(), last_error="")
-    next_full_scan = 0.0
-    next_fast_scan = 0.0
+    next_cleanup = 0.0
     while True:
         _start_site_queue_workers()
         update_scheduler(heartbeat_epoch=time.time())
-        now = time.monotonic()
         watch_time = is_watch_time(datetime.now(MOSCOW))
-        if now >= next_full_scan:
-            selected_urls = selected_bot_urls() if watch_time else set()
-            full_routes = [route for route in routes if route["url"] not in selected_urls]
-            _schedule_site_routes(full_routes, state, 10, SITE_REFRESH_SECONDS, 1)
-            next_full_scan = now + SITE_REFRESH_SECONDS
-        if watch_time and now >= next_fast_scan:
-            selected_keys = storage.get_all_subscription_keys(DATABASE_FILE)
-            fast_routes = [route for route in routes if route["subscription_keys"] & selected_keys]
-            _schedule_site_routes(fast_routes, state, POLL_SECONDS - 5, POLL_SECONDS, 0)
-            next_fast_scan = now + POLL_SECONDS
-        elif not watch_time:
-            next_fast_scan = 0.0
-        time.sleep(1)
+        selected_keys = storage.get_all_subscription_keys(DATABASE_FILE) if watch_time else set()
+        if SITE_CHECK_REQUESTED.is_set():
+            SITE_CHECK_REQUESTED.clear()
+            _schedule_site_routes(routes, state, 0, SITE_REFRESH_SECONDS, -1)
+            print(
+                f"Внеочередная проверка сайта: {len(routes)} страниц записи; "
+                "текущие проверки и паузы после ошибок сайта сохраняются.",
+                flush=True,
+            )
+        schedule_due_routes(routes, state, watch_time, selected_keys)
+        if time.monotonic() >= next_cleanup:
+            storage.cleanup_database(DATABASE_FILE)
+            next_cleanup = time.monotonic() + 3600
+        SITE_CHECK_REQUESTED.wait(1)
 
 
 def site_availability_supervisor(state: dict) -> None:
@@ -1690,7 +2042,7 @@ def second_tuesday(year: int, month: int) -> datetime:
 def is_watch_time(now: datetime) -> bool:
     opening = second_tuesday(now.year, now.month).replace(hour=WATCH_START[0], minute=WATCH_START[1])
     closing = opening.replace(hour=WATCH_END[0], minute=WATCH_END[1])
-    return opening <= now <= closing
+    return opening <= now < closing
 
 
 def handle_update(state: dict, update: dict) -> None:
@@ -1745,25 +2097,42 @@ def handle_update(state: dict, update: dict) -> None:
 
 def handle_updates(state: dict, offset: int) -> int:
     updates = telegram("getUpdates", {"offset": offset, "timeout": 25}, timeout=30).get("result", [])
+    TELEGRAM_POLL.update(state='running', last_success_epoch=time.time(), pause_until=0.0, last_error='')
     for update in updates:
         update_id = update["update_id"]
-        if storage.is_update_processed(DATABASE_FILE, update_id):
-            offset = max(offset, update_id + 1)
-            continue
-        try:
-            handle_update(state, update)
-            storage.mark_update_processed(DATABASE_FILE, update_id)
-        except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
-            print(f"Ошибка обработки обновления Telegram {update_id}: {error}", flush=True)
-            if isinstance(error, TelegramAPIError) and error.error_code in (400, 403):
+        for attempt in range(3):
+            try:
+                if storage.is_update_processed(DATABASE_FILE, update_id):
+                    break
+                try:
+                    handle_update(state, update)
+                except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
+                    print(f"Ошибка обработки обновления Telegram {update_id}: {error}", flush=True)
+                    if not (isinstance(error, TelegramAPIError) and error.error_code in (400, 403)):
+                        if isinstance(error, TelegramAPIError) and error.error_code == 429 and error.retry_after:
+                            TELEGRAM_POLL.update(state='paused', pause_until=time.time() + error.retry_after,
+                                                 last_error=str(error))
+                            time.sleep(error.retry_after)
+                        elif isinstance(error, TelegramAPIError) and error.error_code >= 500:
+                            time.sleep(2 + (time.monotonic() % 3))
+                        return offset
                 storage.mark_update_processed(DATABASE_FILE, update_id)
-                offset = max(offset, update_id + 1)
-                continue
-            if isinstance(error, TelegramAPIError) and error.error_code == 429 and error.retry_after:
-                time.sleep(error.retry_after)
-            elif isinstance(error, TelegramAPIError) and error.error_code >= 500:
-                time.sleep(2 + (time.monotonic() % 3))
-            break
+                set_storage_health()
+                break
+            except sqlite3.Error as error:
+                set_storage_health(error)
+                code = getattr(error, 'sqlite_errorcode', 0) & 0xff
+                retryable = isinstance(error, sqlite3.OperationalError) and (
+                    code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                    or str(error).lower() in ('database is locked', 'database table is locked', 'database is busy')
+                )
+                reason = 'временная блокировка' if retryable else 'ошибка, требующая проверки хранилища'
+                print(f"SQLite при обработке Telegram {update_id}: {reason}: {error}", flush=True)
+                if not retryable or attempt == 2:
+                    # Do not acknowledge this update or any later update in the batch.
+                    time.sleep(3)
+                    return offset
+                time.sleep(attempt + 1)
         offset = max(offset, update_id + 1)
     return offset
 
@@ -1776,6 +2145,7 @@ def main() -> None:
         DATABASE_FILE,
         STATE_FILE,
         [f"{name}|{mode}" for name, modes in EXCURSIONS.items() for mode in modes],
+        {route['status_key']: route['subscription_keys'] for route in catalog_booking_routes()},
     )
     DATABASE_READY = True
     set_storage_health()
@@ -1823,6 +2193,11 @@ def main() -> None:
             offset = handle_updates(state, offset)
         except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
             print(f"Ошибка Telegram API: {error}", flush=True)
+            pause = 30 if isinstance(error, TelegramAPIError) and error.error_code in (401, 403) else 3
+            if isinstance(error, TelegramAPIError) and error.retry_after is not None:
+                pause = error.retry_after
+            poll_state = 'paused' if isinstance(error, TelegramAPIError) and error.error_code == 429 else 'error'
+            TELEGRAM_POLL.update(state=poll_state, pause_until=time.time() + pause, last_error=str(error))
             if isinstance(error, TelegramAPIError) and error.error_code in (401, 403):
                 print("Telegram отклонил авторизацию бота; проверьте TELEGRAM_BOT_TOKEN.", flush=True)
                 time.sleep(30)
@@ -1832,6 +2207,9 @@ def main() -> None:
                 time.sleep(2 + (time.monotonic() % 3))
             else:
                 time.sleep(3)
+
+
+catalog_index(CATALOG)
 
 
 if __name__ == "__main__":

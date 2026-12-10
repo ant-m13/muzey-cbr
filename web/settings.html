@@ -122,6 +122,8 @@
     let originalSelected = new Set();
     let settingsVersion = "";
     let requestController = null;
+    let conflictDraft = null;
+    let conflictBase = null;
 
     telegram?.ready();
     telegram?.expand();
@@ -175,7 +177,8 @@
     }
 
     function makeSwitch(excursion, mode, label) {
-      const available = excursion.modes.includes(mode);
+      const paused = (excursion.paused_modes || []).includes(mode);
+      const available = excursion.modes.includes(mode) || paused;
       const selectedKey = keyFor(excursion, mode);
       const button = document.createElement("button");
       button.className = "switch";
@@ -187,7 +190,7 @@
       mark.className = "check";
       mark.textContent = available && selected.has(selectedKey) ? "✓" : "";
       const text = document.createElement("span");
-      text.textContent = available ? label : `${label} · нет записи`;
+      text.textContent = paused ? `${label} · приостановлено, можно удалить` : available ? label : `${label} · нет записи`;
       button.append(mark, text);
       return button;
     }
@@ -274,7 +277,7 @@
     }
 
     async function save() {
-      if (!loaded || saving) return;
+      if (!loaded || saving || conflictDraft !== null) return;
       saving = true;
       statusLine.classList.remove("error");
       saveButton.disabled = true;
@@ -289,6 +292,7 @@
         });
         const saved = new Set(result.subscriptions);
         settingsVersion = result.settings_version;
+        excursions = result.excursions;
         originalSelected = new Set(saved);
         statusLine.textContent = sameSet(selected, submitted)
           ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
@@ -304,15 +308,19 @@
         statusLine.textContent = error.message;
         statusLine.classList.add("error");
         if (error.status === 409) {
-          statusLine.textContent += " Нажмите «Перечитать настройки», затем внесите правки заново.";
+          conflictDraft = new Set(selected);
+          conflictBase = new Set(originalSelected);
+          saveButton.disabled = true;
+          telegram?.MainButton?.disable();
+          statusLine.textContent += " Нажмите «Перечитать настройки»: ваш черновик будет сохранён и совмещён с новыми настройками.";
           retryLoadButton.textContent = "Перечитать настройки";
           retryLoadButton.hidden = false;
         }
       } finally {
         saving = false;
-        saveButton.disabled = false;
+        saveButton.disabled = conflictDraft !== null;
         saveButton.textContent = "Сохранить настройки";
-        telegram?.MainButton?.enable();
+        if (conflictDraft === null) telegram?.MainButton?.enable();
       }
     }
 
@@ -325,11 +333,25 @@
       }
       try {
         const result = await requestApi("load");
+        const draft = conflictDraft !== null ? new Set(selected) : null;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
-        selected = new Set(result.subscriptions);
-        originalSelected = new Set(selected);
+        originalSelected = new Set(result.subscriptions);
+        selected = new Set(originalSelected);
+        if (conflictDraft !== null) {
+          for (const key of conflictBase) if (!draft.has(key)) selected.delete(key);
+          const allowed = new Set(excursions.flatMap((item) => item.modes.map((mode) => keyFor(item, mode))));
+          for (const key of draft) {
+            if (!conflictBase.has(key) && (allowed.has(key) || originalSelected.has(key))) selected.add(key);
+          }
+          conflictDraft = null;
+          conflictBase = null;
+          statusLine.textContent = "Данные перечитаны. Ваши правки сохранены в черновике; проверьте результат перед сохранением.";
+          statusLine.classList.remove("error");
+          saveButton.disabled = false;
+          telegram?.MainButton?.enable();
+        }
         citySelect.replaceChildren(...cities.map((city) => {
           const option = document.createElement("option");
           option.value = city.code;
@@ -356,8 +378,13 @@
         retryLoadButton.textContent = "Повторить загрузку";
         telegram?.ready();
       } catch (error) {
-        content.className = "error";
-        content.textContent = error.message;
+        if (loaded) {
+          statusLine.classList.add("error");
+          statusLine.textContent = error.message;
+        } else {
+          content.className = "error";
+          content.textContent = error.message;
+        }
         retryLoadButton.hidden = false;
         telegram?.ready();
       }
@@ -381,10 +408,10 @@
       const mode = button.dataset.preset;
       const cityItems = excursions.filter((item) => item.city_code === citySelect.value);
       for (const item of cityItems) {
-        for (const itemMode of item.modes) {
+        for (const itemMode of new Set([...item.modes, ...(item.paused_modes || [])])) {
           const key = keyFor(item, itemMode);
           selected.delete(key);
-          if (mode === "all" || mode === itemMode) selected.add(key);
+          if (item.modes.includes(itemMode) && (mode === "all" || mode === itemMode)) selected.add(key);
         }
       }
       statusLine.textContent = "Есть несохранённые изменения.";

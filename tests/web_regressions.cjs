@@ -1,0 +1,112 @@
+/* Run the actual inline scripts with a small DOM/Telegram fixture; no dependencies. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+function element(tag = 'div') {
+  return {
+    tagName: tag, children: [], dataset: {}, value: '', hidden: false,
+    textContent: '', selectedOptions: [], classList: { add() {}, remove() {} },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; },
+    setAttribute() {}, addEventListener() {},
+  };
+}
+
+function surface(filename, fetch, search = '') {
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const confirmations = [];
+  const context = vm.createContext({
+    console, URL, URLSearchParams, AbortController,
+    document: { hidden: true, getElementById: get, querySelector: get,
+      createElement: element, addEventListener() {}, title: '' },
+    window: { location: { search, origin: 'https://test.invalid', href: 'https://test.invalid/' + search },
+      setTimeout() { return 1; }, clearTimeout() {}, addEventListener() {},
+      Telegram: { WebApp: { initData: 'fixture', ready() {}, expand() {},
+        enableClosingConfirmation() { confirmations.push(true); },
+        disableClosingConfirmation() { confirmations.push(false); } } } },
+    fetch,
+  });
+  const source = fs.readFileSync(path.join(__dirname, '..', 'web', filename), 'utf8');
+  const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]).join('\n');
+  vm.runInContext(script, context);
+  return { context, elements, confirmations, run: (code) => vm.runInContext(code, context) };
+}
+
+const settle = () => new Promise(setImmediate);
+const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
+const selections = (items) => items.map((key) => key + '|group');
+const data = (subscriptions, version = '1') => ({
+  ok: true, settings_version: version, subscriptions: selections(subscriptions),
+  cities: [{ code: 'test', name: 'Тест' }],
+  excursions: ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({ key, city_code: 'test', name: key,
+    modes: ['group'], target_audience: [], duration: '' })),
+});
+
+(async () => {
+  const requests = [];
+  let resolveReload;
+  const replies = [response(data(['a', 'b'])), response({ ok: false, error: 'conflict' }, 409),
+    response({ ok: false, error: 'temporarily unavailable' }, 503),
+    () => new Promise((resolve) => { resolveReload = resolve; }), response(data(['c', 'd', 'e', 'f'], '3'))];
+  const settings = surface('settings.html', async (_, request) => {
+    requests.push(JSON.parse(request.body));
+    assert.ok(replies.length, 'unexpected network call');
+    const reply = replies.shift();
+    return typeof reply === 'function' ? reply() : reply;
+  });
+  await settle();
+  settings.run("selected.delete('a|group'); selected.add('c|group'); updateClosingConfirmation();");
+  assert.equal(settings.confirmations.at(-1), true);
+  await settings.run('save()');
+  assert.equal(settings.elements.get('save-button').disabled, true);
+  assert.deepEqual([...settings.run('selected')].sort(), selections(['b', 'c']));
+  // Edits after 409 must be read from the live draft, including edits made during reload.
+  settings.run("selected.add('e|group')");
+  await settings.run('load()');
+  assert.deepEqual([...settings.run('selected')].sort(), selections(['b', 'c', 'e']));
+  assert.equal(settings.elements.get('save-button').disabled, true);
+  const pendingReload = settings.run('load()');
+  settings.run("selected.delete('b|group'); selected.add('f|group')");
+  resolveReload(response(data(['a', 'b', 'd'], '2')));
+  await pendingReload;
+  assert.deepEqual([...settings.run('selected')].sort(), selections(['c', 'd', 'e', 'f']));
+  assert.deepEqual([...settings.run('originalSelected')].sort(), selections(['a', 'b', 'd']));
+  await settings.run('save()');
+  assert.equal(requests.at(-1).settings_version, '2');
+  assert.equal(settings.confirmations.at(-1), false);
+  settings.run("excursions.push({key:'paused', modes:[], paused_modes:['group']}); selected.add('paused|group')");
+  assert.equal(settings.run("makeSwitch(excursions.at(-1), 'group', 'Группы').disabled"), false);
+  settings.run("selected.delete('paused|group')");
+  assert.equal(settings.run("makeSwitch(excursions.at(-1), 'group', 'Группы').disabled"), false);
+  console.log('PASS Mini App: edits after 409 and during reload, failed reload preserves draft, additions/removals merge, fresh revision, paused removal, native closing confirmation');
+
+  const payload = { cities: [], monitored: true, checked_at: 'fixture',
+    coverage: { checked_routes: 1, total_routes: 2, problem_routes: 1, time_range: 'fixture' } };
+  const page = surface('index.html', async (url) => {
+    assert.ok(url.includes('compact=1'));
+    return response(payload);
+  }, '?view=available');
+  await settle();
+  // The actual table body ID is resolved from the inline script, so read its binding.
+  const lastMessage = () => page.run('rows.children.at(-1).children[0].textContent');
+  assert.match(lastMessage(), /Часть страниц/);
+  page.run('latestData.coverage.problem_routes = 0; renderAvailablePage(latestData)');
+  assert.match(lastMessage(), /не найдено/);
+  page.run('latestData.coverage.checked_routes = 0; renderAvailablePage(latestData)');
+  assert.match(lastMessage(), /ещё не завершилась/);
+  console.log('PASS all cities: partial coverage, confirmed no seats, startup, compact request');
+  for (const [state, label] of [['pending', 'Ожидает проверки'], ['unknown', 'Ошибка проверки'],
+      ['error', 'Ошибка проверки'], ['none', 'Мест нет'], ['no_route', 'Нет страницы записи'],
+      ['unmonitored', 'Пока без мониторинга']]) {
+    const text = page.run(`availabilityCell({state: ${JSON.stringify(state)}, slots: [], stale: false})
+      .children[0].children[0].textContent`);
+    assert.equal(text, label);
+  }
+  console.log('PASS city states: pending, unknown, network error, confirmed no seats, missing URL, suspended');
+})().catch((error) => { console.error(error); process.exitCode = 1; });

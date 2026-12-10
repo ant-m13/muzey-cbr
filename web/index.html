@@ -246,6 +246,8 @@
         status.append(slots);
       } else if (result.state === "none" || result.state === "available") {
         status.append(makeBadge("Мест нет", "none"));
+      } else if (result.state === "pending") {
+        status.append(makeBadge("Ожидает проверки", "waiting"));
       } else if (result.state === "error" || result.state === "unknown") {
         status.append(makeBadge("Ошибка проверки", "error"));
         status.title = result.error || "Не удалось подтвердить наличие мест";
@@ -404,9 +406,11 @@
       }
 
       if (!totalMatches) {
-        const waiting = data.checked_at === "Проверка ещё не выполнялась";
+        const waiting = data.coverage.checked_routes === 0;
         appendEmptyRow(waiting
           ? "Проверка доступности ещё не завершилась. Данные появятся после первого цикла мониторинга."
+          : data.coverage.problem_routes > 0
+          ? "Свободные места пока не подтверждены. Часть страниц ещё не проверена, устарела или временно недоступна."
           : "Подходящих экскурсий со свободными местами не найдено.");
       }
     }
@@ -434,7 +438,7 @@
       refreshButton.disabled = true;
       try {
         const statusUrl = availableView
-          ? `/api/status?all=1&ts=${Date.now()}`
+          ? `/api/status?all=1&compact=1&ts=${Date.now()}`
           : `/api/status?branch=${encodeURIComponent(citySelect.value || selectedCity())}&ts=${Date.now()}`;
         const response = await fetch(statusUrl, { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);

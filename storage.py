@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
-from contextlib import contextmanager
+import time
+import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
+AVAILABILITY_TTL = 30 * 60
+INCIDENT_TTL = 6 * 60 * 60
+
+
+class DatabaseIntegrityError(RuntimeError):
+    """A complete backup was readable, but SQLite reported damaged contents."""
 
 
 def _connect(database_path: Path) -> sqlite3.Connection:
@@ -58,14 +66,64 @@ def initialize_database(
     database_path: Path,
     legacy_state_path: Path,
     default_subscriptions: list[str],
+    notification_routes: dict[str, set[str]] | None = None,
 ) -> dict | None:
     database_path.parent.mkdir(parents=True, exist_ok=True)
     legacy_state = None
     with _connection(database_path) as connection:
+        has_metadata = connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'metadata'").fetchone()
+        version_row = connection.execute("SELECT value FROM metadata WHERE key = 'schema_version'").fetchone() if has_metadata else None
+        try:
+            version = int(version_row[0]) if version_row else 0
+        except ValueError as error:
+            raise RuntimeError(f"Некорректная версия схемы SQLite: {version_row[0]}") from error
+        if version < 0 or version > int(SCHEMA_VERSION):
+            raise RuntimeError(f"Неподдерживаемая версия SQLite: {version}")
         connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        connection.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        # Older releases could record v1 after creating v3 tables. Reconcile each
+        # additive migration inside one transaction before advancing its version.
+        with _transaction(connection):
+            for target in range(version + 1, int(SCHEMA_VERSION) + 1):
+                _migrate(connection, target)
+                connection.execute(
+                    "INSERT INTO metadata VALUES ('schema_version', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(target),)
+                )
+        _recover_legacy_notifications(connection, notification_routes or {})
+
+        imported = connection.execute(
+            "SELECT value FROM metadata WHERE key = 'legacy_state_imported'"
+        ).fetchone()
+        if imported:
+            migration_result = None
+        else:
+            if legacy_state_path.exists():
+                try:
+                    legacy_state = json.loads(legacy_state_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    raise RuntimeError(f"Не удалось прочитать старый файл состояния {legacy_state_path}: {error}") from error
+                if not isinstance(legacy_state, dict):
+                    raise RuntimeError(f"Старый файл состояния {legacy_state_path} должен содержать JSON-объект.")
+            migration_result = _import_legacy_state(connection, legacy_state, default_subscriptions)
+
+    if migration_result is not None and legacy_state is not None:
+        backup_path = legacy_state_path.with_name(
+            f"{legacy_state_path.name}.pre-sqlite-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
         )
+        shutil.copy2(legacy_state_path, backup_path)
+        legacy_state_path.unlink(missing_ok=True)
+        migration_result["backup_path"] = str(backup_path)
+    return migration_result
+
+
+def _add_column(connection: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    if column not in {row['name'] for row in connection.execute(f"PRAGMA table_info({table})")}:
+        connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def _migrate(connection: sqlite3.Connection, version: int) -> None:
+    if version == 1:
         connection.execute(
             """CREATE TABLE IF NOT EXISTS users (
                 chat_id TEXT PRIMARY KEY,
@@ -74,15 +132,6 @@ def initialize_database(
                 monitoring_error_notifications INTEGER NOT NULL DEFAULT 0
             )"""
         )
-        user_columns = {
-            row["name"] for row in connection.execute("PRAGMA table_info(users)").fetchall()
-        }
-        if "monitoring_error_notifications" not in user_columns:
-            connection.execute(
-                "ALTER TABLE users ADD COLUMN monitoring_error_notifications INTEGER NOT NULL DEFAULT 0"
-            )
-        if "settings_revision" not in user_columns:
-            connection.execute("ALTER TABLE users ADD COLUMN settings_revision INTEGER NOT NULL DEFAULT 1")
         connection.execute(
             """CREATE TABLE IF NOT EXISTS subscriptions (
                 chat_id TEXT NOT NULL REFERENCES users(chat_id) ON DELETE CASCADE,
@@ -104,6 +153,8 @@ def initialize_database(
         connection.execute(
             "CREATE INDEX IF NOT EXISTS subscriptions_by_mode ON subscriptions(excursion_key, mode)"
         )
+    elif version == 2:
+        _add_column(connection, "users", "monitoring_error_notifications", "INTEGER NOT NULL DEFAULT 0")
         connection.execute(
             """CREATE TABLE IF NOT EXISTS notification_outbox (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,13 +171,10 @@ def initialize_database(
                 UNIQUE(event_id, chat_id)
             )"""
         )
-        outbox_columns = {
-            row["name"] for row in connection.execute("PRAGMA table_info(notification_outbox)").fetchall()
-        }
-        if "status_key" not in outbox_columns:
-            connection.execute("ALTER TABLE notification_outbox ADD COLUMN status_key TEXT NOT NULL DEFAULT ''")
-        if "status_checked_at" not in outbox_columns:
-            connection.execute("ALTER TABLE notification_outbox ADD COLUMN status_checked_at TEXT NOT NULL DEFAULT ''")
+    elif version == 3:
+        _add_column(connection, "users", "settings_revision", "INTEGER NOT NULL DEFAULT 1")
+        _add_column(connection, "notification_outbox", "status_key", "TEXT NOT NULL DEFAULT ''")
+        _add_column(connection, "notification_outbox", "status_checked_at", "TEXT NOT NULL DEFAULT ''")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS notification_outbox_ready "
             "ON notification_outbox(state, available_at, lease_until, id)"
@@ -135,34 +183,56 @@ def initialize_database(
             "CREATE TABLE IF NOT EXISTS processed_updates (update_id INTEGER PRIMARY KEY, processed_at TEXT NOT NULL)"
         )
 
-        imported = connection.execute(
-            "SELECT value FROM metadata WHERE key = 'legacy_state_imported'"
-        ).fetchone()
-        if imported:
-            migration_result = None
-        else:
-            if legacy_state_path.exists():
-                try:
-                    legacy_state = json.loads(legacy_state_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError) as error:
-                    raise RuntimeError(
-                        f"Не удалось прочитать старый файл состояния {legacy_state_path}: {error}"
-                    ) from error
-                if not isinstance(legacy_state, dict):
-                    raise RuntimeError(
-                        f"Старый файл состояния {legacy_state_path} должен содержать JSON-объект."
-                    )
-            migration_result = _import_legacy_state(connection, legacy_state, default_subscriptions)
+    elif version == 4:
+        connection.execute("DROP INDEX IF EXISTS notification_outbox_ready")
+        connection.execute("ALTER TABLE notification_outbox RENAME TO old_outbox")
+        connection.execute("""CREATE TABLE notification_outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'pending'
+                CHECK(state IN ('pending', 'processing', 'sent', 'cancelled', 'failed')),
+            attempts INTEGER NOT NULL DEFAULT 0, available_at REAL NOT NULL DEFAULT 0,
+            lease_until REAL NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, sent_at TEXT NOT NULL DEFAULT '',
+            status_key TEXT NOT NULL DEFAULT '', status_checked_at TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'legacy', version TEXT NOT NULL DEFAULT '',
+            expires_at REAL NOT NULL DEFAULT 0, finished_at TEXT NOT NULL DEFAULT '',
+            UNIQUE(event_id, chat_id))""")
+        columns = [row['name'] for row in connection.execute("PRAGMA table_info(old_outbox)")]
+        fields = ', '.join(columns)
+        connection.execute(f"INSERT INTO notification_outbox ({fields}) SELECT {fields} FROM old_outbox")
+        connection.execute("DROP TABLE old_outbox")
+        connection.execute("""UPDATE notification_outbox SET
+            state = CASE WHEN sent_at = '' THEN 'cancelled' ELSE 'sent' END,
+            finished_at = CASE WHEN sent_at = '' THEN created_at ELSE sent_at END
+            WHERE state = 'sent'""")
+        connection.execute("CREATE INDEX notification_outbox_ready ON notification_outbox(state, available_at, lease_until, id)")
+        connection.execute("""CREATE TABLE notification_subscriptions (
+            notification_id INTEGER NOT NULL REFERENCES notification_outbox(id) ON DELETE CASCADE,
+            excursion_key TEXT NOT NULL, mode TEXT NOT NULL,
+            PRIMARY KEY(notification_id, excursion_key, mode))""")
+        connection.execute("CREATE TABLE chat_cooldowns (chat_id TEXT PRIMARY KEY, until_epoch REAL NOT NULL)")
+        connection.execute("CREATE UNIQUE INDEX statuses_by_status_key ON statuses(excursion_key || '|' || mode)")
 
-    if migration_result is not None and legacy_state is not None:
-        backup_path = legacy_state_path.with_name(
-            f"{legacy_state_path.name}.pre-sqlite-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
-        )
-        shutil.copy2(legacy_state_path, backup_path)
-        legacy_state_path.unlink(missing_ok=True)
-        migration_result["backup_path"] = str(backup_path)
 
-    return migration_result
+def _recover_legacy_notifications(connection: sqlite3.Connection, routes: dict[str, set[str]]) -> None:
+    with _transaction(connection):
+        for row in connection.execute("SELECT * FROM notification_outbox WHERE kind = 'legacy' AND state IN ('pending', 'processing')").fetchall():
+            key, _, mode = row['status_key'].rpartition('|')
+            status = connection.execute("SELECT payload_json, checked_at FROM statuses WHERE excursion_key = ? AND mode = ?", (key, mode)).fetchone()
+            selections = routes.get(row['status_key'], set())
+            if not selections or not status or not row['status_checked_at'] or row['status_checked_at'] != status['checked_at']:
+                connection.execute("UPDATE notification_outbox SET state = 'cancelled', finished_at = ?, last_error = ? WHERE id = ?",
+                                   (datetime.now(timezone.utc).isoformat(), 'Миграция: актуальность старого события не подтверждена.', row['id']))
+                continue
+            payload = json.loads(status['payload_json'])
+            version = payload.get('availability_version', 'legacy')
+            payload['availability_version'] = version
+            connection.execute("UPDATE statuses SET payload_json = ? WHERE excursion_key = ? AND mode = ?", (json.dumps(payload, ensure_ascii=False), key, mode))
+            created_epoch = datetime.fromisoformat(row['created_at']).timestamp()
+            connection.execute("UPDATE notification_outbox SET kind = 'availability', version = ?, expires_at = ?, state = 'pending', lease_until = 0 WHERE id = ?", (str(version), created_epoch + AVAILABILITY_TTL, row['id']))
+            connection.executemany("INSERT OR IGNORE INTO notification_subscriptions VALUES (?, ?, ?)",
+                                   [(row['id'], *selection.rsplit('|', 1)) for selection in selections])
 
 
 def _import_legacy_state(
@@ -173,7 +243,19 @@ def _import_legacy_state(
     legacy_state = legacy_state or {}
     subscribers = legacy_state.get("subscribers", {})
     if not isinstance(subscribers, dict):
-        subscribers = {}
+        raise ValueError('Некорректное поле subscribers: ожидается объект.')
+    for chat_id, selections in subscribers.items():
+        if not isinstance(selections, list) or any(not isinstance(value, str) for value in selections):
+            raise ValueError(f'Некорректное поле subscribers.{chat_id}: ожидается список строк.')
+    legacy_statuses = legacy_state.get('statuses', {})
+    if not isinstance(legacy_statuses, dict):
+        raise ValueError('Некорректное поле statuses: ожидается объект.')
+    for key, value in legacy_statuses.items():
+        if not isinstance(value, dict):
+            raise ValueError(f'Некорректное поле statuses.{key}: ожидается объект.')
+    if 'chat_id' in legacy_state and legacy_state['chat_id'] is not None:
+        if isinstance(legacy_state['chat_id'], bool) or not isinstance(legacy_state['chat_id'], (str, int)):
+            raise ValueError('Некорректное поле chat_id: ожидается строка или целое число.')
     if legacy_state.get("chat_id") is not None and not subscribers:
         subscribers = {str(legacy_state["chat_id"]): default_subscriptions}
 
@@ -206,9 +288,6 @@ def _import_legacy_state(
                 )
                 imported_subscriptions += cursor.rowcount
 
-        legacy_statuses = legacy_state.get("statuses", {})
-        if not isinstance(legacy_statuses, dict):
-            legacy_statuses = {}
         for status_key, payload in legacy_statuses.items():
             excursion_key, separator, mode = str(status_key).rpartition("|")
             if not separator or not excursion_key or mode not in ("group", "individual"):
@@ -528,6 +607,22 @@ def save_status_and_enqueue(
     if not separator or not excursion_key or mode not in ("group", "individual"):
         raise ValueError(f"Invalid status key: {status_key}")
     with _connection(database_path) as connection, _transaction(connection):
+        previous_row = connection.execute(
+            "SELECT payload_json FROM statuses WHERE excursion_key = ? AND mode = ?", (excursion_key, mode)
+        ).fetchone()
+        previous = json.loads(previous_row[0]) if previous_row else {}
+        def availability(value):
+            return value.get('last_availability') or (
+                {'state': value['state'], 'slots': value.get('slots', [])}
+                if value.get('state') in ('available', 'none') else None
+            )
+        payload['availability_version'] = str(previous.get('availability_version') or 'legacy')
+        if availability(payload) != availability(previous):
+            payload['availability_version'] = uuid.uuid4().hex
+        incident = payload.get('state') in ('error', 'unknown')
+        payload['incident_version'] = (
+            previous.get('incident_version') or uuid.uuid4().hex if incident else ''
+        )
         connection.execute(
             """INSERT INTO statuses(excursion_key, mode, payload_json, checked_at)
             VALUES (?, ?, ?, ?)
@@ -545,7 +640,8 @@ def save_status_and_enqueue(
                 parsed_keys.append((key, key_mode))
         if not parsed_keys:
             if error_event_id and admin_messages:
-                _enqueue_messages(connection, error_event_id, admin_messages)
+                _enqueue_messages(connection, error_event_id, admin_messages, status_key,
+                                  kind='admin_error', version=payload['incident_version'])
             return
         subscribers: dict[str, set[str]] = {}
         opted_in_subscribers: dict[str, set[str]] = {}
@@ -567,16 +663,19 @@ def save_status_and_enqueue(
         for chat_id, selections in subscribers.items():
             if event_id:
                 message = message_factory(chat_id, selections)
-                _enqueue_messages(connection, event_id, {chat_id: message}, status_key, str(payload.get("checked_at", "")))
+                _enqueue_messages(connection, event_id, {chat_id: message}, status_key,
+                                  kind='availability', version=payload['availability_version'], selections=selections)
         if error_event_id:
             if error_message_factory:
                 for chat_id, selections in opted_in_subscribers.items():
                     if admin_messages and chat_id in admin_messages:
                         continue
                     message = error_message_factory(chat_id, selections)
-                    _enqueue_messages(connection, error_event_id, {chat_id: message}, status_key)
+                    _enqueue_messages(connection, error_event_id, {chat_id: message}, status_key,
+                                      kind='user_error', version=payload['incident_version'], selections=selections)
             if admin_messages:
-                _enqueue_messages(connection, error_event_id, admin_messages)
+                _enqueue_messages(connection, error_event_id, admin_messages, status_key,
+                                  kind='admin_error', version=payload['incident_version'])
 
 
 def _enqueue_messages(
@@ -585,50 +684,59 @@ def _enqueue_messages(
     messages: dict[str, dict],
     status_key: str = "",
     status_checked_at: str = "",
+    *,
+    kind: str,
+    version: str,
+    selections: set[str] | None = None,
 ) -> None:
     created_at = datetime.now(timezone.utc).isoformat()
     for chat_id, message in messages.items():
         connection.execute(
             """INSERT OR IGNORE INTO notification_outbox
-            (event_id, chat_id, payload_json, created_at, status_key, status_checked_at)
-            VALUES (?, ?, ?, ?, ?, ?)""",
-            (event_id, str(chat_id), json.dumps(message, ensure_ascii=False), created_at, status_key, status_checked_at),
+            (event_id, chat_id, payload_json, created_at, status_key, status_checked_at, kind, version, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (event_id, str(chat_id), json.dumps(message, ensure_ascii=False), created_at, status_key,
+             status_checked_at, kind, version, time.time() + (AVAILABILITY_TTL if kind == 'availability' else INCIDENT_TTL)),
         )
+        notification_id = connection.execute(
+            "SELECT id FROM notification_outbox WHERE event_id = ? AND chat_id = ?", (event_id, str(chat_id))
+        ).fetchone()[0]
+        connection.executemany("INSERT OR IGNORE INTO notification_subscriptions VALUES (?, ?, ?)",
+                               [(notification_id, *selection.rsplit('|', 1)) for selection in selections or set()])
 
 
 def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
-            """UPDATE notification_outbox SET state = 'sent', lease_until = 0,
-                last_error = 'Отменено: подписка отключена или событие устарело.'
-            WHERE state IN ('pending', 'processing') AND status_key != ''
-            AND NOT EXISTS (
-                SELECT 1 FROM statuses JOIN subscriptions
-                ON subscriptions.excursion_key = statuses.excursion_key
-                AND subscriptions.mode = statuses.mode
-                WHERE statuses.excursion_key || '|' || statuses.mode = notification_outbox.status_key
-                AND (notification_outbox.status_checked_at = ''
-                    OR statuses.checked_at = notification_outbox.status_checked_at)
-                AND subscriptions.chat_id = notification_outbox.chat_id
-            )"""
+            """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                finished_at = ?, last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
+            WHERE state IN ('pending', 'processing') AND (
+                expires_at <= ? OR NOT EXISTS (
+                    SELECT 1 FROM statuses WHERE excursion_key || '|' || mode = notification_outbox.status_key
+                    AND CASE WHEN notification_outbox.kind = 'availability'
+                        THEN CAST(json_extract(payload_json, '$.availability_version') AS TEXT) = notification_outbox.version
+                        ELSE json_extract(payload_json, '$.state') IN ('error', 'unknown')
+                            AND json_extract(payload_json, '$.incident_version') = notification_outbox.version END
+                ) OR (kind != 'admin_error' AND NOT EXISTS (
+                    SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
+                    JOIN users USING (chat_id)
+                    WHERE links.notification_id = notification_outbox.id
+                    AND subscriptions.chat_id = notification_outbox.chat_id
+                    AND (notification_outbox.kind != 'user_error' OR users.monitoring_error_notifications = 1)
+                ))
+            )""", (datetime.fromtimestamp(now, timezone.utc).isoformat(), now)
         )
         row = connection.execute(
             """SELECT notification_outbox.id, notification_outbox.chat_id,
-                notification_outbox.payload_json, notification_outbox.attempts
+                notification_outbox.payload_json, notification_outbox.attempts,
+                notification_outbox.kind, notification_outbox.status_key
             FROM notification_outbox
             WHERE ((state = 'pending' AND available_at <= ?)
                 OR (state = 'processing' AND lease_until <= ?))
-                AND (status_key = '' OR EXISTS (
-                    SELECT 1 FROM statuses JOIN subscriptions
-                    ON subscriptions.excursion_key = statuses.excursion_key
-                    AND subscriptions.mode = statuses.mode
-                    WHERE statuses.excursion_key || '|' || statuses.mode = notification_outbox.status_key
-                    AND (notification_outbox.status_checked_at = ''
-                        OR statuses.checked_at = notification_outbox.status_checked_at)
-                    AND subscriptions.chat_id = notification_outbox.chat_id
-                ))
+                AND NOT EXISTS (SELECT 1 FROM chat_cooldowns
+                    WHERE chat_id = notification_outbox.chat_id AND until_epoch > ?)
             ORDER BY id LIMIT 1""",
-            (now, now),
+            (now, now, now),
         ).fetchone()
         if row is None:
             return None
@@ -642,7 +750,23 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
             "chat_id": row["chat_id"],
             "payload": json.loads(row["payload_json"]),
             "attempts": row["attempts"] + 1,
+            "kind": row["kind"],
+            "status_key": row["status_key"],
         }
+
+
+def defer_notification(database_path: Path, notification_id: int, reason: str, delay: float) -> None:
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute("""UPDATE notification_outbox SET state = 'pending', available_at = ?,
+            lease_until = 0, last_error = ? WHERE id = ? AND state = 'processing'""",
+                           (time.time() + delay, reason[:1000], notification_id))
+
+
+def cancel_notification(database_path: Path, notification_id: int, reason: str) -> None:
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute("""UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+            finished_at = ?, last_error = ? WHERE id = ? AND state = 'processing'""",
+                           (datetime.now(timezone.utc).isoformat(), reason[:1000], notification_id))
 
 
 def finish_notification(database_path: Path, notification_id: int) -> None:
@@ -650,8 +774,8 @@ def finish_notification(database_path: Path, notification_id: int) -> None:
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """UPDATE notification_outbox SET state = 'sent', sent_at = ?, lease_until = 0,
-                last_error = '' WHERE id = ?""",
-            (sent_at, notification_id),
+                last_error = '', finished_at = ? WHERE id = ? AND state = 'processing'""",
+            (sent_at, sent_at, notification_id),
         )
 
 
@@ -666,7 +790,7 @@ def retry_notification(
 
     delay = min(3600, 5 * (2 ** min(max(attempts - 1, 0), 9)))
     delay = max(retry_after or 0, random.uniform(delay * 0.75, delay * 1.25))
-    available_at = datetime.now(timezone.utc).timestamp() + delay
+    available_at = time.time() + delay
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """UPDATE notification_outbox SET state = 'pending', available_at = ?, lease_until = 0,
@@ -675,11 +799,131 @@ def retry_notification(
         )
         if retry_after:
             connection.execute(
-                """UPDATE notification_outbox SET available_at = MAX(available_at, ?)
-                WHERE chat_id = (SELECT chat_id FROM notification_outbox WHERE id = ?)
-                AND state = 'pending' AND id != ?""",
-                (available_at, notification_id, notification_id),
+                """INSERT INTO chat_cooldowns(chat_id, until_epoch)
+                SELECT chat_id, ? FROM notification_outbox WHERE id = ?
+                ON CONFLICT(chat_id) DO UPDATE SET until_epoch = MAX(until_epoch, excluded.until_epoch)""",
+                (available_at, notification_id),
             )
+
+
+def fail_notification(database_path: Path, notification_id: int, reason: str) -> None:
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute("""UPDATE notification_outbox SET state = 'failed', lease_until = 0,
+            finished_at = ?, last_error = ? WHERE id = ? AND state = 'processing'""",
+                           (datetime.now(timezone.utc).isoformat(), reason[:1000], notification_id))
+
+
+def queue_metrics(database_path: Path, now: float) -> dict:
+    with _connection(database_path) as connection:
+        row = connection.execute("""SELECT COUNT(*) AS pending, MIN(created_at) AS oldest,
+            MIN(MAX(?, CASE WHEN state = 'processing' THEN lease_until ELSE available_at END,
+                COALESCE((SELECT until_epoch FROM chat_cooldowns
+                WHERE chat_id = notification_outbox.chat_id), 0))) AS next_attempt
+            FROM notification_outbox WHERE state IN ('pending', 'processing')""", (now,)).fetchone()
+    return {'pending': row['pending'],
+            'oldest_pending_age_seconds': max(0, now - datetime.fromisoformat(row['oldest']).timestamp()) if row['oldest'] else None,
+            'next_attempt_epoch': row['next_attempt']}
+
+
+def cleanup_database(database_path: Path, now: float | None = None) -> dict:
+    now = time.time() if now is None else now
+    with _connection(database_path) as connection, _transaction(connection):
+        outbox = connection.execute("DELETE FROM notification_outbox WHERE state IN ('sent', 'cancelled', 'failed') AND finished_at < ?",
+                                    (datetime.fromtimestamp(now - 30 * 86400, timezone.utc).isoformat(),)).rowcount
+        updates = connection.execute("DELETE FROM processed_updates WHERE processed_at < ?",
+                                     (datetime.fromtimestamp(now - 7 * 86400, timezone.utc).isoformat(),)).rowcount
+        connection.execute("DELETE FROM chat_cooldowns WHERE until_epoch <= ?", (now,))
+    return {'outbox': outbox, 'processed_updates': updates}
+
+
+def backup_database(database_path: Path, destination: Path) -> None:
+    if not database_path.is_file():
+        raise ValueError('Исходная SQLite не найдена.')
+    if database_path.resolve() == destination.resolve() or destination.exists():
+        raise ValueError('Резервная копия должна быть новым отдельным файлом.')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with _connection(database_path) as source, closing(sqlite3.connect(destination)) as backup:
+        source.backup(backup)
+        if backup.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+            raise DatabaseIntegrityError('Резервная копия SQLite не прошла integrity_check.')
+
+
+def _validate_restore_source(path: Path) -> None:
+    """Recognize the historical bot schema before touching the destination."""
+    required = {
+        'metadata': {'key', 'value'},
+        'users': {'chat_id', 'created_at', 'updated_at'},
+        'subscriptions': {'chat_id', 'excursion_key', 'mode', 'created_at'},
+        'statuses': {'excursion_key', 'mode', 'payload_json', 'checked_at'},
+    }
+    with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True)) as connection:
+        if connection.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+            raise ValueError('Источник не прошёл integrity_check.')
+        for table, columns in required.items():
+            actual = {row[1] for row in connection.execute(f'PRAGMA table_info({table})')}
+            if not columns <= actual:
+                raise ValueError(f'Источник не принадлежит схеме бота: {table}.')
+        row = connection.execute("SELECT value FROM metadata WHERE key = 'schema_version'").fetchone()
+        try:
+            version = int(row[0]) if row else 0
+        except (ValueError, TypeError) as error:
+            raise ValueError('Некорректная версия схемы SQLite.') from error
+        if version < 0 or version > int(SCHEMA_VERSION):
+            raise ValueError(f'Неподдерживаемая версия SQLite: {version}')
+    # Exercise supported migrations on a disposable copy, never on the source.
+    probe = path.with_name(path.name + '.validate-' + uuid.uuid4().hex)
+    try:
+        backup_database(path, probe)
+        initialize_database(probe, probe.with_suffix('.absent-json'), [])
+        with _connection(probe) as connection:
+            connection.execute('SELECT settings_revision, monitoring_error_notifications FROM users LIMIT 0')
+            connection.execute('SELECT kind, version, expires_at, finished_at FROM notification_outbox LIMIT 0')
+            connection.execute('SELECT notification_id, excursion_key, mode FROM notification_subscriptions LIMIT 0')
+            connection.execute('SELECT update_id, processed_at FROM processed_updates LIMIT 0')
+            connection.execute('SELECT chat_id, until_epoch FROM chat_cooldowns LIMIT 0')
+            if connection.execute('PRAGMA foreign_key_check').fetchone() is not None:
+                raise ValueError('Нарушена ссылочная целостность схемы бота.')
+    finally:
+        for suffix in ('', '-wal', '-shm'):
+            probe.with_name(probe.name + suffix).unlink(missing_ok=True)
+
+
+def restore_database(backup_path: Path, database_path: Path) -> Path | None:
+    """Restore while the service is stopped; keep a consistent pre-restore copy."""
+    if not backup_path.is_file() or backup_path.resolve() == database_path.resolve():
+        raise ValueError('Укажите существующую отдельную резервную копию.')
+    temporary = database_path.with_name(database_path.name + '.restore-' + uuid.uuid4().hex)
+    previous = None
+    try:
+        backup_database(backup_path, temporary)
+        _validate_restore_source(temporary)
+        if database_path.exists():
+            previous = database_path.with_name(database_path.name + '.before-restore-' + uuid.uuid4().hex)
+            # Preserve bytes and sidecars before opening a potentially damaged DB.
+            # Even a failed backup/checkpoint must leave recoverable input files.
+            for suffix in ('', '-wal', '-shm'):
+                original = database_path.with_name(database_path.name + suffix)
+                if original.exists():
+                    shutil.copy2(original, previous.with_name(previous.name + '.raw' + suffix))
+            try:
+                backup_database(database_path, previous)
+            except (sqlite3.DatabaseError, DatabaseIntegrityError) as error:
+                if isinstance(error, sqlite3.DatabaseError) and (
+                    getattr(error, 'sqlite_errorcode', 0) & 0xff
+                ) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                    raise
+                previous.unlink(missing_ok=True)
+                previous = previous.with_name(previous.name + '.raw')
+        # With all service connections closed, old sidecars must not be replayed
+        # against the restored main file.
+        for suffix in ('-wal', '-shm'):
+            database_path.with_name(database_path.name + suffix).unlink(missing_ok=True)
+        temporary.replace(database_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+        for suffix in ('-wal', '-shm'):
+            temporary.with_name(temporary.name + suffix).unlink(missing_ok=True)
+    return previous
 
 
 def is_update_processed(database_path: Path, update_id: int) -> bool:
@@ -695,3 +939,31 @@ def mark_update_processed(database_path: Path, update_id: int) -> None:
             "INSERT OR IGNORE INTO processed_updates(update_id, processed_at) VALUES (?, ?)",
             (update_id, datetime.now(timezone.utc).isoformat(timespec="seconds")),
         )
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='Согласованная резервная копия SQLite (включает WAL).')
+    parser.add_argument('command', choices=['backup', 'check', 'restore'])
+    parser.add_argument('database', type=Path)
+    parser.add_argument('destination', type=Path, nargs='?')
+    parser.add_argument('--offline', action='store_true', help='Подтверждение остановки сервиса для восстановления.')
+    args = parser.parse_args()
+    if not args.database.is_file():
+        parser.error('Исходная SQLite не найдена.')
+    if args.command == 'restore':
+        if not args.offline or args.destination is None:
+            parser.error('Остановите сервис, укажите файл назначения и --offline.')
+        previous = restore_database(args.database, args.destination)
+        print(f'Восстановлено: {args.destination}; состояние перед откатом: {previous}')
+    elif args.command == 'backup':
+        if args.destination is None:
+            parser.error('Укажите отдельный файл резервной копии.')
+        backup_database(args.database, args.destination)
+        print(f'Резервная копия проверена: {args.destination}')
+    else:
+        with closing(sqlite3.connect(f'{args.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
+            result = connection.execute('PRAGMA integrity_check').fetchone()[0]
+        if result != 'ok':
+            raise SystemExit(result)
+        print('integrity_check: ok')

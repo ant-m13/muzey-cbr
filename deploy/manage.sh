@@ -26,10 +26,60 @@ require_env() {
 start_bot() {
 	require_docker
 	require_env
-	docker compose up -d --build
+	if ! docker compose up -d --build --wait --wait-timeout "${DEPLOY_WAIT_SECONDS:-180}"; then
+		echo "Контейнер не достиг готовности. Диагностика:" >&2
+		docker compose ps -a >&2 || true
+		docker compose logs --tail=100 bot >&2 || true
+		container_id="$(docker compose ps -q bot)"
+		if [[ -n "$container_id" ]]; then
+			docker inspect --format '{{json .State.Health}}' "$container_id" >&2 || true
+		fi
+		return 1
+	fi
+}
+
+backup_bot() {
+	require_docker
+	require_env
+	# Standard-library code also works in the previous release before migration.
+	docker compose exec -T bot python -c '
+import pathlib, sqlite3, datetime
+source = pathlib.Path("/data/bot.sqlite3")
+if not source.is_file():
+    raise SystemExit("SQLite не найдена; перед первым импортом сохраните state.json отдельно.")
+target = source.parent / "backups" / ("bot-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3")
+target.parent.mkdir(exist_ok=True)
+with sqlite3.connect(source) as src, sqlite3.connect(target) as dst:
+    src.backup(dst)
+    if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        raise SystemExit("Ошибка integrity_check резервной копии")
+print(target)
+'
+}
+
+check_site() {
+	require_docker
+	require_env
+	docker compose exec -T bot python -c '
+import json, os, urllib.error, urllib.request
+port = int(os.environ.get("STATUS_WEB_PORT", "8080"))
+request = urllib.request.Request(f"http://127.0.0.1:{port}/internal/check", data=b"", method="POST")
+try:
+    with urllib.request.urlopen(request, timeout=10) as response:
+        result = json.load(response)
+except urllib.error.HTTPError as error:
+    with error:
+        detail = error.read().decode("utf-8", errors="replace")
+    raise SystemExit(f"Не удалось запустить проверку: HTTP {error.code}: {detail}")
+except (urllib.error.URLError, TimeoutError) as error:
+    raise SystemExit(f"Не удалось обратиться к работающему боту: {error}")
+print(result["message"])
+'
 }
 
 update_bot() {
+	require_docker
+	require_env
 	if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 		echo "Папка проекта не является Git-репозиторием." >&2
 		exit 1
@@ -48,6 +98,7 @@ show_menu() {
 		printf '5. Показать состояние\n'
 		printf '6. Смотреть журналы\n'
 		printf '7. Остановить и удалить контейнер\n'
+		printf '8. Проверить сайт сейчас\n'
 		printf '0. Выход\n'
 		read -r -p 'Выберите действие: ' choice
 		case "$choice" in
@@ -58,6 +109,7 @@ show_menu() {
 			5) require_docker; docker compose ps ;;
 			6) require_docker; docker compose logs -f --tail=100 ;;
 			7) require_docker; docker compose down ;;
+			8) check_site ;;
 			0) exit 0 ;;
 			*) echo "Неизвестный пункт меню." ;;
 		esac
@@ -69,9 +121,11 @@ case "${1:-menu}" in
 	stop) require_docker; docker compose stop ;;
 	restart) require_docker; docker compose restart ;;
 	update) update_bot ;;
+	backup) backup_bot ;;
+	check) check_site ;;
 	status) require_docker; docker compose ps ;;
 	logs) require_docker; docker compose logs -f --tail=100 ;;
 	down) require_docker; docker compose down ;;
 	menu) show_menu ;;
-	*) echo "Использование: $0 {menu|start|stop|restart|update|status|logs|down}" >&2; exit 2 ;;
+	*) echo "Использование: $0 {menu|start|stop|restart|update|backup|check|status|logs|down}" >&2; exit 2 ;;
 esac
