@@ -58,7 +58,7 @@
     .city-selector { grid-area: city; justify-self: end; }
     .city-step { display: inline-grid; flex: 0 0 34px; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--ink); font: inherit; font-size: 17px; cursor: pointer; }
     .city-step:hover:not(:disabled) { border-color: var(--green); background: var(--brand-soft); }
-    .city-step:disabled { opacity: .4; cursor: not-allowed; }
+    .city-step:disabled { opacity: .65; cursor: not-allowed; }
     .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
     .city-selector select:disabled { opacity: .65; cursor: not-allowed; }
     .table-search { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
@@ -213,11 +213,11 @@
 
     function updateCityNavigation(cities, selectedCode, visible) {
       const selectedIndex = cities.findIndex((city) => (city.code || city.city_code) === selectedCode);
-      const showButtons = visible && cities.length > 1;
+      const showButtons = cities.length > 0;
       previousCityButton.hidden = !showButtons;
       nextCityButton.hidden = !showButtons;
-      previousCityButton.disabled = selectedIndex <= 0;
-      nextCityButton.disabled = selectedIndex < 0 || selectedIndex >= cities.length - 1;
+      previousCityButton.disabled = !visible || selectedIndex <= 0;
+      nextCityButton.disabled = !visible || selectedIndex < 0 || selectedIndex >= cities.length - 1;
     }
 
     function navigateCityBy(offset) {
