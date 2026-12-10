@@ -56,6 +56,7 @@
     .city-selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .city-selector { grid-area: city; justify-self: end; }
     .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+    .city-selector select:disabled { opacity: .65; cursor: not-allowed; }
     .table-search { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .table-search input { width: min(420px, 100%); border: 1px solid var(--line); border-radius: 999px; padding: 10px 14px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
     .table-search input:focus { border-color: var(--green); outline: 2px solid #063e3222; }
@@ -154,9 +155,9 @@
     <section class="toolbar" aria-live="polite">
       <div class="checked" id="checked-at">Загружаю данные…</div>
       <div class="toolbar-actions">
-        <label class="city-selector" for="city-select">Город
+        <div class="city-selector">
           <select id="city-select" aria-label="Выбрать город"></select>
-        </label>
+        </div>
         <a class="view-link" id="available-link" href="/?view=available">Все города · есть места</a>
         <a class="view-link" id="city-view-link" href="/" hidden>Выбрать город</a>
         <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
@@ -264,7 +265,7 @@
 
     function renderHeader(data) {
       checkedAt.textContent = data.monitored
-        ? `Проверено маршрутов: ${data.coverage.checked_routes}/${data.coverage.total_routes} · ${data.coverage.time_range} · проблемных: ${data.coverage.problem_routes}`
+        ? data.coverage.last_checked_at
         : data.suspended
           ? `Мониторинг приостановлен · ${data.coverage.checked_routes}/${data.coverage.total_routes} маршрутов`
           : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;
@@ -310,9 +311,23 @@
       rows.append(emptyRow);
     }
 
+    function renderCityOptions(cities, selectedCode) {
+      citySelect.replaceChildren(...cities.map((city) => {
+        const code = city.code || city.city_code;
+        const option = document.createElement("option");
+        option.value = code;
+        option.textContent = city.name || city.city_name;
+        if (city.excursion_count !== undefined) option.textContent += ` · ${city.excursion_count}`;
+        if (city.suspended) option.textContent += " · временно не проводятся";
+        return option;
+      }));
+      citySelect.value = selectedCode;
+    }
+
     function renderCityPage(data) {
       renderHeader(data);
       citySelector.hidden = false;
+      citySelect.disabled = false;
       availableLink.hidden = false;
       cityViewLink.hidden = true;
       pageTitle.textContent = "Экскурсии";
@@ -322,14 +337,7 @@
       allPageUrl.searchParams.set("view", "available");
       allPageUrl.searchParams.set("branch", data.city_code);
       availableLink.href = `${allPageUrl.pathname}${allPageUrl.search}`;
-      citySelect.replaceChildren(...data.cities.map((city) => {
-        const option = document.createElement("option");
-        option.value = city.code;
-        option.textContent = `${city.name} · ${city.excursion_count}`;
-        if (city.suspended) option.textContent += " · временно не проводятся";
-        return option;
-      }));
-      citySelect.value = data.city_code;
+      renderCityOptions(data.cities, data.city_code);
       document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
       rows.replaceChildren();
       const query = normalizeSearch(searchInput.value);
@@ -368,7 +376,9 @@
 
     function renderAvailablePage(data) {
       renderHeader(data);
-      citySelector.hidden = true;
+      citySelector.hidden = false;
+      citySelect.disabled = true;
+      renderCityOptions(data.cities, selectedCity());
       availableLink.hidden = true;
       cityViewLink.hidden = false;
       const cityPageUrl = new URL("/", window.location.origin);
