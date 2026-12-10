@@ -190,11 +190,23 @@
     const pageTitle = document.getElementById("page-title");
     const pageLead = document.getElementById("page-lead");
     const toplineLabel = document.getElementById("topline-label");
-    const availableView = new URLSearchParams(window.location.search).get("view") === "available";
+    let availableView = new URLSearchParams(window.location.search).get("view") === "available";
     let latestData = null;
 
     function selectedCity() {
       return new URLSearchParams(window.location.search).get("branch") || "nizhniy-novgorod";
+    }
+
+    function navigateTo(url, replace = false) {
+      const nextUrl = new URL(url, window.location.href);
+      if (nextUrl.origin !== window.location.origin) return;
+      const nextPath = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+      const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextPath === currentPath) return;
+      if (replace) window.history.replaceState({}, "", nextPath);
+      else window.history.pushState({}, "", nextPath);
+      availableView = nextUrl.searchParams.get("view") === "available";
+      loadStatus().then(scheduleStatusRefresh);
     }
 
     function makeBadge(text, kind) {
@@ -488,10 +500,23 @@
         else renderCityPage(latestData);
       }
     });
+    availableLink.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigateTo(availableLink.href);
+    });
+    cityViewLink.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigateTo(cityViewLink.href);
+    });
     citySelect.addEventListener("change", () => {
       const url = new URL(window.location.href);
       url.searchParams.set("branch", citySelect.value);
-      window.history.replaceState({}, "", url);
+      navigateTo(url);
+    });
+    window.addEventListener("popstate", () => {
+      availableView = new URLSearchParams(window.location.search).get("view") === "available";
       loadStatus().then(scheduleStatusRefresh);
     });
     document.addEventListener("visibilitychange", () => {
