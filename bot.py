@@ -979,7 +979,7 @@ def city_coverage(statuses: dict, status_keys: set[str], views: dict | None = No
         oldest_at = datetime.fromtimestamp(oldest, MOSCOW)
         newest_at = datetime.fromtimestamp(newest, MOSCOW)
         time_range = f"{oldest_at:%d.%m %H:%M}–{newest_at:%d.%m %H:%M} МСК"
-        last_checked_at = f"{newest_at:%d.%m %H:%M} МСК"
+        last_checked_at = f"{newest_at:%d.%m.%Y %H:%M} МСК"
     return {
         "checked_routes": len(checked),
         "total_routes": len(status_keys),
