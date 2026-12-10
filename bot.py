@@ -30,9 +30,38 @@ import storage
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
-POLL_SECONDS = 30
-SITE_REFRESH_SECONDS = 15 * 60
+
+
+def _schedule_seconds(name: str, default: int, allow_zero: bool = False) -> int:
+    value = os.environ.get(name, str(default)).strip()
+    try:
+        seconds = int(value)
+    except ValueError as error:
+        raise ValueError(f"{name} должен содержать целое число секунд.") from error
+    if seconds < 0 or (seconds == 0 and not allow_zero):
+        raise ValueError(f"{name} должен быть положительным числом секунд.")
+    return seconds
+
+
+def _schedule_time(name: str, default: str) -> tuple[int, int]:
+    value = os.environ.get(name, default).strip()
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+        raise ValueError(f"{name} должен быть задан в формате ЧЧ:ММ.")
+    hour, minute = map(int, value.split(":"))
+    return hour, minute
+
+
+SITE_REFRESH_SECONDS = _schedule_seconds("SITE_REFRESH_SECONDS", 15 * 60)
+SITE_FAST_REFRESH_SECONDS = _schedule_seconds("SITE_FAST_REFRESH_SECONDS", 60)
+POLL_SECONDS = SITE_FAST_REFRESH_SECONDS
+SITE_NIGHT_REFRESH_SECONDS = _schedule_seconds("SITE_NIGHT_REFRESH_SECONDS", 0, allow_zero=True)
+SITE_NIGHT_START = _schedule_time("SITE_NIGHT_START", "00:00")
+SITE_NIGHT_END = _schedule_time("SITE_NIGHT_END", "08:00")
+if SITE_NIGHT_START == SITE_NIGHT_END:
+    raise ValueError("SITE_NIGHT_START и SITE_NIGHT_END должны отличаться.")
+
 STATUS_STALE_SECONDS = SITE_REFRESH_SECONDS * 2
+SITE_WRITE_RETRY_SECONDS = 30
 MONITORING_ERROR_NOTIFICATION_THRESHOLD = 3
 WATCH_START = (10, 0)
 WATCH_END = (18, 0)
@@ -845,7 +874,7 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
 def status_cell(result: dict | None, url: str) -> str:
     if not result:
         return "⏳ Проверяется"
-    result = route_status_view(result)
+    result = route_status_view(result, url)
     if result["stale"]:
         return "⚠️ Данные устарели — нужна повторная проверка"
     if result["state"] == "available":
@@ -916,6 +945,21 @@ def future_slots(slots: list[dict], now: float) -> list[dict]:
     return future
 
 
+def configured_site_interval(now: datetime | None = None) -> int:
+    now = datetime.now(MOSCOW) if now is None else now
+    if SITE_NIGHT_REFRESH_SECONDS and is_night_time(now):
+        return SITE_NIGHT_REFRESH_SECONDS
+    return SITE_REFRESH_SECONDS
+
+
+def route_refresh_interval(url: str, now: float) -> int:
+    with SITE_CHECK_LOCK:
+        fast = url in SITE_FAST_URLS
+    if fast:
+        return SITE_FAST_REFRESH_SECONDS
+    return configured_site_interval(datetime.fromtimestamp(now, MOSCOW))
+
+
 def route_status_view(result: dict, booking_url: str = "", now: float | None = None) -> dict:
     now = time.time() if now is None else now
     attempt_epoch = result.get("last_attempt_epoch", result.get("checked_epoch"))
@@ -928,7 +972,12 @@ def route_status_view(result: dict, booking_url: str = "", now: float | None = N
     success_epoch = status_timestamp_epoch(success_epoch)
     if success_epoch is None and result.get("state") in ("available", "none"):
         success_epoch = status_timestamp_epoch(result.get("last_success_at", result.get("checked_at")))
-    is_stale = success_epoch is not None and now - success_epoch > STATUS_STALE_SECONDS
+    stale_after_seconds = (
+        max(120, 2 * route_refresh_interval(booking_url, now))
+        if booking_url
+        else STATUS_STALE_SECONDS
+    )
+    is_stale = success_epoch is not None and now - success_epoch > stale_after_seconds
     last_availability = result.get("last_availability")
     if last_availability is None and result.get("state") in ("available", "none"):
         last_availability = {"state": result["state"], "slots": result.get("slots", [])}
@@ -961,9 +1010,11 @@ def city_coverage(statuses: dict, status_keys: set[str], views: dict | None = No
     checked = []
     successful = []
     problems = 0
+    routes_by_status = catalog_index(CATALOG)['by_status']
     for key in status_keys:
         result = statuses.get(key, {})
-        view = views[key] if views is not None else route_status_view(result)
+        route = routes_by_status.get(key, {})
+        view = views[key] if views is not None else route_status_view(result, route.get('url', ''))
         if view["last_attempt_epoch"] is not None:
             checked.append(view["last_attempt_epoch"])
         if view["last_success_epoch"] is not None:
@@ -1098,7 +1149,8 @@ class RouteViews(dict):
         self.now = time.time() if now is None else now
 
     def __missing__(self, key):
-        value = route_status_view(self.statuses.get(key, {}), now=self.now)
+        route = catalog_index(CATALOG)['by_status'].get(key, {})
+        value = route_status_view(self.statuses.get(key, {}), route.get('url', ''), self.now)
         self[key] = value
         return value
 
@@ -1397,10 +1449,17 @@ def service_progress(statuses: dict | None = None, now: float | None = None) -> 
         waiting_age = max((now - epoch for epoch in SITE_ENQUEUED.values()), default=0)
         pending = bool(SITE_ENQUEUED or SITE_IN_PROGRESS)
         cooldown_routes = sum(value > time.monotonic() for value in SITE_RETRY_AFTER.values())
-        overdue_queued = sum(
-            now - epoch > max(120, 2 * (POLL_SECONDS if url in SITE_FAST_URLS else SITE_REFRESH_SECONDS))
-            for url, epoch in SITE_ENQUEUED.items() if url not in SITE_IN_PROGRESS
+        queued_routes = dict(SITE_ENQUEUED)
+        fast_urls = set(SITE_FAST_URLS)
+        active_urls = set(SITE_IN_PROGRESS)
+    current_time = datetime.fromtimestamp(now, MOSCOW)
+    overdue_queued = sum(
+        now - epoch > max(
+            120,
+            2 * (SITE_FAST_REFRESH_SECONDS if url in fast_urls else configured_site_interval(current_time)),
         )
+        for url, epoch in queued_routes.items() if url not in active_urls
+    )
     last_scan = scheduler['last_scan_epoch']
     last_completed = last_scan or max((
         value.get('completed_epoch', 0) for value in statuses.values()
@@ -1864,7 +1923,10 @@ def _check_site_route(
             except Exception as error:
                 set_storage_health(error, route['status_key'])
                 with SITE_CHECK_LOCK:
-                    SITE_RETRY_AFTER[url] = max(SITE_RETRY_AFTER.get(url, 0), time.monotonic() + POLL_SECONDS)
+                    SITE_RETRY_AFTER[url] = max(
+                        SITE_RETRY_AFTER.get(url, 0),
+                        time.monotonic() + SITE_WRITE_RETRY_SECONDS,
+                    )
                 raise
             statuses[route["status_key"]] = payload
             set_storage_health(component=route['status_key'])
@@ -1891,7 +1953,7 @@ def _site_queue_worker() -> None:
         try:
             # Re-evaluate the interval at dequeue: the fast window or last
             # subscription may have disappeared while the route was waiting.
-            expected_interval_seconds = POLL_SECONDS if route['url'] in SITE_FAST_URLS else SITE_REFRESH_SECONDS
+            expected_interval_seconds = route_refresh_interval(route['url'], time.time())
             minimum_age_seconds = 0 if priority == -1 else expected_interval_seconds
             result = _check_site_route(route, minimum_age_seconds, state, expected_interval_seconds)
             if result not in ("skipped",):
@@ -1996,13 +2058,13 @@ def deliver_one_notification() -> bool:
                 set_storage_health(component='outbox')
                 return True
             availability = result.get('last_availability') or result
-            view = route_status_view({**result, **availability})
+            route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
+            view = route_status_view({**result, **availability}, route.get('url', ''))
             if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
                 storage.cancel_notification(DATABASE_FILE, notification['id'], 'Сеансы начались или данные устарели.')
                 set_storage_health(component='outbox')
                 return True
             selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
-            route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
             changed = route.get('subscription_keys', set()) & selected
             if not changed:
                 storage.cancel_notification(DATABASE_FILE, notification['id'], 'Подписка отключена.')
@@ -2061,8 +2123,9 @@ def schedule_due_routes(routes: list[dict], state: dict, watch_time: bool, selec
         SITE_FAST_URLS.clear()
         SITE_FAST_URLS.update(fast_urls)
     ordinary = [route for route in routes if route['url'] not in fast_urls]
-    _schedule_site_routes(ordinary, state, SITE_REFRESH_SECONDS, SITE_REFRESH_SECONDS, 1)
-    _schedule_site_routes(fast, state, POLL_SECONDS, POLL_SECONDS, 0)
+    ordinary_interval = configured_site_interval()
+    _schedule_site_routes(ordinary, state, ordinary_interval, ordinary_interval, 1)
+    _schedule_site_routes(fast, state, SITE_FAST_REFRESH_SECONDS, SITE_FAST_REFRESH_SECONDS, 0)
 
 
 def site_availability_loop(state: dict) -> None:
@@ -2093,6 +2156,18 @@ def site_availability_loop(state: dict) -> None:
             SITE_LAST_CHECKED[route["url"]] = now_monotonic - age
 
     print(f"Проверка сайта запущена: {len(routes)} уникальных страниц записи.", flush=True)
+    night_schedule = "выключено"
+    if SITE_NIGHT_REFRESH_SECONDS:
+        night_schedule = (
+            f"каждые {SITE_NIGHT_REFRESH_SECONDS} с. "
+            f"с {SITE_NIGHT_START[0]:02d}:{SITE_NIGHT_START[1]:02d} "
+            f"до {SITE_NIGHT_END[0]:02d}:{SITE_NIGHT_END[1]:02d} МСК"
+        )
+    print(
+        f"Расписание: обычное — раз в {SITE_REFRESH_SECONDS} с.; "
+        f"ускоренное — раз в {SITE_FAST_REFRESH_SECONDS} с.; ночное — {night_schedule}.",
+        flush=True,
+    )
     _start_site_queue_workers()
     update_scheduler(state="running", heartbeat_epoch=time.time(), last_error="")
     next_cleanup = 0.0
@@ -2103,7 +2178,7 @@ def site_availability_loop(state: dict) -> None:
         selected_keys = storage.get_all_subscription_keys(DATABASE_FILE) if watch_time else set()
         if SITE_CHECK_REQUESTED.is_set():
             SITE_CHECK_REQUESTED.clear()
-            _schedule_site_routes(routes, state, 0, SITE_REFRESH_SECONDS, -1)
+            _schedule_site_routes(routes, state, 0, configured_site_interval(), -1)
             print(
                 f"Внеочередная проверка сайта: {len(routes)} страниц записи; "
                 "текущие проверки и паузы после ошибок сайта сохраняются.",
@@ -2143,6 +2218,15 @@ def is_watch_time(now: datetime) -> bool:
     opening = second_tuesday(now.year, now.month).replace(hour=WATCH_START[0], minute=WATCH_START[1])
     closing = opening.replace(hour=WATCH_END[0], minute=WATCH_END[1])
     return opening <= now < closing
+
+
+def is_night_time(now: datetime) -> bool:
+    current_minute = now.hour * 60 + now.minute
+    start_minute = SITE_NIGHT_START[0] * 60 + SITE_NIGHT_START[1]
+    end_minute = SITE_NIGHT_END[0] * 60 + SITE_NIGHT_END[1]
+    if start_minute < end_minute:
+        return start_minute <= current_minute < end_minute
+    return current_minute >= start_minute or current_minute < end_minute
 
 
 def handle_update(state: dict, update: dict) -> None:
