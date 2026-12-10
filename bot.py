@@ -963,29 +963,37 @@ def route_status_view(result: dict, booking_url: str = "", now: float | None = N
 
 def city_coverage(statuses: dict, status_keys: set[str], views: dict | None = None) -> dict:
     checked = []
+    successful = []
     problems = 0
     for key in status_keys:
         result = statuses.get(key, {})
         view = views[key] if views is not None else route_status_view(result)
         if view["last_attempt_epoch"] is not None:
             checked.append(view["last_attempt_epoch"])
+        if view["last_success_epoch"] is not None:
+            successful.append(view["last_success_epoch"])
         if not view["last_attempt_epoch"] or view["state"] in ("error", "unknown") or view["stale"]:
             problems += 1
     oldest = min(checked) if checked else None
     newest = max(checked) if checked else None
     time_range = "Проверка ещё не выполнялась"
     last_checked_at = time_range
+    last_successful_at = "Нет данных"
     if oldest is not None and newest is not None:
         oldest_at = datetime.fromtimestamp(oldest, MOSCOW)
         newest_at = datetime.fromtimestamp(newest, MOSCOW)
         time_range = f"{oldest_at:%d.%m %H:%M}–{newest_at:%d.%m %H:%M} МСК"
         last_checked_at = f"{newest_at:%d.%m.%Y %H:%M} МСК"
+    if successful:
+        last_successful = datetime.fromtimestamp(max(successful), MOSCOW)
+        last_successful_at = f"{last_successful:%d.%m.%Y %H:%M} МСК"
     return {
         "checked_routes": len(checked),
         "total_routes": len(status_keys),
         "problem_routes": problems,
         "time_range": time_range,
         "last_checked_at": last_checked_at,
+        "last_successful_at": last_successful_at,
     }
 
 
