@@ -1104,6 +1104,43 @@ class RouteViews(dict):
         return value
 
 
+def city_availability_summary(city: dict, views: RouteViews) -> dict:
+    if city.get("suspended", False):
+        return {"available_excursion_count": 0, "availability_state": "suspended"}
+
+    checked_routes = []
+    available_excursion_count = 0
+    for excursion in city.get("excursions", []):
+        reservation_urls = excursion.get("reservation_urls") or {}
+        excursion_has_slots = False
+        for mode, url in reservation_urls.items():
+            if not url:
+                continue
+            view = views[site_status_key(url, mode)]
+            checked_routes.append(view)
+            if view["state"] == "available" and not view["stale"] and view["slots"]:
+                excursion_has_slots = True
+        if excursion_has_slots:
+            available_excursion_count += 1
+
+    if available_excursion_count:
+        availability_state = "available"
+    elif checked_routes and all(
+        view["state"] in ("available", "none")
+        and view["last_success_epoch"] is not None
+        and not view["stale"]
+        for view in checked_routes
+    ):
+        availability_state = "none"
+    else:
+        availability_state = "unknown"
+
+    return {
+        "available_excursion_count": available_excursion_count,
+        "availability_state": availability_state,
+    }
+
+
 def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str,
                             views: RouteViews | None = None) -> dict:
     if views is None:
@@ -1301,7 +1338,8 @@ def web_status_payload(city_code: str | None = None) -> dict:
     if city is None:
         city = {"code": city_code, "name": "", "excursions": []}
     catalog_updated_at = format_catalog_updated_at(catalog)
-    payload = web_city_status_payload(city, statuses, catalog_updated_at, RouteViews(statuses, now))
+    views = RouteViews(statuses, now)
+    payload = web_city_status_payload(city, statuses, catalog_updated_at, views)
     return {
         "cities": [
             {
@@ -1309,6 +1347,7 @@ def web_status_payload(city_code: str | None = None) -> dict:
                 "name": item.get("name", ""),
                 "excursion_count": item.get("excursion_count", 0),
                 "suspended": item.get("suspended", False),
+                **city_availability_summary(item, views),
             }
             for item in cities
         ],

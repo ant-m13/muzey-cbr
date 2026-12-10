@@ -331,6 +331,10 @@
         option.textContent = city.name || city.city_name;
         if (city.excursion_count !== undefined) option.textContent += ` · ${city.excursion_count}`;
         if (city.suspended) option.textContent += " · временно не проводятся";
+        else if (city.availability_state === "available") {
+          option.textContent += ` · +${city.available_excursion_count} с местами`;
+        } else if (city.availability_state === "none") option.textContent += " · мест нет";
+        else if (city.availability_state === "unknown") option.textContent += " · нет данных";
         return option;
       }));
       citySelect.value = selectedCode;
