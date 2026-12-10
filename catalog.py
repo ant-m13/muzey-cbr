@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -326,13 +327,52 @@ def main() -> None:
     excursion_count = sum(city['excursion_count'] for city in catalog['cities'])
     summary = (f"Saved {len(catalog['cities'])} cities and {excursion_count} excursions "
                f"to {arguments.output} ({catalog['updated_at']}).")
-    # Serialize both artifacts before the first write.
-    json.dumps(report, ensure_ascii=False)
-    json.dumps(catalog, ensure_ascii=False)
-    write_json_atomic(arguments.report, report)
+    report_bytes = (json.dumps(report, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    catalog_bytes = (json.dumps(catalog, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    artifacts = [(arguments.report, report_bytes)]
     if arguments.input is None or not same_file(arguments.input, arguments.output):
-        write_catalog(arguments.output, catalog)
+        artifacts.append((arguments.output, catalog_bytes))
+    _publish_artifacts(artifacts)
     print(summary)
+
+
+def _publish_artifacts(artifacts: list[tuple[Path, bytes]]) -> None:
+    staged: dict[Path, Path] = {}
+    backups: dict[Path, Path | None] = {}
+    try:
+        for destination, content in artifacts:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode='wb', dir=destination.parent,
+                                             prefix=destination.name + '.', suffix='.tmp', delete=False) as file:
+                staged[destination] = Path(file.name)
+                file.write(content)
+                file.flush()
+                os.fsync(file.fileno())
+            if destination.exists():
+                with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=destination.name + '.',
+                                                 suffix='.bak', delete=False) as file:
+                    backup = Path(file.name)
+                backups[destination] = backup
+                shutil.copy2(destination, backup)
+            else:
+                backups[destination] = None
+        published = []
+        try:
+            for destination, _ in artifacts:
+                staged[destination].replace(destination)
+                published.append(destination)
+        except OSError:
+            for destination in reversed(published):
+                backup = backups[destination]
+                if backup is None:
+                    destination.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, destination)
+                    backups[destination] = None
+            raise
+    finally:
+        for path in (*staged.values(), *(backup for backup in backups.values() if backup is not None)):
+            path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

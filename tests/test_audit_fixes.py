@@ -118,6 +118,81 @@ class RestoreAndImportTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), before)
             self.assertEqual(storage.get_subscriptions(target, 3), {B})
 
+    def test_restore_cli_rejects_bad_status_and_outbox_json_without_touching_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / 'source.sqlite3', root / 'target.sqlite3'
+            for path in (source, target):
+                storage.initialize_database(path, root / 'absent', [])
+            storage.set_subscriptions(target, 8, {B})
+            with storage._connection(source) as connection:
+                connection.execute("INSERT INTO statuses VALUES (?, ?, ?, ?)",
+                                   ('catalog:test:a', 'group', '{broken', ''))
+            self._assert_restore_cli_rejected(source, target, root)
+            with storage._connection(source) as connection:
+                connection.execute('DELETE FROM statuses')
+                connection.execute("""INSERT INTO notification_outbox
+                    (event_id, chat_id, payload_json, created_at, kind, version, expires_at)
+                    VALUES ('bad', '7', '{broken', '', 'legacy', '', 9999999999)""")
+            self._assert_restore_cli_rejected(source, target, root)
+            self.assertEqual(storage.get_subscriptions(target, 8), {B})
+
+    def test_restore_accepts_pending_availability_without_delivery_time_html(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / 'source.sqlite3', root / 'target.sqlite3'
+            for path in (source, target):
+                storage.initialize_database(path, root / 'absent', [])
+            storage.save_statuses(source, {KEY: {'state': 'available', 'slots': [SLOT], 'checked_at': ''}})
+            with storage._connection(source) as connection:
+                connection.execute("""INSERT INTO notification_outbox
+                    (event_id, chat_id, payload_json, created_at, kind, version, expires_at, status_key)
+                    VALUES ('availability', '7', ?, '', 'availability', 'v1', ?, ?)""",
+                                   (json.dumps({'method': 'sendRichMessage', 'chat_id': '7'}),
+                                    time.time() + 600, KEY))
+            response = subprocess.run([sys.executable, storage.__file__, 'restore', str(source), str(target), '--offline'],
+                                      capture_output=True, timeout=10)
+            self.assertEqual(response.returncode, 0, response.stderr)
+            restored = storage.get_statuses(target)
+            self.assertEqual(restored[KEY]['slots'], [SLOT])
+
+    def _assert_restore_cli_rejected(self, source, target, root):
+        before = target.read_bytes()
+        response = subprocess.run([sys.executable, storage.__file__, 'restore', str(source), str(target), '--offline'],
+                                  capture_output=True, timeout=10)
+        self.assertNotEqual(response.returncode, 0, response.stdout)
+        self.assertIn(b'statuses[' if b'statuses[' in response.stderr else b'notification_outbox[', response.stderr)
+        self.assertEqual(target.read_bytes(), before)
+
+    def test_bad_legacy_records_are_rejected_then_repaired_and_imported(self):
+        invalid_values = [
+            {'subscribers': {'7': ['A|group', 'B|bad']}},
+            {'statuses': {'A|group': {'state': 'available', 'slots': [{'date': '01.01.2099', 'time': '14:00'}]}}},
+        ]
+        for invalid in invalid_values:
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                state, database = root / 'state.json', root / 'bot.sqlite3'
+                state.write_text(json.dumps(invalid), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, r'(subscribers|statuses)'):
+                    storage.initialize_database(database, state, [])
+                self.assertTrue(state.exists())
+                with storage._connection(database) as connection:
+                    self.assertIsNone(connection.execute(
+                        "SELECT 1 FROM metadata WHERE key='legacy_state_imported'"
+                    ).fetchone())
+                    self.assertEqual(connection.execute('SELECT COUNT(*) FROM subscriptions').fetchone()[0], 0)
+                fixed = {'subscribers': {'7': [A]}, 'statuses': {
+                    KEY: {'state': 'available', 'slots': [SLOT], 'checked_at': ''}
+                }}
+                state.write_text(json.dumps(fixed), encoding='utf-8')
+                storage.initialize_database(database, state, [])
+                self.assertEqual(storage.get_subscriptions(database, 7), {A})
+                restored = storage.get_statuses(database)
+                self.assertIn(KEY, restored)
+                bot.CATALOG = copy.deepcopy(CATALOG)
+                self.assertIn('14:00', bot.status_table(restored, {A}))
+
     def test_legacy_invalid_types_retry_same_database_and_no_duplicates(self):
         invalid = [('subscribers', []), ('subscribers', None), ('subscribers', 'bad'),
                    ('subscribers', {'1': 'bad'}), ('statuses', []), ('statuses', None),
@@ -183,6 +258,30 @@ class SchedulerAuditTests(DatabaseCase):
                 self.assertEqual(completed[0], (routes[-1]['url'], 30, 30))
                 self.assertEqual(len({item[0] for item in completed}), 368)
                 self.assertEqual([item[0] for item in completed[1:]], [route['url'] for route in routes[:-1]])
+
+    def test_promoted_mass_queue_advances_one_live_ordinary_route_after_three_fast(self):
+        routes = self.routes(368)
+        selected = set().union(*(route['subscription_keys'] for route in routes[:367]))
+        with patch.object(bot.time, 'monotonic', return_value=1000), patch.object(bot.time, 'time', return_value=1000):
+            bot.SITE_ROUTE_QUEUE = bot.RouteQueue()
+            bot.SITE_SCHEDULED.clear()
+            bot.schedule_due_routes(routes, self.state, False, set())
+            bot.schedule_due_routes(routes, self.state, True, selected)
+            completed = self.run_workers(368)
+        self.assertEqual([item[0] for item in completed[:3]], [route['url'] for route in routes[:3]])
+        self.assertEqual(completed[3][0], routes[-1]['url'])
+        self.assertEqual(len({item[0] for item in completed}), 368)
+
+    def test_one_fast_route_keeps_fast_start_ahead_of_367_ordinary_routes(self):
+        routes = self.routes(368)
+        with patch.object(bot.time, 'monotonic', return_value=1000), patch.object(bot.time, 'time', return_value=1000):
+            bot.SITE_ROUTE_QUEUE = bot.RouteQueue()
+            bot.SITE_SCHEDULED.clear()
+            bot.schedule_due_routes(routes, self.state, False, set())
+            bot.schedule_due_routes(routes, self.state, True, routes[0]['subscription_keys'])
+            completed = self.run_workers(368)
+        self.assertEqual(completed[0][0], routes[0]['url'])
+        self.assertEqual(len({item[0] for item in completed}), 368)
 
     def test_ordinary_routes_advance_with_continuously_due_fast_tasks(self):
         routes = self.routes(18)
@@ -269,6 +368,28 @@ class NotificationAuditTests(DatabaseCase):
             self.assertFalse(bot.deliver_one_notification())
             send.assert_not_called()
 
+    def test_event_replaced_after_claim_is_cancelled_and_only_latest_is_sent(self):
+        self.scan({'state': 'available', 'slots': [SLOT]})
+        original_claim = storage.claim_notification
+        changed = False
+        def claim_then_change(*args, **kwargs):
+            nonlocal changed
+            notification = original_claim(*args, **kwargs)
+            if notification is not None and not changed:
+                changed = True
+                self.scan({'state': 'none', 'slots': []})
+            return notification
+        with patch.object(storage, 'claim_notification', side_effect=claim_then_change), \
+                patch.object(bot, 'send_rich_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+            self.assertTrue(bot.deliver_one_notification())
+            self.assertFalse(bot.deliver_one_notification())
+        send.assert_called_once()
+        self.assertIn('Мест нет', send.call_args.args[1])
+        rows = self.rows()
+        self.assertEqual([row['state'] for row in rows], ['cancelled', 'sent'])
+        self.assertTrue(rows[1]['sent_at'])
+
     def test_full_disk_throttle_sticky_readiness_and_automatic_recovery(self):
         server = bot.BoundedHTTPServer(('127.0.0.1', 0), bot.StatusRequestHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -312,8 +433,103 @@ class NotificationAuditTests(DatabaseCase):
                 self.assertFalse(bot.deliver_one_notification())
                 send.assert_called_once()
 
+    def test_outbox_claim_error_keeps_ready_unhealthy_until_handler_recovers(self):
+        self.enqueue()
+        server = bot.BoundedHTTPServer(('127.0.0.1', 0), bot.StatusRequestHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        now = time.time()
+        alive = Mock()
+        alive.is_alive.return_value = True
+        with patch.object(bot, 'DATABASE_READY', True), patch.object(bot, 'SITE_QUEUE_THREADS', [alive] * 4), \
+                patch.object(bot, 'OUTBOX_THREAD', alive), patch.object(bot, 'OUTBOX_HEARTBEAT', now), \
+                patch.dict(bot.SCHEDULER, state='running', heartbeat_epoch=now, last_scan_epoch=now), \
+                patch.dict(bot.TELEGRAM_POLL, state='running', last_success_epoch=now), \
+                patch.object(bot.time, 'time', return_value=now), \
+                patch.object(storage, 'claim_notification', side_effect=[sqlite3.OperationalError('database is locked'),
+                                                                          storage.claim_notification(self.db, now)]), \
+                patch.object(bot, 'send_message') as send:
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'database is locked'):
+                bot.deliver_one_notification()
+            ready_url = f'http://127.0.0.1:{server.server_port}/readyz'
+            for _ in range(2):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(ready_url)
+                self.assertEqual(caught.exception.code, 503)
+                caught.exception.close()
+            self.assertTrue(bot.deliver_one_notification())
+            with urllib.request.urlopen(ready_url) as response:
+                self.assertEqual(response.status, 200)
+            self.assertEqual([row['state'] for row in self.rows()], ['sent'])
+            self.assertTrue(self.rows()[0]['sent_at'])
+            send.assert_called_once()
+
 
 class ApiAuditTests(DatabaseCase):
+    def test_first_failure_and_unknown_flow_through_sqlite_http_and_telegram(self):
+        server = bot.BoundedHTTPServer(('127.0.0.1', 0), bot.StatusRequestHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for result, api_state, telegram_label in (
+            ({'state': 'error', 'detail': 'Сбой сети'}, 'error', 'Ошибка проверки'),
+            ({'state': 'unknown', 'detail': 'Формат не распознан'}, 'unknown', 'Не распознано'),
+        ):
+            with self.subTest(state=api_state):
+                with storage._connection(self.db) as connection:
+                    connection.execute('DELETE FROM statuses')
+                self.state = {'statuses': {}}
+                bot.SITE_LAST_CHECKED.clear()
+                with patch.object(bot, 'fetch_page', return_value=((KEY.rsplit('|', 1)[0], 'group'), result)):
+                    self.assertEqual(bot._check_site_route(self.route, 0, self.state, 900), api_state)
+                with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/api/status?all=1') as response:
+                    payload = json.load(response)
+                view = payload['cities'][0]['excursions'][0]['availability']['group']
+                self.assertEqual(view['state'], api_state)
+                self.assertFalse(view['stale'])
+                with patch.object(bot, 'send_rich_message') as send:
+                    bot.handle_update({}, {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/status'}})
+                self.assertIn(telegram_label, send.call_args.args[1])
+                self.assertNotIn('Данные устарели', send.call_args.args[1])
+
+    def test_first_errors_are_not_stale_but_expired_success_is(self):
+        now = time.time()
+        for result, expected in (({'state': 'error', 'last_attempt_epoch': now}, False),
+                                 ({'state': 'unknown', 'last_attempt_epoch': now}, False),
+                                 ({'state': 'none', 'last_success_epoch': now - bot.STATUS_STALE_SECONDS - 1}, True)):
+            with self.subTest(result=result):
+                view = bot.route_status_view(result, now=now)
+                self.assertEqual(view['stale'], expected)
+                self.assertEqual(view['state'], result['state'])
+
+    def test_suspended_branch_is_retained_in_status_and_notification_without_booking_link(self):
+        bot.CATALOG = {'updated_at': '2026-12-09T00:00:00+00:00', 'cities': [
+            {'code': 'paused', 'name': 'Приостановлен', 'suspended': True, 'excursion_count': 1,
+             'excursions': [{'id': 'a', 'name': 'Приостановленная', 'reservation_urls': {'group': URL}}]},
+            {'code': 'active', 'name': 'Действующий', 'excursion_count': 1,
+             'excursions': [{'id': 'b', 'name': 'Действующая', 'reservation_urls': {'group': URL + '?b'}}]},
+        ]}
+        # Routes exclude paused branches, so only the active route is scheduled.
+        active = bot.catalog_booking_routes()[0]
+        paused_key = bot.site_status_key(URL, 'group')
+        paused_selection, active_selection = 'catalog:paused:a|group', 'catalog:active:b|group'
+        storage.set_subscriptions(self.db, 1, {paused_selection, active_selection})
+        storage.save_statuses(self.db, {
+            paused_key: {'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time()},
+            active['status_key']: {'state': 'none', 'slots': [], 'checked_epoch': time.time()},
+        })
+        self.route = active
+        self.state = bot.load_state()
+        with patch.object(bot, 'send_rich_message') as send:
+            bot.handle_update({}, {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/status'}})
+            self.assertIn('Временно не проводится', send.call_args.args[1])
+            self.assertNotIn(URL, send.call_args.args[1])
+            self.scan({'state': 'available', 'slots': [SLOT]})
+            bot.deliver_one_notification()
+        self.assertIn('Временно не проводится', send.call_args.args[1])
+        self.assertIn('Есть места', send.call_args.args[1])
+        self.assertIn(URL + '?b', send.call_args.args[1])
     def test_single_request_uses_one_clock_and_next_request_expires_slot(self):
         start = bot.datetime(2099, 1, 1, 14, tzinfo=bot.MOSCOW).timestamp()
         storage.save_statuses(self.db, {KEY: {'state': 'available', 'slots': [SLOT], 'checked_epoch': start - 60}})
@@ -383,3 +599,47 @@ class CatalogAuditTests(unittest.TestCase):
             del invalid['cities'][0]['excursion_count']
             candidate.write_text(json.dumps(invalid), encoding='utf-8')
             run(['--output', str(output)])
+
+    def test_candidate_and_report_publish_together_and_roll_back_second_replace_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            compare, source, output, report = [root / name for name in
+                                                ('compare.json', 'input.json', 'output.json', 'report.json')]
+            compare.write_text(json.dumps(CATALOG), encoding='utf-8')
+            source.write_text(json.dumps(CATALOG), encoding='utf-8')
+            report.write_bytes(b'old report')
+            original_report = report.read_bytes()
+            original_replace = Path.replace
+            replaced = 0
+            def failing_second_replace(path, destination):
+                nonlocal replaced
+                if destination in (report, output):
+                    replaced += 1
+                    if replaced == 2:
+                        raise OSError('injected second replacement failure')
+                return original_replace(path, destination)
+            with patch.object(sys, 'argv', ['catalog.py', '--input', str(source), '--compare', str(compare),
+                                            '--output', str(output), '--report', str(report)]), \
+                    patch.object(Path, 'replace', failing_second_replace), \
+                    self.assertRaisesRegex(OSError, 'second replacement'):
+                catalog.main()
+            self.assertEqual(report.read_bytes(), original_report)
+            self.assertFalse(output.exists())
+            self.assertEqual(sorted(path.name for path in root.iterdir()),
+                             ['compare.json', 'input.json', 'report.json'])
+
+            blocked_parent = root / 'not-a-directory'
+            blocked_parent.write_text('file', encoding='utf-8')
+            with patch.object(sys, 'argv', ['catalog.py', '--input', str(source), '--compare', str(compare),
+                                            '--output', str(blocked_parent / 'candidate.json'), '--report', str(report)]), \
+                    self.assertRaises(OSError):
+                catalog.main()
+            self.assertEqual(report.read_bytes(), original_report)
+            self.assertFalse(any(path.name.endswith(('.tmp', '.bak')) for path in root.iterdir()))
+
+            with patch.object(sys, 'argv', ['catalog.py', '--input', str(source), '--compare', str(compare),
+                                            '--output', str(output), '--report', str(report)]):
+                catalog.main()
+            self.assertTrue(output.exists())
+            self.assertTrue(json.loads(report.read_text(encoding='utf-8'))['changed'] == {})
+            self.assertFalse(any(path.name.endswith(('.tmp', '.bak')) for path in root.iterdir()))

@@ -113,11 +113,23 @@ class RouteQueue(queue.PriorityQueue):
                 _, index = min(ordinary)
                 item = self.queue.pop(index)
                 heapq.heapify(self.queue)
-                self.fast_streak = 0
                 return item
-        item = super()._get()
-        self.fast_streak = self.fast_streak + 1 if item[0] == 0 else 0
-        return item
+        return super()._get()
+
+    def record_served(self, priority: int) -> None:
+        with self.mutex:
+            self.fast_streak = self.fast_streak + 1 if priority == 0 else 0
+
+    def remove_url(self, url: str) -> None:
+        with self.mutex:
+            retained = [item for item in self.queue if item[2]['url'] != url]
+            removed = len(self.queue) - len(retained)
+            if removed:
+                self.queue[:] = retained
+                heapq.heapify(self.queue)
+                self.unfinished_tasks -= removed
+                if self.unfinished_tasks == 0:
+                    self.all_tasks_done.notify_all()
 
 
 SITE_ROUTE_QUEUE: queue.PriorityQueue = RouteQueue()
@@ -915,11 +927,7 @@ def route_status_view(result: dict, booking_url: str = "", now: float | None = N
     success_epoch = status_timestamp_epoch(success_epoch)
     if success_epoch is None and result.get("state") in ("available", "none"):
         success_epoch = status_timestamp_epoch(result.get("last_success_at", result.get("checked_at")))
-    is_stale = (
-        attempt_epoch is not None and success_epoch is None
-    ) or (
-        success_epoch is not None and now - success_epoch > STATUS_STALE_SECONDS
-    )
+    is_stale = success_epoch is not None and now - success_epoch > STATUS_STALE_SECONDS
     last_availability = result.get("last_availability")
     if last_availability is None and result.get("state") in ("available", "none"):
         last_availability = {"state": result["state"], "slots": result.get("slots", [])}
@@ -977,6 +985,7 @@ def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
     status_keys = {
         site_status_key(url, mode)
         for entry in selected_catalog_entries(subscriptions)
+        if not entry['city_suspended']
         for mode, url in entry["reservation_urls"].items()
         if subscriptions is None or subscription_key(entry["key"], mode) in subscriptions
     }
@@ -1018,7 +1027,8 @@ def status_table(
             title = f'<a href="{html.escape(description_url, quote=True)}">{title}</a>'
         group_url = entry["reservation_urls"].get("group", "")
         individual_url = entry["reservation_urls"].get("individual", "")
-        group_status = status_cell(
+        suspended_status = "Временно не проводится" if entry['city_suspended'] else None
+        group_status = suspended_status or status_cell(
             statuses.get(site_status_key(group_url, "group")), group_url
         ) if show_group else (
             "Без изменений"
@@ -1027,7 +1037,7 @@ def status_table(
             if changed_subscriptions is None and subscriptions is not None and group_key not in subscriptions
             else "—"
         )
-        individual_status = status_cell(
+        individual_status = suspended_status or status_cell(
             statuses.get(site_status_key(individual_url, "individual")), individual_url
         ) if show_individual else (
             "Без изменений"
@@ -1808,6 +1818,7 @@ def _site_queue_worker() -> None:
             if SITE_SCHEDULED.get(route["url"]) != (priority, sequence):
                 SITE_ROUTE_QUEUE.task_done()
                 continue
+            SITE_ROUTE_QUEUE.record_served(priority)
         try:
             # Re-evaluate the interval at dequeue: the fast window or last
             # subscription may have disappeared while the route was waiting.
@@ -1846,6 +1857,8 @@ def _schedule_site_routes(
             scheduled = SITE_SCHEDULED.get(url)
             if scheduled and scheduled[0] <= priority:
                 continue
+            if scheduled:
+                SITE_ROUTE_QUEUE.remove_url(url)
             # Upgrade an ordinary entry when its fast window opens. Workers
             # ignore superseded entries; RouteQueue bounds the fast burst.
             SITE_QUEUE_SEQUENCE += 1
@@ -1895,8 +1908,12 @@ def deliver_one_notification() -> bool:
             print(f"Не удалось восстановить авторизацию Telegram: {error}", flush=True)
             return False
         TELEGRAM_DELIVERY.update(state='running', pause_until=0.0, last_error='')
-    notification = storage.claim_notification(DATABASE_FILE, time.time())
-    set_storage_health()
+    try:
+        notification = storage.claim_notification(DATABASE_FILE, time.time())
+    except Exception as error:
+        set_storage_health(error, 'outbox')
+        raise
+    set_storage_health(component='outbox')
     if notification is None:
         return False
     try:
@@ -1904,6 +1921,11 @@ def deliver_one_notification() -> bool:
         if notification['kind'] == 'availability':
             statuses = storage.get_statuses(DATABASE_FILE)
             result = statuses.get(notification['status_key'], {})
+            if str(result.get('availability_version', 'legacy')) != str(notification['version']):
+                storage.cancel_notification(
+                    DATABASE_FILE, notification['id'], 'Событие заменено более актуальным статусом.'
+                )
+                return True
             availability = result.get('last_availability') or result
             view = route_status_view({**result, **availability})
             if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
@@ -1949,6 +1971,7 @@ def notification_outbox_loop() -> None:
             if not deliver_one_notification():
                 time.sleep(1)
         except Exception as error:
+            set_storage_health(error, 'outbox')
             set_storage_health(error)
             print(f"Ошибка обработчика очереди уведомлений: {error}", flush=True)
             time.sleep(3)

@@ -247,12 +247,57 @@ def _import_legacy_state(
     for chat_id, selections in subscribers.items():
         if not isinstance(selections, list) or any(not isinstance(value, str) for value in selections):
             raise ValueError(f'Некорректное поле subscribers.{chat_id}: ожидается список строк.')
+        for index, selection in enumerate(selections):
+            excursion_key, separator, mode = selection.rpartition("|")
+            if not separator or not excursion_key or mode not in ("group", "individual"):
+                raise ValueError(f'Некорректное поле subscribers.{chat_id}[{index}]: неверный ключ подписки.')
     legacy_statuses = legacy_state.get('statuses', {})
     if not isinstance(legacy_statuses, dict):
         raise ValueError('Некорректное поле statuses: ожидается объект.')
     for key, value in legacy_statuses.items():
         if not isinstance(value, dict):
             raise ValueError(f'Некорректное поле statuses.{key}: ожидается объект.')
+        excursion_key, separator, mode = str(key).rpartition("|")
+        if not separator or not excursion_key or mode not in ("group", "individual"):
+            raise ValueError(f'Некорректное поле statuses.{key}: неверный ключ статуса.')
+        for availability_name, availability in (("", value), (".last_availability", value.get("last_availability"))):
+            if availability is None:
+                continue
+            if not isinstance(availability, dict):
+                raise ValueError(f'Некорректное поле statuses.{key}{availability_name}: ожидается объект.')
+            if availability.get("state") == "available":
+                slots = availability.get("slots")
+                if not isinstance(slots, list):
+                    raise ValueError(f'Некорректное поле statuses.{key}{availability_name}.slots: ожидается список.')
+                for index, slot in enumerate(slots):
+                    if not isinstance(slot, dict) or not all(field in slot for field in ("date", "time", "seats")):
+                        raise ValueError(
+                            f'Некорректное поле statuses.{key}{availability_name}.slots[{index}]: '
+                            'не хватает date, time или seats.'
+                        )
+                    if not isinstance(slot["date"], str) or not isinstance(slot["time"], str):
+                        raise ValueError(
+                            f'Некорректное поле statuses.{key}{availability_name}.slots[{index}]: '
+                            'date и time должны быть строками.'
+                        )
+                    try:
+                        datetime.strptime(f'{slot["date"]} {slot["time"]}', '%d.%m.%Y %H:%M')
+                    except (TypeError, ValueError) as error:
+                        raise ValueError(
+                            f'Некорректное поле statuses.{key}{availability_name}.slots[{index}].date/time.'
+                        ) from error
+                    try:
+                        seats = int(slot["seats"])
+                    except (TypeError, ValueError) as error:
+                        raise ValueError(
+                            f'Некорректное поле statuses.{key}{availability_name}.slots[{index}].seats.'
+                        ) from error
+                    if isinstance(slot["seats"], bool) or seats <= 0 or (
+                        not isinstance(slot["seats"], (int, str))
+                    ):
+                        raise ValueError(
+                            f'Некорректное поле statuses.{key}{availability_name}.slots[{index}].seats.'
+                        )
     if 'chat_id' in legacy_state and legacy_state['chat_id'] is not None:
         if isinstance(legacy_state['chat_id'], bool) or not isinstance(legacy_state['chat_id'], (str, int)):
             raise ValueError('Некорректное поле chat_id: ожидается строка или целое число.')
@@ -277,10 +322,8 @@ def _import_legacy_state(
                 (chat_key, now, now),
             )
             imported_users += connection.execute("SELECT changes()").fetchone()[0]
-            for selection in selections if isinstance(selections, list) else []:
+            for selection in selections:
                 excursion_key, separator, mode = str(selection).rpartition("|")
-                if not separator or not excursion_key or mode not in ("group", "individual"):
-                    continue
                 cursor = connection.execute(
                     """INSERT OR IGNORE INTO subscriptions(chat_id, excursion_key, mode, created_at)
                     VALUES (?, ?, ?, ?)""",
@@ -290,10 +333,6 @@ def _import_legacy_state(
 
         for status_key, payload in legacy_statuses.items():
             excursion_key, separator, mode = str(status_key).rpartition("|")
-            if not separator or not excursion_key or mode not in ("group", "individual"):
-                continue
-            if not isinstance(payload, dict):
-                continue
             checked_at = str(payload.get("checked_at", ""))
             connection.execute(
                 """INSERT OR IGNORE INTO statuses(excursion_key, mode, payload_json, checked_at)
@@ -729,7 +768,7 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
         row = connection.execute(
             """SELECT notification_outbox.id, notification_outbox.chat_id,
                 notification_outbox.payload_json, notification_outbox.attempts,
-                notification_outbox.kind, notification_outbox.status_key
+                notification_outbox.kind, notification_outbox.status_key, notification_outbox.version
             FROM notification_outbox
             WHERE ((state = 'pending' AND available_at <= ?)
                 OR (state = 'processing' AND lease_until <= ?))
@@ -752,6 +791,7 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
             "attempts": row["attempts"] + 1,
             "kind": row["kind"],
             "status_key": row["status_key"],
+            "version": row["version"],
         }
 
 
@@ -883,6 +923,68 @@ def _validate_restore_source(path: Path) -> None:
             connection.execute('SELECT chat_id, until_epoch FROM chat_cooldowns LIMIT 0')
             if connection.execute('PRAGMA foreign_key_check').fetchone() is not None:
                 raise ValueError('Нарушена ссылочная целостность схемы бота.')
+            for row in connection.execute("SELECT excursion_key, mode, payload_json FROM statuses"):
+                record_key = f"{row['excursion_key']}|{row['mode']}"
+                try:
+                    payload = json.loads(row['payload_json'])
+                except (json.JSONDecodeError, TypeError) as error:
+                    raise ValueError(f'Некорректная запись statuses[{record_key}]: повреждён JSON.') from error
+                if not isinstance(payload, dict):
+                    raise ValueError(f'Некорректная запись statuses[{record_key}]: ожидается JSON-объект.')
+                for suffix, availability in (('', payload), ('.last_availability', payload.get('last_availability'))):
+                    if availability is None:
+                        continue
+                    if not isinstance(availability, dict):
+                        raise ValueError(f'Некорректная запись statuses[{record_key}]{suffix}: ожидался объект.')
+                    if availability.get('state') != 'available':
+                        continue
+                    slots = availability.get('slots')
+                    if not isinstance(slots, list):
+                        raise ValueError(f'Некорректная запись statuses[{record_key}]{suffix}.slots: ожидается список.')
+                    for index, slot in enumerate(slots):
+                        field_path = f'statuses[{record_key}]{suffix}.slots[{index}]'
+                        if not isinstance(slot, dict) or not all(field in slot for field in ('date', 'time', 'seats')):
+                            raise ValueError(f'Некорректная запись {field_path}: не хватает date, time или seats.')
+                        try:
+                            datetime.strptime(f"{slot['date']} {slot['time']}", '%d.%m.%Y %H:%M')
+                        except (KeyError, TypeError, ValueError) as error:
+                            raise ValueError(f'Некорректная запись {field_path}.date/time.') from error
+                        try:
+                            seats = int(slot['seats'])
+                        except (TypeError, ValueError) as error:
+                            raise ValueError(f'Некорректная запись {field_path}.seats.') from error
+                        if isinstance(slot['seats'], bool) or seats <= 0 or (
+                            not isinstance(slot['seats'], (int, str))
+                        ):
+                            raise ValueError(f'Некорректная запись {field_path}.seats.')
+            for row in connection.execute("SELECT id, kind, payload_json FROM notification_outbox"):
+                try:
+                    payload = json.loads(row['payload_json'])
+                except (json.JSONDecodeError, TypeError) as error:
+                    raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].payload_json.") from error
+                if not isinstance(payload, dict) or payload.get('method') not in ('sendMessage', 'sendRichMessage'):
+                    raise ValueError(f"Некорректная запись notification_outbox[{row['id']}]: неверный формат сообщения.")
+                if isinstance(payload.get('chat_id'), bool) or not isinstance(payload.get('chat_id'), (str, int)) or not payload.get('chat_id'):
+                    raise ValueError(
+                        f"Некорректная запись notification_outbox[{row['id']}]: "
+                        'не хватает chat_id.'
+                    )
+                if row['kind'] not in ('legacy', 'availability', 'user_error', 'admin_error'):
+                    raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].kind.")
+                if row['kind'] in ('user_error', 'admin_error') and payload['method'] != 'sendMessage':
+                    raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].method для {row['kind']}.")
+                if row['kind'] == 'availability':
+                    if ('message' not in payload and payload['method'] != 'sendRichMessage') or (
+                        'message' in payload and not isinstance(payload['message'], str)
+                    ):
+                        raise ValueError(
+                            f"Некорректная запись notification_outbox[{row['id']}]: "
+                            'неверный формат availability.'
+                        )
+                elif not isinstance(payload.get('message'), str):
+                    raise ValueError(
+                        f"Некорректная запись notification_outbox[{row['id']}]: не хватает message."
+                    )
     finally:
         for suffix in ('', '-wal', '-shm'):
             probe.with_name(probe.name + suffix).unlink(missing_ok=True)

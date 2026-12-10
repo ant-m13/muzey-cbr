@@ -108,5 +108,14 @@ const data = (subscriptions, version = '1') => ({
       .children[0].children[0].textContent`);
     assert.equal(text, label);
   }
+  for (const [result, label] of [
+    [{state: 'pending', slots: [], stale: false, last_attempt_epoch: null, last_success_at: ''}, 'Ожидает проверки'],
+    [{state: 'error', slots: [], stale: false, last_attempt_epoch: 1, last_success_epoch: null, error: 'Ошибка запроса'}, 'Ошибка проверки'],
+    [{state: 'unknown', slots: [], stale: false, last_attempt_epoch: 1, last_success_epoch: null, error: 'Формат не распознан'}, 'Ошибка проверки'],
+    [{state: 'error', slots: [], stale: true, last_attempt_epoch: 2, last_success_at: '01.01.2099'}, 'Данные устарели'],
+  ]) {
+    const text = page.run(`availabilityCell(${JSON.stringify(result)}).children[0].children[0].textContent`);
+    assert.equal(text, label);
+  }
   console.log('PASS city states: pending, unknown, network error, confirmed no seats, missing URL, suspended');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

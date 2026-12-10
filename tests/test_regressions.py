@@ -352,7 +352,11 @@ class NotificationTests(DatabaseCase):
         bot.schedule_due_routes(fast, self.state, True, {A})
         bot.schedule_due_routes([ordinary], self.state, True, {A})
         bot.schedule_due_routes(fast, self.state, True, {A})
-        ordered = [bot.SITE_ROUTE_QUEUE.get()[2]['url'] for _ in range(101)]
+        ordered = []
+        for _ in range(101):
+            priority, _, route, *_ = bot.SITE_ROUTE_QUEUE.get()
+            bot.SITE_ROUTE_QUEUE.record_served(priority)
+            ordered.append(route['url'])
         self.assertEqual(ordered[3], ordinary['url'])
         self.assertEqual(len(set(ordered)), 101)
         bot.SITE_RETRY_AFTER[URL] = time.monotonic() + 3600
@@ -755,7 +759,7 @@ class ManualCheckTests(DatabaseCase):
         bot.SITE_LAST_CHECKED[URL] = time.monotonic()
         for _ in range(2):
             bot._schedule_site_routes(bot.catalog_booking_routes(), self.state, 0, 900, -1)
-        self.assertEqual(bot.SITE_ROUTE_QUEUE.qsize(), 2)
+        self.assertEqual(bot.SITE_ROUTE_QUEUE.qsize(), 1)
         self.assertEqual(self.run_queued_checks({'state': 'available', 'slots': [SLOT]}), 1)
         self.assertEqual(len(self.rows()), 1)
         self.assertFalse(bot.SITE_SCHEDULED)
