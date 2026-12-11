@@ -129,7 +129,7 @@
     <div class="layout-setting" id="layout-setting" hidden>
       <label class="field" for="status-layout">Формат статуса и уведомлений
         <select id="status-layout">
-          <option value="">По умолчанию (.env)</option>
+          <option value="">По умолчанию</option>
           <option value="table">Таблица с сеансами по строкам</option>
           <option value="vertical">Вертикальные блоки</option>
         </select>
@@ -463,7 +463,7 @@
         selected = new Set(originalSelected);
         statusLayout = result.status_layout || "";
         originalStatusLayout = statusLayout;
-        layoutDefault.textContent = `По умолчанию в боте: ${layoutName(result.default_status_layout || "table")}.`;
+        layoutDefault.textContent = `При выборе «По умолчанию» бот отправляет сообщения в формате «${layoutName(result.default_status_layout || "vertical")}».`;
         layoutSetting.hidden = false;
         if (conflictDraft !== null) {
           for (const key of conflictBase) if (!draft.has(key)) selected.delete(key);

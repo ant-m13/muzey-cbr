@@ -78,7 +78,7 @@ CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
-TELEGRAM_STATUS_LAYOUT = os.environ.get("TELEGRAM_STATUS_LAYOUT", "table").strip().lower()
+TELEGRAM_STATUS_LAYOUT = os.environ.get("TELEGRAM_STATUS_LAYOUT", "vertical").strip().lower()
 if TELEGRAM_STATUS_LAYOUT not in {"table", "vertical"}:
     raise ValueError("TELEGRAM_STATUS_LAYOUT должен быть равен table или vertical.")
 TELEGRAM_MAX_DOCUMENT_BYTES = 50_000_000
@@ -575,7 +575,7 @@ def subscription_keyboard(subscriptions: set[str], monitoring_errors_enabled: bo
             "web_app": {"url": settings_web_url()},
         }])
     if STATUS_WEB_URL:
-        rows.append([{"text": "🌐 Открыть таблицу", "url": available_page_url()}])
+        rows.append([{"text": "🌐 Открыть сайт", "url": available_page_url()}])
     rows.append([{
         "text": "Сбои мониторинга: " + ("включены" if monitoring_errors_enabled else "выключены"),
         "callback_data": "monitoring-errors:" + ("off" if monitoring_errors_enabled else "on"),
