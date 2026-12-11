@@ -42,6 +42,7 @@
     }
     .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #fae84b55; }
     h1 { margin: 7px 0 4px; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-weight: 650; font-size: clamp(30px, 3.8vw, 40px); letter-spacing: -.025em; }
+    .site-caption { margin: 0 0 4px; color: var(--green); font-size: 13px; font-weight: 650; line-height: 1.4; }
     .lead { max-width: 760px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
     .resource-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; }
     .resource-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
@@ -146,7 +147,8 @@
   <main class="page">
     <div class="topline"><span class="mark"></span><span id="topline-label">Музей Банка России · Нижний Новгород</span></div>
     <h1 id="page-title">Экскурсии</h1>
-    <p class="lead" id="page-lead">Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
+    <p class="site-caption">Свободные места на экскурсии в Музее Банка России</p>
+    <p class="lead" id="page-lead">Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
     <nav class="resource-links" aria-label="Полезные ссылки">
       <a href="https://museum.cbr.ru/excursions/" target="_blank" rel="noopener noreferrer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -387,7 +389,7 @@
       availableLink.hidden = false;
       cityViewLink.hidden = true;
       pageTitle.textContent = "Экскурсии";
-      pageLead.textContent = "Свободные сеансы для групповой и индивидуальной записи. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.";
+      pageLead.textContent = "Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.";
       toplineLabel.textContent = `Музей Банка России · ${data.city_name || "город не выбран"}`;
       const allPageUrl = new URL("/", window.location.origin);
       allPageUrl.searchParams.set("view", "available");
