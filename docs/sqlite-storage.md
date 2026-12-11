@@ -96,15 +96,19 @@
 На работающем контейнере, в том числе предыдущего релиза:
 
 ```sh
-bash deploy/manage.sh backup
+bash deploy/manage.sh backup /var/backups/museum-excursion-watcher
 ```
 
-Команда выводит имя `/data/backups/bot-<UTC-время>.sqlite3`. SQLite Backup API
-учитывает WAL без ручного копирования его файлов. Копия проходит `PRAGMA integrity_check`.
-Сохраните выведенное имя и выгрузите копию за пределы VPS:
+Команда создаёт временную копию в `/data/backups` внутри Docker volume, используя SQLite
+Backup API, и проверяет её через `PRAGMA integrity_check`. Затем она копирует файл в указанный
+каталог VPS и выводит итоговый путь. Если каталог не указан, резервная копия остаётся только
+в `/data/backups` внутри Docker volume. В интерактивном меню пункт 9 задаёт тот же вопрос о
+каталоге.
+
+Чтобы создать копию только внутри volume:
 
 ```sh
-docker compose cp bot:/data/backups/ИМЯ_КОПИИ.sqlite3 ./ИМЯ_КОПИИ.sqlite3
+bash deploy/manage.sh backup
 ```
 
 Для **первого обновления**, когда команда `backup` ещё отсутствует в старом `manage.sh`,

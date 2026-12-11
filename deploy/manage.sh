@@ -41,8 +41,9 @@ start_bot() {
 backup_bot() {
 	require_docker
 	require_env
+	local backup_path
 	# Standard-library code also works in the previous release before migration.
-	docker compose exec -T bot python -c '
+	backup_path="$(docker compose exec -T bot python -c '
 import pathlib, sqlite3, datetime
 source = pathlib.Path("/data/bot.sqlite3")
 if not source.is_file():
@@ -54,7 +55,20 @@ with sqlite3.connect(source) as src, sqlite3.connect(target) as dst:
     if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
         raise SystemExit("Ошибка integrity_check резервной копии")
 print(target)
-'
+')"
+	if [[ -z "$backup_path" ]]; then
+		echo "Не удалось получить путь к резервной копии SQLite." >&2
+		return 1
+	fi
+	if [[ -z "${1:-}" ]]; then
+		printf '%s\n' "$backup_path"
+		return
+	fi
+	local destination_dir="$1"
+	mkdir -p -- "$destination_dir"
+	destination_dir="$(cd -- "$destination_dir" && pwd -P)"
+	docker compose cp "bot:$backup_path" "$destination_dir/"
+	printf 'Резервная копия сохранена: %s/%s\n' "${destination_dir%/}" "${backup_path##*/}"
 }
 
 check_site() {
@@ -99,6 +113,7 @@ show_menu() {
 		printf '6. Смотреть журналы\n'
 		printf '7. Остановить и удалить контейнер\n'
 		printf '8. Проверить сайт сейчас\n'
+		printf '9. Создать резервную копию SQLite\n'
 		printf '0. Выход\n'
 		read -r -p 'Выберите действие: ' choice
 		case "$choice" in
@@ -110,6 +125,10 @@ show_menu() {
 			6) require_docker; docker compose logs -f --tail=100 ;;
 			7) require_docker; docker compose down ;;
 			8) check_site ;;
+			9)
+				read -r -p 'Каталог на VPS (пусто — оставить в Docker volume): ' backup_dir
+				backup_bot "$backup_dir"
+				;;
 			0) exit 0 ;;
 			*) echo "Неизвестный пункт меню." ;;
 		esac
@@ -121,11 +140,17 @@ case "${1:-menu}" in
 	stop) require_docker; docker compose stop ;;
 	restart) require_docker; docker compose restart ;;
 	update) update_bot ;;
-	backup) backup_bot ;;
+	backup)
+		if (($# > 2)); then
+			echo "Использование: $0 backup [каталог-на-VPS]" >&2
+			exit 2
+		fi
+		backup_bot "${2:-}"
+		;;
 	check) check_site ;;
 	status) require_docker; docker compose ps ;;
 	logs) require_docker; docker compose logs -f --tail=100 ;;
 	down) require_docker; docker compose down ;;
 	menu) show_menu ;;
-	*) echo "Использование: $0 {menu|start|stop|restart|update|backup|check|status|logs|down}" >&2; exit 2 ;;
+	*) echo "Использование: $0 {menu|start|stop|restart|update|backup [каталог-на-VPS]|check|status|logs|down}" >&2; exit 2 ;;
 esac
