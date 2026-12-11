@@ -336,7 +336,7 @@ class NotificationTests(DatabaseCase):
 
     def test_scheduler_open_close_unsubscribe_fifo_and_retry(self):
         now = time.monotonic()
-        bot.SITE_LAST_CHECKED[URL] = now - 40
+        bot.SITE_LAST_CHECKED[URL] = now - bot.SITE_FAST_REFRESH_SECONDS - 1
         bot.schedule_due_routes([self.route], self.state, True, {A})
         self.assertEqual(bot.SITE_FAST_URLS, {URL})
         self.assertEqual(bot.SITE_ROUTE_QUEUE.qsize(), 1)
@@ -374,15 +374,16 @@ class NotificationTests(DatabaseCase):
         self.assertFalse(bot.is_watch_time(datetime(2026, 12, 8, 18, 0, tzinfo=bot.MOSCOW)))
 
     def test_worker_rechecks_interval_for_already_queued_fast_route(self):
-        bot.SITE_LAST_CHECKED[URL] = time.monotonic() - 40
+        bot.SITE_LAST_CHECKED[URL] = time.monotonic() - bot.SITE_FAST_REFRESH_SECONDS - 1
         bot.schedule_due_routes([self.route], self.state, True, {A})
         item = bot.SITE_ROUTE_QUEUE.get()
         bot.schedule_due_routes([self.route], self.state, False, {A})
+        ordinary_interval = bot.configured_site_interval(datetime.fromtimestamp(time.time(), bot.MOSCOW))
         with patch.object(bot.SITE_ROUTE_QUEUE, 'get', side_effect=[item, RuntimeError('end of fixture')]), patch.object(bot, '_check_site_route', return_value='skipped') as check:
             with self.assertRaisesRegex(RuntimeError, 'end of fixture'):
                 bot._site_queue_worker()
-            self.assertEqual(check.call_args.args[1], 900)
-            self.assertEqual(check.call_args.args[3], 900)
+            self.assertEqual(check.call_args.args[1], ordinary_interval)
+            self.assertEqual(check.call_args.args[3], ordinary_interval)
 
     def test_unchanged_legacy_status_does_not_create_update_summary(self):
         legacy = {'state': 'available', 'slots': [SLOT], 'checked_at': '01.12.2026 10:00:00'}

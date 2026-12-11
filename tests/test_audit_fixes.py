@@ -322,7 +322,9 @@ class SchedulerAuditTests(DatabaseCase):
                     bot.schedule_due_routes(routes, self.state, False, set())
                 bot.schedule_due_routes(routes, self.state, True, routes[-1]['subscription_keys'])
                 completed = self.run_workers(368)
-                self.assertEqual(completed[0], (routes[-1]['url'], 30, 30))
+                self.assertEqual(completed[0], (
+                    routes[-1]['url'], bot.SITE_FAST_REFRESH_SECONDS, bot.SITE_FAST_REFRESH_SECONDS
+                ))
                 self.assertEqual(len({item[0] for item in completed}), 368)
                 self.assertEqual([item[0] for item in completed[1:]], [route['url'] for route in routes[:-1]])
 
@@ -365,10 +367,11 @@ class SchedulerAuditTests(DatabaseCase):
 
     def test_last_unsubscribe_uses_ordinary_interval_and_http_pauses_apply_to_manual(self):
         with patch.object(bot.time, 'monotonic', return_value=1000):
-            bot.SITE_LAST_CHECKED[URL] = 960
+            bot.SITE_LAST_CHECKED[URL] = 1000 - bot.SITE_FAST_REFRESH_SECONDS - 1
+            ordinary_interval = bot.configured_site_interval()
             bot.schedule_due_routes([self.route], self.state, True, {A})
             bot.schedule_due_routes([self.route], self.state, True, set())
-            self.assertEqual(self.run_workers(1), [(URL, 900, 900)])
+            self.assertEqual(self.run_workers(1), [(URL, ordinary_interval, ordinary_interval)])
         for code in (429, 503):
             with self.subTest(code=code), patch.object(bot.time, 'monotonic', return_value=2000), \
                     patch.object(bot, 'fetch_page', return_value=(('', 'group'), {'state': 'error', 'http_status': code, 'retry_after': 60})) as fetch:
