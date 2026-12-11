@@ -731,6 +731,7 @@ def save_status_and_enqueue(
     error_message_factory=None,
     admin_messages: dict[str, dict] | None = None,
     admin_availability_messages: dict[str, dict] | None = None,
+    admin_channel_messages: dict[str, dict] | None = None,
 ) -> None:
     excursion_key, separator, mode = str(status_key).rpartition("|")
     if not separator or not excursion_key or mode not in ("group", "individual"):
@@ -771,6 +772,9 @@ def save_status_and_enqueue(
             if event_id and admin_availability_messages:
                 _enqueue_messages(connection, event_id, admin_availability_messages, status_key,
                                   kind='admin_availability', version=payload['availability_version'])
+            if event_id and admin_channel_messages:
+                _enqueue_messages(connection, event_id, admin_channel_messages, status_key,
+                                  kind='admin_channel_availability', version=payload['availability_version'])
             if error_event_id and admin_messages:
                 _enqueue_messages(connection, error_event_id, admin_messages, status_key,
                                   kind='admin_error', version=payload['incident_version'])
@@ -795,6 +799,9 @@ def save_status_and_enqueue(
         if event_id and admin_availability_messages:
             _enqueue_messages(connection, event_id, admin_availability_messages, status_key,
                               kind='admin_availability', version=payload['availability_version'])
+        if event_id and admin_channel_messages:
+            _enqueue_messages(connection, event_id, admin_channel_messages, status_key,
+                              kind='admin_channel_availability', version=payload['availability_version'])
         for chat_id, selections in subscribers.items():
             if event_id:
                 message = message_factory(chat_id, selections)
@@ -832,7 +839,9 @@ def _enqueue_messages(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (event_id, str(chat_id), json.dumps(message, ensure_ascii=False), created_at, status_key,
              status_checked_at, kind, version,
-             time.time() + (AVAILABILITY_TTL if kind in ('availability', 'admin_availability') else INCIDENT_TTL)),
+             time.time() + (AVAILABILITY_TTL if kind in (
+                 'availability', 'admin_availability', 'admin_channel_availability'
+             ) else INCIDENT_TTL)),
         )
         notification_id = connection.execute(
             "SELECT id FROM notification_outbox WHERE event_id = ? AND chat_id = ?", (event_id, str(chat_id))
@@ -845,15 +854,23 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                finished_at = ?, last_error = 'Общая рассылка в личные чаты заменена каналом.'
+            WHERE kind = 'admin_availability' AND state IN ('pending', 'processing')""",
+            (datetime.fromtimestamp(now, timezone.utc).isoformat(),),
+        )
+        connection.execute(
+            """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
                 finished_at = ?, last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
             WHERE state IN ('pending', 'processing') AND (
                 expires_at <= ? OR NOT EXISTS (
                     SELECT 1 FROM statuses WHERE excursion_key || '|' || mode = notification_outbox.status_key
-                    AND CASE WHEN notification_outbox.kind IN ('availability', 'admin_availability')
+                    AND CASE WHEN notification_outbox.kind IN (
+                        'availability', 'admin_availability', 'admin_channel_availability'
+                    )
                         THEN CAST(json_extract(payload_json, '$.availability_version') AS TEXT) = notification_outbox.version
                         ELSE json_extract(payload_json, '$.state') IN ('error', 'unknown')
                             AND json_extract(payload_json, '$.incident_version') = notification_outbox.version END
-                ) OR (kind NOT IN ('admin_error', 'admin_availability') AND NOT EXISTS (
+                ) OR (kind NOT IN ('admin_error', 'admin_availability', 'admin_channel_availability') AND NOT EXISTS (
                     SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
                     JOIN users USING (chat_id)
                     WHERE links.notification_id = notification_outbox.id
@@ -1075,12 +1092,13 @@ def _validate_restore_source(path: Path) -> None:
                         'не хватает chat_id.'
                     )
                 if row['kind'] not in (
-                    'legacy', 'availability', 'admin_availability', 'user_error', 'admin_error'
+                    'legacy', 'availability', 'admin_availability', 'admin_channel_availability',
+                    'user_error', 'admin_error'
                 ):
                     raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].kind.")
                 if row['kind'] in ('user_error', 'admin_error') and payload['method'] != 'sendMessage':
                     raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].method для {row['kind']}.")
-                if row['kind'] in ('availability', 'admin_availability'):
+                if row['kind'] in ('availability', 'admin_availability', 'admin_channel_availability'):
                     if ('message' not in payload and payload['method'] != 'sendRichMessage') or (
                         'message' in payload and not isinstance(payload['message'], str)
                     ):
