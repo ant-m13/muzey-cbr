@@ -884,7 +884,6 @@ def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
     if not isinstance(schedule, list):
         return "unknown", [], "Структура расписания должна быть списком месяцев"
     slots_by_key = {}
-    now = time.time()
     for month in schedule:
         if not isinstance(month, dict) or not isinstance(month.get("weeks"), list):
             return "unknown", [], "В расписании отсутствует список недель"
@@ -917,10 +916,8 @@ def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
                     if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", session_time):
                         return "unknown", [], "Некорректное время сеанса в расписании"
                     session_datetime = datetime.combine(
-                        date.date(), datetime.strptime(session_time, "%H:%M").time(), tzinfo=MOSCOW
+                        date.date(), datetime.strptime(session_time, "%H:%M").time()
                     )
-                    if session_datetime.timestamp() <= now:
-                        continue
                     parsed_slot = {
                         "date": date.strftime("%d.%m.%Y"),
                         "time": session_time,
@@ -1062,19 +1059,6 @@ def status_timestamp_epoch(value: object) -> float | None:
     return parsed.timestamp()
 
 
-def future_slots(slots: list[dict], now: float) -> list[dict]:
-    # Saved snapshots, including legacy rows, store a calendar date and Moscow time.
-    future = []
-    for slot in slots:
-        try:
-            start = datetime.strptime(f"{slot['date']} {slot['time']}", "%d.%m.%Y %H:%M").replace(tzinfo=MOSCOW)
-            if start.timestamp() > now:
-                future.append(slot)
-        except (KeyError, TypeError, ValueError):
-            continue
-    return future
-
-
 def configured_site_interval(now: datetime | None = None) -> int:
     now = datetime.now(MOSCOW) if now is None else now
     if SITE_NIGHT_REFRESH_SECONDS and is_night_time(now):
@@ -1090,7 +1074,11 @@ def route_refresh_interval(url: str, now: float) -> int:
     return configured_site_interval(datetime.fromtimestamp(now, MOSCOW))
 
 
-def route_status_view(result: dict, booking_url: str = "", now: float | None = None) -> dict:
+def route_status_view(
+    result: dict,
+    booking_url: str = "",
+    now: float | None = None,
+) -> dict:
     now = time.time() if now is None else now
     attempt_epoch = result.get("last_attempt_epoch", result.get("checked_epoch"))
     attempt_epoch = status_timestamp_epoch(attempt_epoch)
@@ -1111,13 +1099,9 @@ def route_status_view(result: dict, booking_url: str = "", now: float | None = N
     last_availability = result.get("last_availability")
     if last_availability is None and result.get("state") in ("available", "none"):
         last_availability = {"state": result["state"], "slots": result.get("slots", [])}
-    slots = future_slots(result['slots'], now) if result.get('slots') else []
+    slots = result.get("slots", [])
     if result.get('state') == 'available' and not slots:
         is_stale = True
-    if last_availability is not None:
-        previous_slots = last_availability.get('slots', [])
-        last_availability = {**last_availability, 'slots': slots if previous_slots == result.get('slots', [])
-                             else future_slots(previous_slots, now) if previous_slots else []}
     return {
         "state": result.get("state", "pending" if attempt_epoch is None else "unknown"),
         "slots": [] if is_stale else slots,
@@ -2337,7 +2321,9 @@ def deliver_one_notification() -> bool:
             route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
             view = route_status_view({**result, **availability}, route.get('url', ''))
             if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
-                storage.cancel_notification(DATABASE_FILE, notification['id'], 'Сеансы начались или данные устарели.')
+                storage.cancel_notification(
+                    DATABASE_FILE, notification['id'], 'Нет актуальных доступных сеансов.'
+                )
                 set_storage_health(component='outbox')
                 return True
             selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])

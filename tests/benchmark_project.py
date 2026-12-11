@@ -27,12 +27,12 @@ def run(repeats=9):
         with patch.object(bot, 'DATABASE_FILE', db):
             api_times, counts = [], []
             for _ in range(repeats):
-                with patch.object(bot, 'future_slots', wraps=bot.future_slots) as future:
+                with patch.object(bot, 'route_status_view', wraps=bot.route_status_view) as status_view:
                     start = time.perf_counter()
                     bot.web_all_status_payload(compact=True)
                     api_times.append((time.perf_counter() - start) * 1000)
-                    counts.append(future.call_count)
-            result.update(api_ms=statistics.median(api_times), future_slots_calls=counts)
+                    counts.append(status_view.call_count)
+            result.update(api_ms=statistics.median(api_times), route_status_view_calls=counts)
             route = routes[0]
             for count in (1, 100):
                 for chat in range(count):

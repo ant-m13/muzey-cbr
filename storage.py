@@ -8,7 +8,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -891,11 +891,14 @@ def queue_metrics(database_path: Path, now: float) -> dict:
 
 def cleanup_database(database_path: Path, now: float | None = None) -> dict:
     now = time.time() if now is None else now
+    now_utc = datetime.fromtimestamp(now, timezone.utc)
+    outbox_cutoff = (now_utc - timedelta(days=30)).isoformat()
+    processed_updates_cutoff = (now_utc - timedelta(days=7)).isoformat()
     with _connection(database_path) as connection, _transaction(connection):
         outbox = connection.execute("DELETE FROM notification_outbox WHERE state IN ('sent', 'cancelled', 'failed') AND finished_at < ?",
-                                    (datetime.fromtimestamp(now - 30 * 86400, timezone.utc).isoformat(),)).rowcount
+                                    (outbox_cutoff,)).rowcount
         updates = connection.execute("DELETE FROM processed_updates WHERE processed_at < ?",
-                                     (datetime.fromtimestamp(now - 7 * 86400, timezone.utc).isoformat(),)).rowcount
+                                     (processed_updates_cutoff,)).rowcount
         connection.execute("DELETE FROM chat_cooldowns WHERE until_epoch <= ?", (now,))
     return {'outbox': outbox, 'processed_updates': updates}
 
@@ -1028,14 +1031,19 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
                 original = database_path.with_name(database_path.name + suffix)
                 if original.exists():
                     shutil.copy2(original, previous.with_name(previous.name + '.raw' + suffix))
-            try:
-                backup_database(database_path, previous)
-            except (sqlite3.DatabaseError, DatabaseIntegrityError) as error:
-                if isinstance(error, sqlite3.DatabaseError) and (
-                    getattr(error, 'sqlite_errorcode', 0) & 0xff
-                ) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
-                    raise
-                previous.unlink(missing_ok=True)
+            with database_path.open('rb') as current_database:
+                is_sqlite_file = current_database.read(16) == b'SQLite format 3\x00'
+            if is_sqlite_file:
+                try:
+                    backup_database(database_path, previous)
+                except (sqlite3.DatabaseError, DatabaseIntegrityError) as error:
+                    if isinstance(error, sqlite3.DatabaseError) and (
+                        getattr(error, 'sqlite_errorcode', 0) & 0xff
+                    ) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                        raise
+                    previous.unlink(missing_ok=True)
+                    previous = previous.with_name(previous.name + '.raw')
+            else:
                 previous = previous.with_name(previous.name + '.raw')
         # With all service connections closed, old sidecars must not be replayed
         # against the restored main file.

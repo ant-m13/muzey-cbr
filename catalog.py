@@ -36,8 +36,8 @@ def _lock_file(lock_path: Path):
     with lock_path.open('a+b') as lock_file:
         if os.name == 'nt':
             import msvcrt
-            lock_file.seek(0)
-            if not lock_file.read(1):
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
                 lock_file.write(b'0')
                 lock_file.flush()
             while True:

@@ -118,19 +118,19 @@ class NotificationTests(DatabaseCase):
         self.assertEqual(self.rows()[0]['attempts'], 0)
         self.assertEqual(self.rows()[0]['state'], 'pending')
 
-    def test_delayed_notification_filters_started_slots_and_cancels_when_all_started(self):
+    def test_delayed_notification_preserves_source_slots_after_their_start_time(self):
         start = datetime(2099, 1, 1, 14, tzinfo=bot.MOSCOW).timestamp()
         later = {**SLOT, 'time': '14:10'}
-        for slots, should_send in (([SLOT, later], True), ([SLOT], False)):
+        for slots in ([SLOT, later], [SLOT]):
             with self.subTest(slots=slots), patch.object(bot.time, 'time', return_value=start - 60):
-                self.enqueue(event=str(should_send), slots=slots)
+                self.enqueue(event=str(len(slots)), slots=slots)
             with patch.object(bot.time, 'time', return_value=start), patch.object(bot, 'send_message') as send:
                 self.assertTrue(bot.deliver_one_notification())
-                self.assertEqual(send.called, should_send)
-                if should_send:
-                    self.assertNotIn('14:00', send.call_args.args[1])
+                send.assert_called_once()
+                self.assertIn('14:00', send.call_args.args[1])
+                if len(slots) == 2:
                     self.assertIn('14:10', send.call_args.args[1])
-            self.assertEqual(self.rows()[-1]['state'], 'sent' if should_send else 'cancelled')
+            self.assertEqual(self.rows()[-1]['state'], 'sent')
 
     def test_closed_and_monitoring_error_notifications_keep_delivery(self):
         for state, error_event in (('none', None), ('error', 'incident')):
@@ -474,12 +474,13 @@ class UpdateTests(DatabaseCase):
 
 
 class SnapshotTests(DatabaseCase):
-    def test_same_legacy_snapshot_filters_slots_in_public_status_and_command(self):
+    def test_same_legacy_snapshot_preserves_source_slots_in_public_status_and_command(self):
         start = datetime(2099, 1, 1, 14, tzinfo=bot.MOSCOW).timestamp()
         snapshot = {'state': 'available', 'slots': [SLOT, {**SLOT, 'time': '14:01'}],
                     'checked_epoch': start - 60}
         storage.save_statuses(self.db, {KEY: snapshot})
-        for now, expected_times in ((start - 1, ['14:00', '14:01']), (start, ['14:01']), (start + 60, [])):
+        expected_times = ['14:00', '14:01']
+        for now in (start - 1, start, start + 60):
             with self.subTest(now=now), patch.object(bot.time, 'time', return_value=now):
                 view = bot.web_all_status_payload()['cities'][0]['excursions'][0]['availability']['group']
                 self.assertEqual([slot['time'] for slot in view['slots']], expected_times)
@@ -491,9 +492,6 @@ class SnapshotTests(DatabaseCase):
                 self.assertEqual('Есть места' in text, bool(expected_times))
                 for session_time in ('14:00', '14:01'):
                     self.assertEqual(session_time in text, session_time in expected_times)
-                if not expected_times:
-                    self.assertIn('повторная проверка', text)
-                    self.assertEqual(bot.web_all_status_payload(compact=True)['cities'][0]['excursions'], [])
         self.assertEqual(storage.get_statuses(self.db)[KEY], snapshot)
 
 
@@ -599,10 +597,12 @@ class ParsingTests(unittest.TestCase):
     def schedule(self, timestamp, session_time='14:00'):
         return [{'weeks': [{'days': [{'times': [{'dateTS': timestamp, 'time': session_time, 'seats': 3}]}]}]}]
 
-    def test_past_invalid_time_and_dedup(self):
+    def test_source_time_is_preserved_invalid_time_and_dedup(self):
         past = datetime(2020, 1, 1, tzinfo=bot.MOSCOW).timestamp()
         future = datetime(2099, 1, 1, tzinfo=bot.MOSCOW).timestamp()
-        self.assertEqual(bot.parse_schedule(self.schedule(past))[0], 'none')
+        state, slots, _ = bot.parse_schedule(self.schedule(past))
+        self.assertEqual(state, 'available')
+        self.assertEqual(slots, [{'date': '01.01.2020', 'time': '14:00', 'seats': 3}])
         self.assertEqual(bot.parse_schedule(self.schedule(future, '99:99'))[0], 'unknown')
         schedule = self.schedule(future)
         schedule[0]['weeks'][0]['days'][0]['times'] *= 2

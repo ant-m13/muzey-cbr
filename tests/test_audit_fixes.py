@@ -647,7 +647,7 @@ class ApiAuditTests(DatabaseCase):
         self.assertIn('Временно не проводится', send.call_args.args[1])
         self.assertIn('Есть места', send.call_args.args[1])
         self.assertIn(URL + '?b', send.call_args.args[1])
-    def test_single_request_uses_one_clock_and_next_request_expires_slot(self):
+    def test_single_request_uses_one_clock_and_preserves_source_slot(self):
         start = bot.datetime(2099, 1, 1, 14, tzinfo=bot.MOSCOW).timestamp()
         storage.save_statuses(self.db, {KEY: {'state': 'available', 'slots': [SLOT], 'checked_epoch': start - 60}})
         with patch.object(bot.time, 'time', side_effect=[start - 1]) as clock:
@@ -657,14 +657,15 @@ class ApiAuditTests(DatabaseCase):
             after = bot.web_all_status_payload(compact=True)
             self.assertEqual(clock.call_count, 1)
         self.assertEqual(len(before['cities'][0]['excursions']), 2)
-        self.assertFalse(after['cities'][0]['excursions'])
+        self.assertEqual(len(after['cities'][0]['excursions']), 2)
+        self.assertEqual(
+            after['cities'][0]['excursions'][0]['availability']['group']['slots'], [SLOT]
+        )
 
     def test_one_view_per_unique_route_shared_by_rows_and_coverage(self):
         storage.save_statuses(self.db, {KEY: {'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time()}})
-        with patch.object(bot, 'route_status_view', wraps=bot.route_status_view) as view, \
-                patch.object(bot, 'future_slots', wraps=bot.future_slots) as future:
+        with patch.object(bot, 'route_status_view', wraps=bot.route_status_view) as view:
             response = bot.web_all_status_payload(compact=True)
-            self.assertEqual(future.call_count, 1)
             self.assertEqual(sum(call.args[0].get('state') == 'available' for call in view.call_args_list), 1)
         self.assertEqual(response['coverage']['total_routes'], 1)
         self.assertEqual(len(response['cities'][0]['excursions']), 2)
