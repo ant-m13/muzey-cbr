@@ -553,7 +553,10 @@ class MigrationTests(unittest.TestCase):
                     storage.initialize_database(database, root / 'state.json', [], {KEY: {A}})
                 self.assertEqual(storage.get_user_settings(database, 1), ({A}, '7'))
                 with closing(sqlite3.connect(database)) as connection, connection:
-                    self.assertEqual(connection.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0], '4')
+                    self.assertEqual(
+                        connection.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                        storage.SCHEMA_VERSION,
+                    )
                     self.assertEqual(connection.execute('SELECT event_id,state FROM notification_outbox ORDER BY id').fetchall(), [('compatible', 'pending'), ('ambiguous', 'cancelled'), ('false-sent', 'cancelled'), ('delivered', 'sent')])
                 self.assertIsNotNone(storage.claim_notification(database, time.time()))
 

@@ -78,6 +78,9 @@ CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
+TELEGRAM_STATUS_LAYOUT = os.environ.get("TELEGRAM_STATUS_LAYOUT", "table").strip().lower()
+if TELEGRAM_STATUS_LAYOUT not in {"table", "vertical"}:
+    raise ValueError("TELEGRAM_STATUS_LAYOUT должен быть равен table или vertical.")
 TELEGRAM_MAX_DOCUMENT_BYTES = 50_000_000
 
 # Used only to migrate existing Nizhny Novgorod subscription keys.
@@ -993,25 +996,30 @@ def fetch_page(item: tuple[tuple[str, str], str]) -> tuple[tuple[str, str], dict
         return key, result
 
 
-def status_cell(result: dict | None, url: str) -> str:
+def status_cell_parts(result: dict | None, url: str) -> tuple[str, list[str]]:
     if not result:
-        return "⏳ Проверяется"
+        return "⏳ Проверяется", []
     result = route_status_view(result, url)
     if result["stale"]:
-        return "⚠️ Данные устарели — нужна повторная проверка"
+        return "⚠️ Данные устарели — нужна повторная проверка", []
     if result["state"] == "available":
-        slots = "<br>".join(
+        slots = [
             f'<a href="{html.escape(url, quote=True)}">'
             f'{html.escape(weekday_date_label(slot["date"]))} · {html.escape(slot["time"])} · '
             f'{slot["seats"]} {seat_word(slot["seats"])}</a>'
             for slot in result.get("slots", [])
-        )
-        return f"🟢 Есть места<br>{slots}"
+        ]
+        return "🟢 Есть места", slots
     if result["state"] == "none":
-        return "🔴 Мест нет"
+        return "🔴 Мест нет", []
     if result["state"] == "error":
-        return "⚠️ Ошибка проверки"
-    return "❔ Не распознано"
+        return "⚠️ Ошибка проверки", []
+    return "❔ Не распознано", []
+
+
+def status_cell(result: dict | None, url: str) -> str:
+    status, slots = status_cell_parts(result, url)
+    return "<br>".join([status, *slots]) if slots else status
 
 
 def seat_word(count: int) -> str:
@@ -1180,12 +1188,35 @@ def status_checked_label(statuses: dict, subscriptions: set[str] | None) -> str:
     return f"Проверено {coverage['last_successful_at']}"
 
 
-def status_table(
+def ordered_status_entries(
+    subscriptions: set[str] | None,
+    changed_subscriptions: set[str] | None,
+) -> list[dict]:
+    entries = selected_catalog_entries(subscriptions)
+    if not changed_subscriptions:
+        return entries
+    city_order = {}
+    for entry in entries:
+        city_order.setdefault(entry["city_code"], len(city_order))
+    return sorted(
+        entries,
+        key=lambda entry: (
+            city_order[entry["city_code"]],
+            not any(
+                subscription_key(entry["key"], mode) in changed_subscriptions
+                for mode in entry["reservation_urls"]
+            ),
+        ),
+    )
+
+
+def _status_table(
     statuses: dict,
     subscriptions: set[str] | None = None,
     changed_subscriptions: set[str] | None = None,
 ) -> str:
     checked_label = html.escape(status_checked_label(statuses, subscriptions))
+    entries = ordered_status_entries(subscriptions, changed_subscriptions)
     rows = [
         "<h2>Экскурсии</h2>",
         f"<p>{checked_label}</p>",
@@ -1193,7 +1224,7 @@ def status_table(
         "<tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr>",
     ]
     last_city_code = None
-    for entry in selected_catalog_entries(subscriptions):
+    for entry in entries:
         group_key = subscription_key(entry["key"], "group")
         individual_key = subscription_key(entry["key"], "individual")
         show_group = "group" in entry["reservation_urls"] and (
@@ -1216,32 +1247,64 @@ def status_table(
         group_url = entry["reservation_urls"].get("group", "")
         individual_url = entry["reservation_urls"].get("individual", "")
         suspended_status = "Временно не проводится" if entry['city_suspended'] else None
-        group_status = suspended_status or status_cell(
-            statuses.get(site_status_key(group_url, "group")), group_url
-        ) if show_group else (
-            "Без изменений"
-            if changed_subscriptions is not None and subscriptions is not None and group_key in subscriptions
-            else "Не выбрано"
-            if changed_subscriptions is None and subscriptions is not None and group_key not in subscriptions
-            else "—"
-        )
-        individual_status = suspended_status or status_cell(
-            statuses.get(site_status_key(individual_url, "individual")), individual_url
-        ) if show_individual else (
-            "Без изменений"
-            if changed_subscriptions is not None and subscriptions is not None and individual_key in subscriptions
-            else "Не выбрано"
-            if changed_subscriptions is None and subscriptions is not None and individual_key not in subscriptions
-            else "—"
-        )
+        if show_group:
+            group_status, group_slots = (
+                (suspended_status, [])
+                if suspended_status
+                else status_cell_parts(statuses.get(site_status_key(group_url, "group")), group_url)
+            )
+        else:
+            group_slots = []
+            group_status = (
+                "Без изменений"
+                if changed_subscriptions is not None and subscriptions is not None and group_key in subscriptions
+                else "Не выбрано"
+                if changed_subscriptions is None and subscriptions is not None and group_key not in subscriptions
+                else "—"
+            )
+        if show_individual:
+            individual_status, individual_slots = (
+                (suspended_status, [])
+                if suspended_status
+                else status_cell_parts(
+                    statuses.get(site_status_key(individual_url, "individual")), individual_url
+                )
+            )
+        else:
+            individual_slots = []
+            individual_status = (
+                "Без изменений"
+                if changed_subscriptions is not None and subscriptions is not None and individual_key in subscriptions
+                else "Не выбрано"
+                if changed_subscriptions is None and subscriptions is not None and individual_key not in subscriptions
+                else "—"
+            )
         if changed_subscriptions:
             if show_group and group_key in changed_subscriptions:
                 group_status = '<b>Изменилось:</b> ' + group_status
             if show_individual and individual_key in changed_subscriptions:
                 individual_status = '<b>Изменилось:</b> ' + individual_status
-        rows.append(
-            f"<tr><td>{title}</td><td>{group_status}</td><td>{individual_status}</td></tr>"
-        )
+        session_rows = max(1, len(group_slots), len(individual_slots))
+        for session_index in range(session_rows):
+            cells = []
+            if session_index == 0:
+                title_rowspan = f' rowspan="{session_rows}" valign="top"' if session_rows > 1 else ""
+                cells.append(f"<td{title_rowspan}>{title}</td>")
+            for status, slots in ((group_status, group_slots), (individual_status, individual_slots)):
+                if session_index == 0:
+                    content = status
+                    if slots:
+                        content += "<br>" + slots[0]
+                    rowspan = (
+                        f' rowspan="{session_rows}" valign="top"'
+                        if session_rows > 1 and not slots
+                        else ""
+                    )
+                    cells.append(f"<td{rowspan}>{content}</td>")
+                elif slots:
+                    content = slots[session_index] if session_index < len(slots) else "&nbsp;"
+                    cells.append(f"<td>{content}</td>")
+            rows.append("<tr>" + "".join(cells) + "</tr>")
     if subscriptions is not None:
         known_keys = {entry['key'] for entry in selected_catalog_entries(None)}
         suspended: dict[str, set[str]] = {}
@@ -1260,6 +1323,90 @@ def status_table(
                 )
     rows.append("</table>")
     return "\n".join(rows)
+
+
+def status_cards(
+    statuses: dict,
+    subscriptions: set[str] | None = None,
+    changed_subscriptions: set[str] | None = None,
+) -> str:
+    rows = [
+        "<h2>Экскурсии</h2>",
+        f"<p>{html.escape(status_checked_label(statuses, subscriptions))}</p>",
+    ]
+    last_city_code = None
+    for entry in ordered_status_entries(subscriptions, changed_subscriptions):
+        group_key = subscription_key(entry["key"], "group")
+        individual_key = subscription_key(entry["key"], "individual")
+        show_group = "group" in entry["reservation_urls"] and (
+            subscriptions is None or group_key in subscriptions
+        )
+        show_individual = "individual" in entry["reservation_urls"] and (
+            subscriptions is None or individual_key in subscriptions
+        )
+        if not show_group and not show_individual:
+            continue
+        if entry["city_code"] != last_city_code:
+            rows.append(f"<h3>{html.escape(entry['city_name'])}</h3>")
+            last_city_code = entry["city_code"]
+        title = html.escape(entry["name"])
+        if entry["description_url"]:
+            title = f'<a href="{html.escape(entry["description_url"], quote=True)}">{title}</a>'
+        rows.append(f"<p><b>{title}</b></p>")
+        suspended_status = "Временно не проводится" if entry["city_suspended"] else None
+        for mode, label, show, key in (
+            ("group", "👥 Группы", show_group, group_key),
+            ("individual", "🧍 Индивидуально", show_individual, individual_key),
+        ):
+            url = entry["reservation_urls"].get(mode, "")
+            if show:
+                status, slots = (
+                    (suspended_status, [])
+                    if suspended_status
+                    else status_cell_parts(statuses.get(site_status_key(url, mode)), url)
+                )
+            else:
+                slots = []
+                status = (
+                    "Без изменений"
+                    if changed_subscriptions is not None and subscriptions is not None and key in subscriptions
+                    else "Не выбрано"
+                    if changed_subscriptions is None and subscriptions is not None and key not in subscriptions
+                    else "—"
+                )
+            changed_label = "<b>Изменилось:</b> " if show and changed_subscriptions and key in changed_subscriptions else ""
+            rows.append(f"<p>{changed_label}{label}: {status}</p>")
+            rows.extend(f"<p>• {slot}</p>" for slot in slots)
+        rows.append("<hr/>")
+    if subscriptions is not None:
+        known_keys = {entry["key"] for entry in selected_catalog_entries(None)}
+        suspended: dict[str, set[str]] = {}
+        for selection in subscriptions:
+            excursion_key, separator, mode = selection.rpartition("|")
+            if separator and mode in ("group", "individual") and excursion_key not in known_keys:
+                suspended.setdefault(excursion_key, set()).add(mode)
+        if suspended:
+            rows.append("<h3>Приостановленные подписки</h3>")
+            for excursion_key, modes in sorted(suspended.items()):
+                group_status = "Подписка приостановлена" if "group" in modes else "—"
+                individual_status = "Подписка приостановлена" if "individual" in modes else "—"
+                rows.append(
+                    f"<p><b>{html.escape(excursion_key)}</b><br>"
+                    f"👥 Группы: {group_status}<br>🧍 Индивидуально: {individual_status}</p>"
+                )
+    return "\n".join(rows)
+
+
+def status_table(
+    statuses: dict,
+    subscriptions: set[str] | None = None,
+    changed_subscriptions: set[str] | None = None,
+    layout: str | None = None,
+) -> str:
+    selected_layout = layout or TELEGRAM_STATUS_LAYOUT
+    if selected_layout == "vertical":
+        return status_cards(statuses, subscriptions, changed_subscriptions)
+    return _status_table(statuses, subscriptions, changed_subscriptions)
 
 
 class RouteViews(dict):
@@ -1460,6 +1607,8 @@ def miniapp_catalog_payload(chat_id: str, all_subscriptions: set[str] | None = N
         "excursions": excursions,
         "subscriptions": sorted(subscriptions),
         "settings_version": settings_version,
+        "status_layout": storage.get_user_status_layout(DATABASE_FILE, chat_id),
+        "default_status_layout": TELEGRAM_STATUS_LAYOUT,
     }
 
 
@@ -1492,7 +1641,12 @@ def process_miniapp_request(request_data: dict) -> dict:
     version = request_data.get("settings_version")
     if not isinstance(version, str) or not version:
         raise ValueError("Не указана версия настроек. Перечитайте данные.")
-    saved, updated_version = storage.save_user_settings(DATABASE_FILE, chat_id, selected, version)
+    status_layout = request_data.get("status_layout", storage.get_user_status_layout(DATABASE_FILE, chat_id))
+    if not isinstance(status_layout, str) or status_layout not in ("", "table", "vertical"):
+        raise ValueError("Некорректный формат сообщений бота.")
+    saved, updated_version = storage.save_user_settings(
+        DATABASE_FILE, chat_id, selected, version, status_layout
+    )
     return {"ok": True, **miniapp_catalog_payload(chat_id, saved, updated_version)}
 
 
@@ -2193,7 +2347,8 @@ def deliver_one_notification() -> bool:
                 set_storage_health(component='outbox')
                 return True
             delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
-            message['message'] = status_table(delivery_statuses, selected, changed)
+            layout = storage.get_user_status_layout(DATABASE_FILE, notification['chat_id']) or TELEGRAM_STATUS_LAYOUT
+            message['message'] = status_table(delivery_statuses, selected, changed, layout)
         if message['method'] == 'sendMessage':
             send_message(message['chat_id'], message['message'])
         else:
@@ -2382,9 +2537,10 @@ def handle_update(state: dict, update: dict) -> None:
         statuses = storage.get_statuses(DATABASE_FILE)
         selected = storage.get_subscriptions(DATABASE_FILE, chat_key)
         if selected:
+            layout = storage.get_user_status_layout(DATABASE_FILE, chat_key) or TELEGRAM_STATUS_LAYOUT
             send_rich_message(
                 chat_id,
-                status_table(statuses, selected),
+                status_table(statuses, selected, layout=layout),
             )
         else:
             send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")

@@ -79,6 +79,8 @@
     .intro { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
     .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
     .summary span { border: 1px solid var(--line); border-radius: 999px; padding: 7px 10px; background: var(--paper); color: var(--green); font-size: 12px; font-weight: 700; }
+    .layout-setting { margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; background: var(--paper); }
+    .layout-setting .meta { margin: 6px 0 0; }
     .controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 11px; margin: 15px 0 12px; }
     .field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
     select, input[type="search"] { width: 100%; min-width: 0; height: 43px; border: 1px solid var(--line); border-radius: 11px; padding: 0 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; }
@@ -124,6 +126,16 @@
     <h1>Настройки уведомлений</h1>
     <p class="intro">Выберите город, экскурсии и тип записи. Можно настроить несколько городов.</p>
     <div class="summary" id="summary" hidden></div>
+    <div class="layout-setting" id="layout-setting" hidden>
+      <label class="field" for="status-layout">Формат статуса и уведомлений
+        <select id="status-layout">
+          <option value="">По умолчанию (.env)</option>
+          <option value="table">Таблица с сеансами по строкам</option>
+          <option value="vertical">Вертикальные блоки</option>
+        </select>
+      </label>
+      <p class="meta" id="layout-default"></p>
+    </div>
     <div class="controls" id="controls" hidden>
       <label class="field" for="city-select">Город
         <select id="city-select"></select>
@@ -166,6 +178,9 @@
     const summary = document.getElementById("summary");
     const controls = document.getElementById("controls");
     const presets = document.getElementById("presets");
+    const layoutSetting = document.getElementById("layout-setting");
+    const statusLayoutSelect = document.getElementById("status-layout");
+    const layoutDefault = document.getElementById("layout-default");
     const content = document.getElementById("content");
     const statusLine = document.getElementById("status");
     const savebar = document.getElementById("savebar");
@@ -178,10 +193,14 @@
     let loaded = false;
     let saving = false;
     let originalSelected = new Set();
+    let statusLayout = "";
+    let originalStatusLayout = "";
     let settingsVersion = "";
     let requestController = null;
     let conflictDraft = null;
     let conflictBase = null;
+    let conflictLayoutDraft = null;
+    let conflictBaseLayout = null;
     let saveFeedbackTimer = 0;
 
     telegram?.ready();
@@ -197,6 +216,14 @@
 
     function sameSet(left, right) {
       return left.size === right.size && [...left].every((value) => right.has(value));
+    }
+
+    function hasUnsavedChanges() {
+      return !sameSet(selected, originalSelected) || statusLayout !== originalStatusLayout;
+    }
+
+    function layoutName(layout) {
+      return layout === "vertical" ? "вертикальные блоки" : "таблица";
     }
 
     function clearSaveFeedback() {
@@ -363,23 +390,32 @@
       statusLine.textContent = "";
       try {
         const submitted = new Set(selected);
+        const submittedLayout = statusLayout;
         const result = await requestApi("save", {
           subscriptions: [...submitted],
+          status_layout: submittedLayout,
           settings_version: settingsVersion,
         });
         const saved = new Set(result.subscriptions);
+        const savedLayout = result.status_layout || "";
+        const draftMatchesSubmission = sameSet(selected, submitted) && statusLayout === submittedLayout;
         settingsVersion = result.settings_version;
         excursions = result.excursions;
         originalSelected = new Set(saved);
-        statusLine.textContent = sameSet(selected, submitted)
+        originalStatusLayout = savedLayout;
+        statusLine.textContent = draftMatchesSubmission
           ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
           : "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз.";
-        showSaveFeedback(sameSet(selected, submitted)
+        showSaveFeedback(draftMatchesSubmission
           ? "Настройки сохранены"
           : "Настройки сохранены. Остались несохранённые изменения.");
         if (sameSet(selected, submitted)) {
           selected = saved;
         }
+        if (statusLayout === submittedLayout) {
+          statusLayout = savedLayout;
+        }
+        statusLayoutSelect.value = statusLayout;
         statusLine.classList.remove("error");
         render();
         updateClosingConfirmation();
@@ -390,6 +426,8 @@
         if (error.status === 409) {
           conflictDraft = new Set(selected);
           conflictBase = new Set(originalSelected);
+          conflictLayoutDraft = statusLayout;
+          conflictBaseLayout = originalStatusLayout;
           saveButton.disabled = true;
           telegram?.MainButton?.disable();
           statusLine.textContent += " Нажмите «Перечитать настройки»: ваш черновик будет сохранён и совмещён с новыми настройками.";
@@ -416,24 +454,34 @@
       try {
         const result = await requestApi("load");
         const draft = conflictDraft !== null ? new Set(selected) : null;
+        const draftLayout = conflictLayoutDraft;
+        const baseLayout = conflictBaseLayout;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
         originalSelected = new Set(result.subscriptions);
         selected = new Set(originalSelected);
+        statusLayout = result.status_layout || "";
+        originalStatusLayout = statusLayout;
+        layoutDefault.textContent = `По умолчанию в боте: ${layoutName(result.default_status_layout || "table")}.`;
+        layoutSetting.hidden = false;
         if (conflictDraft !== null) {
           for (const key of conflictBase) if (!draft.has(key)) selected.delete(key);
           const allowed = new Set(excursions.flatMap((item) => item.modes.map((mode) => keyFor(item, mode))));
           for (const key of draft) {
             if (!conflictBase.has(key) && (allowed.has(key) || originalSelected.has(key))) selected.add(key);
           }
+          if (draftLayout !== baseLayout) statusLayout = draftLayout;
           conflictDraft = null;
           conflictBase = null;
+          conflictLayoutDraft = null;
+          conflictBaseLayout = null;
           statusLine.textContent = "Данные перечитаны. Ваши правки сохранены в черновике; проверьте результат перед сохранением.";
           statusLine.classList.remove("error");
           saveButton.disabled = false;
           telegram?.MainButton?.enable();
         }
+        statusLayoutSelect.value = statusLayout;
         citySelect.replaceChildren(...cities.map((city) => {
           const option = document.createElement("option");
           option.value = city.code;
@@ -502,16 +550,23 @@
       clearSaveFeedback();
       render();
     });
+    statusLayoutSelect.addEventListener("change", () => {
+      statusLayout = statusLayoutSelect.value;
+      statusLine.textContent = "Есть несохранённые изменения.";
+      statusLine.classList.remove("error");
+      clearSaveFeedback();
+      updateClosingConfirmation();
+    });
     saveButton.addEventListener("click", save);
     telegram?.MainButton?.onClick(save);
     retryLoadButton.addEventListener("click", load);
     function updateClosingConfirmation() {
       if (!telegram || !loaded) return;
-      if (sameSet(selected, originalSelected)) telegram.disableClosingConfirmation?.();
+      if (!hasUnsavedChanges()) telegram.disableClosingConfirmation?.();
       else telegram.enableClosingConfirmation?.();
     }
     window.addEventListener("beforeunload", (event) => {
-      if (loaded && !sameSet(selected, originalSelected)) event.preventDefault();
+      if (loaded && hasUnsavedChanges()) event.preventDefault();
     });
     content.addEventListener("click", updateClosingConfirmation);
     presets.addEventListener("click", updateClosingConfirmation);

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 AVAILABILITY_TTL = 30 * 60
 INCIDENT_TTL = 6 * 60 * 60
 
@@ -213,6 +213,8 @@ def _migrate(connection: sqlite3.Connection, version: int) -> None:
             PRIMARY KEY(notification_id, excursion_key, mode))""")
         connection.execute("CREATE TABLE chat_cooldowns (chat_id TEXT PRIMARY KEY, until_epoch REAL NOT NULL)")
         connection.execute("CREATE UNIQUE INDEX statuses_by_status_key ON statuses(excursion_key || '|' || mode)")
+    elif version == 5:
+        _add_column(connection, "users", "status_layout", "TEXT NOT NULL DEFAULT ''")
 
 
 def _recover_legacy_notifications(connection: sqlite3.Connection, routes: dict[str, set[str]]) -> None:
@@ -371,6 +373,14 @@ def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str]
     return {f"{item['excursion_key']}|{item['mode']}" for item in selections}, version
 
 
+def get_user_status_layout(database_path: Path, chat_id: str | int) -> str:
+    with _connection(database_path) as connection:
+        row = connection.execute(
+            "SELECT status_layout FROM users WHERE chat_id = ?", (str(chat_id),)
+        ).fetchone()
+    return str(row["status_layout"]) if row else ""
+
+
 def get_subscribers_for_keys(database_path: Path, selections: set[str]) -> dict[str, list[str]]:
     parsed = []
     for selection in selections:
@@ -497,6 +507,7 @@ def set_subscriptions(
     selections: set[str],
     expected_updated_at: str | None = None,
     return_revision: bool = False,
+    status_layout: str | None = None,
 ) -> set[str] | tuple[set[str], str]:
     chat_key = str(chat_id)
     now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
@@ -506,6 +517,8 @@ def set_subscriptions(
         if not separator or not excursion_key or mode not in ("group", "individual"):
             raise ValueError(f"Invalid subscription key: {selection}")
         parsed.add((excursion_key, mode))
+    if status_layout is not None and status_layout not in ("", "table", "vertical"):
+        raise ValueError(f"Invalid status layout: {status_layout}")
 
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
@@ -513,9 +526,10 @@ def set_subscriptions(
             (chat_key, now, now),
         )
         current = connection.execute(
-            "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
-        ).fetchone()["settings_revision"]
-        if expected_updated_at is not None and str(current) != expected_updated_at:
+            "SELECT settings_revision, status_layout FROM users WHERE chat_id = ?", (chat_key,)
+        ).fetchone()
+        current_revision = current["settings_revision"]
+        if expected_updated_at is not None and str(current_revision) != expected_updated_at:
             raise SettingsConflictError("Настройки уже изменились в другом окне.")
         current_selections = {
             (row["excursion_key"], row["mode"])
@@ -523,18 +537,27 @@ def set_subscriptions(
                 "SELECT excursion_key, mode FROM subscriptions WHERE chat_id = ?", (chat_key,)
             )
         }
-        if current_selections == parsed:
+        layout_changed = status_layout is not None and current["status_layout"] != status_layout
+        if current_selections == parsed and not layout_changed:
             saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
-            return (saved, str(current)) if return_revision else saved
-        connection.execute(
-            "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1 WHERE chat_id = ?",
-            (now, chat_key),
-        )
-        connection.execute("DELETE FROM subscriptions WHERE chat_id = ?", (chat_key,))
-        connection.executemany(
-            "INSERT INTO subscriptions(chat_id, excursion_key, mode, created_at) VALUES (?, ?, ?, ?)",
-            [(chat_key, excursion_key, mode, now) for excursion_key, mode in sorted(parsed)],
-        )
+            return (saved, str(current_revision)) if return_revision else saved
+        if status_layout is None:
+            connection.execute(
+                "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1 WHERE chat_id = ?",
+                (now, chat_key),
+            )
+        else:
+            connection.execute(
+                "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1, status_layout = ? "
+                "WHERE chat_id = ?",
+                (now, status_layout, chat_key),
+            )
+        if current_selections != parsed:
+            connection.execute("DELETE FROM subscriptions WHERE chat_id = ?", (chat_key,))
+            connection.executemany(
+                "INSERT INTO subscriptions(chat_id, excursion_key, mode, created_at) VALUES (?, ?, ?, ?)",
+                [(chat_key, excursion_key, mode, now) for excursion_key, mode in sorted(parsed)],
+            )
         revision = str(connection.execute(
             "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
         ).fetchone()["settings_revision"])
@@ -547,8 +570,16 @@ def save_user_settings(
     chat_id: str | int,
     selections: set[str],
     expected_revision: str,
+    status_layout: str | None = None,
 ) -> tuple[set[str], str]:
-    result = set_subscriptions(database_path, chat_id, selections, expected_revision, True)
+    result = set_subscriptions(
+        database_path,
+        chat_id,
+        selections,
+        expected_revision,
+        True,
+        status_layout,
+    )
     return result
 
 
@@ -909,7 +940,9 @@ def _validate_restore_source(path: Path) -> None:
         backup_database(path, probe)
         initialize_database(probe, probe.with_suffix('.absent-json'), [])
         with _connection(probe) as connection:
-            connection.execute('SELECT settings_revision, monitoring_error_notifications FROM users LIMIT 0')
+            connection.execute(
+                'SELECT settings_revision, monitoring_error_notifications, status_layout FROM users LIMIT 0'
+            )
             connection.execute('SELECT kind, version, expires_at, finished_at FROM notification_outbox LIMIT 0')
             connection.execute('SELECT notification_id, excursion_key, mode FROM notification_subscriptions LIMIT 0')
             connection.execute('SELECT update_id, processed_at FROM processed_updates LIMIT 0')
