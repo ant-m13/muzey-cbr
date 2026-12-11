@@ -611,7 +611,7 @@ def subscription_keyboard(subscriptions: set[str], monitoring_errors_enabled: bo
         "callback_data": "monitoring-errors:" + ("off" if monitoring_errors_enabled else "on"),
     }])
     if subscriptions:
-        rows.append([{"text": "Выключить все уведомления", "callback_data": "p:none"}])
+        rows.append([{"text": "Отписаться от всех экскурсий", "callback_data": "p:none"}])
     rows.append([{"text": "Готово", "callback_data": "close"}])
     return {"inline_keyboard": rows}
 
