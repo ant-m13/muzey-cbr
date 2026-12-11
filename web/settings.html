@@ -101,6 +101,9 @@
     .empty, .error { border-radius: 12px; padding: 13px; background: var(--notice-bg); color: var(--notice-text); font-size: 13px; line-height: 1.45; }
     .error { background: var(--error-bg); color: var(--danger); }
     .status { min-height: 20px; margin: 10px 2px 0; color: var(--muted); font-size: 12px; }
+    .save-feedback { position: fixed; z-index: 4; left: 50%; bottom: calc(70px + env(safe-area-inset-bottom)); width: min(100% - 28px, 430px); transform: translateX(-50%); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--green-soft); color: var(--green); box-shadow: 0 6px 24px #202b2720; font-size: 13px; font-weight: 700; line-height: 1.35; text-align: center; }
+    .save-feedback.error { background: var(--error-bg); color: var(--danger); }
+    .save-feedback[hidden] { display: none; }
     .savebar { position: fixed; z-index: 3; right: 0; bottom: 0; left: 0; padding: 11px max(14px, calc((100vw - 732px) / 2)) calc(11px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--tg-theme-bg-color, var(--canvas)) 92%, transparent); backdrop-filter: blur(12px); }
     .save { display: block; width: 100%; min-height: 46px; border: 0; border-radius: 12px; background: var(--button-bg); color: var(--button-text); font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; }
     .save:disabled { opacity: .55; cursor: wait; }
@@ -142,6 +145,7 @@
   <div class="savebar" id="savebar" hidden>
     <button class="save" id="save-button" type="button">Сохранить настройки</button>
   </div>
+  <div id="save-feedback" class="save-feedback" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <script>
     const telegram = window.Telegram?.WebApp;
     const initData = telegram?.initData || "";
@@ -166,6 +170,7 @@
     const statusLine = document.getElementById("status");
     const savebar = document.getElementById("savebar");
     const saveButton = document.getElementById("save-button");
+    const saveFeedback = document.getElementById("save-feedback");
     const retryLoadButton = document.getElementById("retry-load");
     let cities = [];
     let excursions = [];
@@ -177,6 +182,7 @@
     let requestController = null;
     let conflictDraft = null;
     let conflictBase = null;
+    let saveFeedbackTimer = 0;
 
     telegram?.ready();
     telegram?.expand();
@@ -191,6 +197,22 @@
 
     function sameSet(left, right) {
       return left.size === right.size && [...left].every((value) => right.has(value));
+    }
+
+    function clearSaveFeedback() {
+      window.clearTimeout(saveFeedbackTimer);
+      saveFeedback.hidden = true;
+      saveFeedback.textContent = "";
+      saveFeedback.classList.remove("error");
+    }
+
+    function showSaveFeedback(message, isError = false) {
+      window.clearTimeout(saveFeedbackTimer);
+      saveFeedback.textContent = message;
+      saveFeedback.classList.remove("error");
+      if (isError) saveFeedback.classList.add("error");
+      saveFeedback.hidden = false;
+      saveFeedbackTimer = window.setTimeout(clearSaveFeedback, isError ? 8000 : 4500);
     }
 
     function countLabel(count, one, few, many) {
@@ -335,7 +357,9 @@
       statusLine.classList.remove("error");
       saveButton.disabled = true;
       saveButton.textContent = "Сохраняю…";
+      telegram?.MainButton?.setText("Сохраняю…");
       telegram?.MainButton?.disable();
+      clearSaveFeedback();
       statusLine.textContent = "";
       try {
         const submitted = new Set(selected);
@@ -350,6 +374,9 @@
         statusLine.textContent = sameSet(selected, submitted)
           ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
           : "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз.";
+        showSaveFeedback(sameSet(selected, submitted)
+          ? "Настройки сохранены"
+          : "Настройки сохранены. Остались несохранённые изменения.");
         if (sameSet(selected, submitted)) {
           selected = saved;
         }
@@ -369,10 +396,12 @@
           retryLoadButton.textContent = "Перечитать настройки";
           retryLoadButton.hidden = false;
         }
+        showSaveFeedback(statusLine.textContent, true);
       } finally {
         saving = false;
         saveButton.disabled = conflictDraft !== null;
         saveButton.textContent = "Сохранить настройки";
+        telegram?.MainButton?.setText("Сохранить настройки");
         if (conflictDraft === null) telegram?.MainButton?.enable();
       }
     }
@@ -452,6 +481,7 @@
       else selected.add(button.dataset.key);
       statusLine.textContent = "Есть несохранённые изменения.";
       statusLine.classList.remove("error");
+      clearSaveFeedback();
       render();
       telegram?.HapticFeedback?.selectionChanged();
     });
@@ -469,6 +499,7 @@
       }
       statusLine.textContent = "Есть несохранённые изменения.";
       statusLine.classList.remove("error");
+      clearSaveFeedback();
       render();
     });
     saveButton.addEventListener("click", save);
