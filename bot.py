@@ -547,7 +547,6 @@ def settings_web_url() -> str:
 def configure_bot_commands() -> None:
     commands = [
         {"command": "start", "description": "Открыть настройки уведомлений"},
-        {"command": "myid", "description": "Показать мой Telegram ID"},
         {"command": "settings", "description": "Настроить уведомления"},
         {"command": "status", "description": "Показать доступность и время проверки"},
         {"command": "stop", "description": "Выключить уведомления"},
@@ -2366,9 +2365,6 @@ def handle_update(state: dict, update: dict) -> None:
     command = text[0].lower()
     if message["chat"].get("type") != "private":
         send_message(chat_id, "Настраивать уведомления можно в личном чате с ботом.")
-    elif command == "/myid":
-        user_id = message.get("from", {}).get("id", "не удалось определить")
-        send_message(chat_id, f"Ваш Telegram ID: {user_id}")
     elif command == "/start":
         storage.ensure_user(DATABASE_FILE, chat_key)
         subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
