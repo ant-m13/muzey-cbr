@@ -582,7 +582,11 @@ def configure_bot_commands() -> None:
         {"command": "delete_me", "description": "Удалить мои данные бота"},
     ]
     telegram("setMyCommands", {"commands": commands})
-    admin_commands = commands + [{"command": "admin", "description": "Статистика бота"}]
+    admin_commands = commands + [
+        {"command": "admin", "description": "Статистика бота"},
+        {"command": "admin_all_on", "description": "Уведомления по всем экскурсиям"},
+        {"command": "admin_all_off", "description": "Отключить общие уведомления"},
+    ]
     for admin_id in sorted(ADMIN_IDS):
         try:
             chat_id = int(admin_id)
@@ -661,9 +665,10 @@ def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
     )
 
 
-def admin_panel_text() -> str:
+def admin_panel_text(chat_id: str | int) -> str:
     stats = storage.get_subscription_statistics(DATABASE_FILE)
     scheduler = scheduler_snapshot()
+    admin_all_notifications = storage.get_admin_all_notifications(DATABASE_FILE, chat_id)
     heartbeat_age = (
         max(0, int(time.time() - scheduler["heartbeat_epoch"]))
         if scheduler["heartbeat_epoch"]
@@ -678,6 +683,9 @@ def admin_panel_text() -> str:
         "<b>Статистика подписок</b>",
         f"👤 Активных пользователей: <b>{stats['active_users']}</b>",
         f"🔔 Выбранных подписок: <b>{stats['subscription_count']}</b>",
+        "Изменения доступности по всем экскурсиям: <b>"
+        f"{'включены' if admin_all_notifications else 'выключены'}</b>",
+        "Приходят только уведомления об изменениях; новые экскурсии каталога включаются автоматически.",
         "<b>Планировщик проверок</b>",
         f"Состояние: <b>{html.escape(scheduler['state'])}</b> · heartbeat: "
         f"<b>{heartbeat_age if heartbeat_age is not None else 'нет'}</b> с назад",
@@ -714,9 +722,15 @@ def admin_panel_text() -> str:
     return "\n\n".join(sections)
 
 
-def admin_panel_keyboard() -> dict:
+def admin_panel_keyboard(chat_id: str | int) -> dict:
+    admin_all_notifications = storage.get_admin_all_notifications(DATABASE_FILE, chat_id)
     return {
         "inline_keyboard": [
+            [{
+                "text": "Выключить уведомления по всем экскурсиям"
+                if admin_all_notifications else "Подписаться на все экскурсии",
+                "callback_data": "admin:all_off" if admin_all_notifications else "admin:all_on",
+            }],
             [{"text": "Обновить статистику", "callback_data": "admin:refresh"}],
             [{"text": "Скачать резервную копию", "callback_data": "admin:backup"}],
         ],
@@ -726,9 +740,9 @@ def admin_panel_keyboard() -> dict:
 def show_admin_panel(chat_id: int) -> None:
     send_message(
         chat_id,
-        admin_panel_text(),
+        admin_panel_text(chat_id),
         parse_mode="HTML",
-        reply_markup=admin_panel_keyboard(),
+        reply_markup=admin_panel_keyboard(chat_id),
     )
 
 
@@ -804,7 +818,7 @@ def handle_callback(state: dict, callback: dict) -> None:
         return
 
     data = callback.get("data", "")
-    if data in ("admin:refresh", "admin:backup"):
+    if data in ("admin:refresh", "admin:backup", "admin:all_on", "admin:all_off"):
         requester_id = str(callback.get("from", {}).get("id", ""))
         if requester_id not in ADMIN_IDS or chat_id != requester_id:
             telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Нет доступа."})
@@ -824,13 +838,21 @@ def handle_callback(state: dict, callback: dict) -> None:
                 "text": "Создаю копию, отправлю её сюда." if started else "Резервная копия уже создаётся.",
             })
             return
-        telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
+        if data in ("admin:all_on", "admin:all_off"):
+            enabled = data == "admin:all_on"
+            storage.set_admin_all_notifications(DATABASE_FILE, chat_id, enabled)
+            telegram("answerCallbackQuery", {
+                "callback_query_id": callback["id"],
+                "text": "Общие уведомления включены." if enabled else "Общие уведомления выключены.",
+            })
+        else:
+            telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
         telegram("editMessageText", {
             "chat_id": chat_id,
             "message_id": message["message_id"],
-            "text": admin_panel_text(),
+            "text": admin_panel_text(chat_id),
             "parse_mode": "HTML",
-            "reply_markup": admin_panel_keyboard(),
+            "reply_markup": admin_panel_keyboard(chat_id),
         })
         return
 
@@ -873,6 +895,8 @@ def handle_callback(state: dict, callback: dict) -> None:
     subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_id)
     if data == "p:none":
         subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, set())
+        if chat_id in ADMIN_IDS:
+            storage.set_admin_all_notifications(DATABASE_FILE, chat_id, False)
     else:
         telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Неизвестная команда."})
         return
@@ -2169,6 +2193,7 @@ def _check_site_route(
 
         error_event_id = None
         admin_messages = {}
+        admin_availability_messages = {}
         if (
             not is_success
             and consecutive_errors >= MONITORING_ERROR_NOTIFICATION_THRESHOLD
@@ -2189,6 +2214,14 @@ def _check_site_route(
                     "message": error_message,
                 }
                 for admin_id in ADMIN_IDS
+            }
+        if event_id:
+            admin_availability_messages = {
+                admin_id: {
+                    "method": "sendRichMessage",
+                    "chat_id": admin_id,
+                }
+                for admin_id in storage.get_admin_all_notification_chat_ids(DATABASE_FILE, ADMIN_IDS)
             }
 
         with STATUS_LOCK:
@@ -2219,6 +2252,7 @@ def _check_site_route(
                     error_event_id,
                     create_error_message,
                     admin_messages,
+                    admin_availability_messages,
                 )
             except Exception as error:
                 set_storage_health(error, route['status_key'])
@@ -2348,7 +2382,7 @@ def deliver_one_notification() -> bool:
         return False
     try:
         message = dict(notification['payload'])
-        if notification['kind'] == 'availability':
+        if notification['kind'] in ('availability', 'admin_availability'):
             statuses = storage.get_statuses(DATABASE_FILE)
             result = statuses.get(notification['status_key'], {})
             if str(result.get('availability_version', 'legacy')) != str(notification['version']):
@@ -2366,12 +2400,37 @@ def deliver_one_notification() -> bool:
                 )
                 set_storage_health(component='outbox')
                 return True
-            selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
-            changed = route.get('subscription_keys', set()) & selected
-            if not changed:
-                storage.cancel_notification(DATABASE_FILE, notification['id'], 'Подписка отключена.')
-                set_storage_health(component='outbox')
-                return True
+            if notification['kind'] == 'admin_availability':
+                route_keys = set(route.get('subscription_keys', set()))
+                if storage.get_admin_all_notifications(DATABASE_FILE, notification['chat_id']):
+                    selected = route_keys
+                    changed = route_keys
+                else:
+                    selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
+                    changed = route_keys & selected
+                if not selected or not changed:
+                    storage.cancel_notification(
+                        DATABASE_FILE,
+                        notification['id'],
+                        'Подписка отключена или маршрут отсутствует в каталоге.',
+                    )
+                    set_storage_health(component='outbox')
+                    return True
+            else:
+                selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
+                changed = route.get('subscription_keys', set()) & selected
+                if not changed:
+                    storage.cancel_notification(DATABASE_FILE, notification['id'], 'Подписка отключена.')
+                    set_storage_health(component='outbox')
+                    return True
+                if (
+                    notification['chat_id'] in ADMIN_IDS
+                    and storage.get_admin_all_notifications(DATABASE_FILE, notification['chat_id'])
+                ):
+                    all_route_keys = set(route.get('subscription_keys', set()))
+                    if all_route_keys:
+                        selected = all_route_keys
+                        changed = all_route_keys
             delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
             layout = storage.get_user_status_layout(DATABASE_FILE, notification['chat_id']) or TELEGRAM_STATUS_LAYOUT
             message['message'] = status_table(delivery_statuses, selected, changed, layout)
@@ -2479,6 +2538,12 @@ def site_availability_loop(state: dict) -> None:
         update_scheduler(heartbeat_epoch=time.time())
         watch_time = is_watch_time(datetime.now(MOSCOW))
         selected_keys = storage.get_all_subscription_keys(DATABASE_FILE) if watch_time else set()
+        if watch_time and storage.get_admin_all_notification_chat_ids(DATABASE_FILE, ADMIN_IDS):
+            selected_keys.update(
+                selection
+                for route in routes
+                for selection in route['subscription_keys']
+            )
         if SITE_CHECK_REQUESTED.is_set():
             SITE_CHECK_REQUESTED.clear()
             _schedule_site_routes(routes, state, 0, configured_site_interval(), -1)
@@ -2569,7 +2634,17 @@ def handle_update(state: dict, update: dict) -> None:
                 status_table(statuses, selected, layout=layout),
             )
         else:
-            send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
+            admin_all_notifications = (
+                chat_key in ADMIN_IDS
+                and storage.get_admin_all_notifications(DATABASE_FILE, chat_key)
+            )
+            send_message(
+                chat_id,
+                "Личные уведомления выключены. Административные уведомления об изменениях "
+                "по всем экскурсиям включены. Настройка: /admin"
+                if admin_all_notifications
+                else "Уведомления сейчас выключены. Настроить: /settings",
+            )
     elif command == "/privacy":
         send_message(chat_id, privacy_message())
     elif command == "/delete_me":
@@ -2580,13 +2655,30 @@ def handle_update(state: dict, update: dict) -> None:
             "Ранее отправленные или находившиеся в отправке сообщения и архивные копии не удаляются. "
             "Чтобы настроить уведомления заново, отправьте /start.",
         )
-    elif command == "/admin":
-        if str(message.get("from", {}).get("id", "")) in ADMIN_IDS:
-            show_admin_panel(chat_id)
+    elif command in ("/admin", "/admin_all_on", "/admin_all_off"):
+        requester_id = str(message.get("from", {}).get("id", ""))
+        if requester_id in ADMIN_IDS and chat_key == requester_id:
+            if command == "/admin":
+                show_admin_panel(chat_id)
+            else:
+                enabled = command == "/admin_all_on"
+                storage.set_admin_all_notifications(DATABASE_FILE, chat_key, enabled)
+                send_message(
+                    chat_id,
+                    "Будут приходить уведомления об изменениях доступности по всем экскурсиям. "
+                    "Текущие статусы сразу не отправляются."
+                    if enabled
+                    else "Общие уведомления об изменениях доступности выключены. "
+                    "Ваши личные подписки не изменялись.",
+                )
+        elif requester_id in ADMIN_IDS:
+            send_message(chat_id, "Команда администратора доступна только в личном чате с ботом.")
         else:
             send_message(chat_id, "Команда доступна только администратору бота.")
     elif command in ("/stop", "/unsubscribe"):
         storage.set_subscriptions(DATABASE_FILE, chat_key, set())
+        if chat_key in ADMIN_IDS:
+            storage.set_admin_all_notifications(DATABASE_FILE, chat_key, False)
         show_subscription_panel(chat_id, set())
 
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 AVAILABILITY_TTL = 30 * 60
 INCIDENT_TTL = 6 * 60 * 60
 
@@ -215,6 +215,14 @@ def _migrate(connection: sqlite3.Connection, version: int) -> None:
         connection.execute("CREATE UNIQUE INDEX statuses_by_status_key ON statuses(excursion_key || '|' || mode)")
     elif version == 5:
         _add_column(connection, "users", "status_layout", "TEXT NOT NULL DEFAULT ''")
+    elif version == 6:
+        connection.execute(
+            """CREATE TABLE admin_notification_preferences (
+                chat_id TEXT PRIMARY KEY,
+                all_excursions INTEGER NOT NULL CHECK (all_excursions IN (0, 1)),
+                updated_at TEXT NOT NULL
+            )"""
+        )
 
 
 def _recover_legacy_notifications(connection: sqlite3.Connection, routes: dict[str, set[str]]) -> None:
@@ -472,8 +480,56 @@ def delete_user_data(database_path: Path, chat_id: str | int) -> bool:
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute("DELETE FROM notification_outbox WHERE chat_id = ?", (chat_key,))
         connection.execute("DELETE FROM chat_cooldowns WHERE chat_id = ?", (chat_key,))
+        connection.execute("DELETE FROM admin_notification_preferences WHERE chat_id = ?", (chat_key,))
         deleted = connection.execute("DELETE FROM users WHERE chat_id = ?", (chat_key,)).rowcount
     return deleted > 0
+
+
+def get_admin_all_notifications(database_path: Path, chat_id: str | int) -> bool:
+    with _connection(database_path) as connection:
+        row = connection.execute(
+            "SELECT all_excursions FROM admin_notification_preferences WHERE chat_id = ?",
+            (str(chat_id),),
+        ).fetchone()
+    return bool(row["all_excursions"]) if row else False
+
+
+def set_admin_all_notifications(database_path: Path, chat_id: str | int, enabled: bool) -> bool:
+    chat_key = str(chat_id)
+    if enabled:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with _connection(database_path) as connection, _transaction(connection):
+            connection.execute(
+                """INSERT INTO admin_notification_preferences(chat_id, all_excursions, updated_at)
+                VALUES (?, 1, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET all_excursions = 1, updated_at = excluded.updated_at""",
+                (chat_key, now),
+            )
+    else:
+        with _connection(database_path) as connection, _transaction(connection):
+            connection.execute(
+                "DELETE FROM admin_notification_preferences WHERE chat_id = ?",
+                (chat_key,),
+            )
+    return enabled
+
+
+def get_admin_all_notification_chat_ids(database_path: Path, admin_ids: set[str]) -> set[str]:
+    if not admin_ids:
+        return set()
+    enabled_ids = set()
+    admin_id_list = sorted(admin_ids)
+    with _connection(database_path) as connection:
+        for offset in range(0, len(admin_ids), 500):
+            chunk = admin_id_list[offset:offset + 500]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = connection.execute(
+                f"""SELECT chat_id FROM admin_notification_preferences
+                WHERE all_excursions = 1 AND chat_id IN ({placeholders})""",
+                chunk,
+            ).fetchall()
+            enabled_ids.update(row["chat_id"] for row in rows)
+    return enabled_ids
 
 
 def get_monitoring_error_notifications(database_path: Path, chat_id: str | int) -> bool:
@@ -674,6 +730,7 @@ def save_status_and_enqueue(
     error_event_id: str | None = None,
     error_message_factory=None,
     admin_messages: dict[str, dict] | None = None,
+    admin_availability_messages: dict[str, dict] | None = None,
 ) -> None:
     excursion_key, separator, mode = str(status_key).rpartition("|")
     if not separator or not excursion_key or mode not in ("group", "individual"):
@@ -711,6 +768,9 @@ def save_status_and_enqueue(
             if key_separator and key and key_mode in ("group", "individual"):
                 parsed_keys.append((key, key_mode))
         if not parsed_keys:
+            if event_id and admin_availability_messages:
+                _enqueue_messages(connection, event_id, admin_availability_messages, status_key,
+                                  kind='admin_availability', version=payload['availability_version'])
             if error_event_id and admin_messages:
                 _enqueue_messages(connection, error_event_id, admin_messages, status_key,
                                   kind='admin_error', version=payload['incident_version'])
@@ -732,6 +792,9 @@ def save_status_and_enqueue(
                 subscribers.setdefault(row["chat_id"], set()).add(selection)
                 if row["monitoring_error_notifications"]:
                     opted_in_subscribers.setdefault(row["chat_id"], set()).add(selection)
+        if event_id and admin_availability_messages:
+            _enqueue_messages(connection, event_id, admin_availability_messages, status_key,
+                              kind='admin_availability', version=payload['availability_version'])
         for chat_id, selections in subscribers.items():
             if event_id:
                 message = message_factory(chat_id, selections)
@@ -768,7 +831,8 @@ def _enqueue_messages(
             (event_id, chat_id, payload_json, created_at, status_key, status_checked_at, kind, version, expires_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (event_id, str(chat_id), json.dumps(message, ensure_ascii=False), created_at, status_key,
-             status_checked_at, kind, version, time.time() + (AVAILABILITY_TTL if kind == 'availability' else INCIDENT_TTL)),
+             status_checked_at, kind, version,
+             time.time() + (AVAILABILITY_TTL if kind in ('availability', 'admin_availability') else INCIDENT_TTL)),
         )
         notification_id = connection.execute(
             "SELECT id FROM notification_outbox WHERE event_id = ? AND chat_id = ?", (event_id, str(chat_id))
@@ -785,16 +849,24 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
             WHERE state IN ('pending', 'processing') AND (
                 expires_at <= ? OR NOT EXISTS (
                     SELECT 1 FROM statuses WHERE excursion_key || '|' || mode = notification_outbox.status_key
-                    AND CASE WHEN notification_outbox.kind = 'availability'
+                    AND CASE WHEN notification_outbox.kind IN ('availability', 'admin_availability')
                         THEN CAST(json_extract(payload_json, '$.availability_version') AS TEXT) = notification_outbox.version
                         ELSE json_extract(payload_json, '$.state') IN ('error', 'unknown')
                             AND json_extract(payload_json, '$.incident_version') = notification_outbox.version END
-                ) OR (kind != 'admin_error' AND NOT EXISTS (
+                ) OR (kind NOT IN ('admin_error', 'admin_availability') AND NOT EXISTS (
                     SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
                     JOIN users USING (chat_id)
                     WHERE links.notification_id = notification_outbox.id
                     AND subscriptions.chat_id = notification_outbox.chat_id
                     AND (notification_outbox.kind != 'user_error' OR users.monitoring_error_notifications = 1)
+                )) OR (kind = 'admin_availability' AND NOT EXISTS (
+                    SELECT 1 FROM admin_notification_preferences
+                    WHERE chat_id = notification_outbox.chat_id AND all_excursions = 1
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
+                    JOIN users USING (chat_id)
+                    WHERE links.notification_id = notification_outbox.id
+                    AND subscriptions.chat_id = notification_outbox.chat_id
                 ))
             )""", (datetime.fromtimestamp(now, timezone.utc).isoformat(), now)
         )
@@ -1002,11 +1074,13 @@ def _validate_restore_source(path: Path) -> None:
                         f"Некорректная запись notification_outbox[{row['id']}]: "
                         'не хватает chat_id.'
                     )
-                if row['kind'] not in ('legacy', 'availability', 'user_error', 'admin_error'):
+                if row['kind'] not in (
+                    'legacy', 'availability', 'admin_availability', 'user_error', 'admin_error'
+                ):
                     raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].kind.")
                 if row['kind'] in ('user_error', 'admin_error') and payload['method'] != 'sendMessage':
                     raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].method для {row['kind']}.")
-                if row['kind'] == 'availability':
+                if row['kind'] in ('availability', 'admin_availability'):
                     if ('message' not in payload and payload['method'] != 'sendRichMessage') or (
                         'message' in payload and not isinstance(payload['message'], str)
                     ):
