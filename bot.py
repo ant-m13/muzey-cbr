@@ -6,6 +6,7 @@ import hashlib
 import heapq
 import hmac
 import html
+import http.client
 import json
 import math
 import os
@@ -14,11 +15,13 @@ import random
 import re
 import socket
 import sqlite3
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -75,6 +78,7 @@ CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
+TELEGRAM_MAX_DOCUMENT_BYTES = 50_000_000
 
 # Used only to migrate existing Nizhny Novgorod subscription keys.
 EXCURSIONS = {
@@ -109,6 +113,7 @@ CATALOG_LOCK = threading.Lock()
 SITE_CHECK_LOCK = threading.Lock()
 SITE_CHECK_REQUESTED = threading.Event()
 STATUS_LOCK = threading.Lock()
+ADMIN_BACKUP_LOCK = threading.Lock()
 STORAGE_HEALTH_LOCK = threading.Lock()
 STORAGE_HEALTH = {"ok": False, "last_error": "База данных ещё не проверена."}
 DATABASE_READY = False
@@ -440,6 +445,46 @@ def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
         ) from error
 
 
+def telegram_send_document(chat_id: int | str, document_path: Path, caption: str) -> dict:
+    boundary = f"TelegramBoundary{uuid.uuid4().hex}"
+    parts = bytearray()
+    for name, value in (("chat_id", str(chat_id)), ("caption", caption)):
+        field_header = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        )
+        parts.extend(field_header.encode("utf-8"))
+    document_header = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; "
+        f"filename=\"{document_path.name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    )
+    parts.extend(document_header.encode("utf-8"))
+    ending = f"\r\n--{boundary}--\r\n".encode("ascii")
+    content_length = len(parts) + document_path.stat().st_size + len(ending)
+    connection = http.client.HTTPSConnection("api.telegram.org", timeout=120)
+    try:
+        connection.putrequest("POST", f"/bot{TOKEN}/sendDocument")
+        connection.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+        connection.putheader("Content-Length", str(content_length))
+        connection.endheaders()
+        connection.send(parts)
+        with document_path.open("rb") as document:
+            while chunk := document.read(1024 * 1024):
+                connection.send(chunk)
+        connection.send(ending)
+        response = connection.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        if not payload.get("ok", False):
+            raise TelegramAPIError(
+                "sendDocument",
+                int(payload.get("error_code", response.status)),
+                str(payload.get("description", response.reason)),
+                payload.get("parameters"),
+            )
+        return payload
+    finally:
+        connection.close()
+
+
 def send_message(
     chat_id: int | str,
     message: str,
@@ -639,13 +684,75 @@ def admin_panel_text() -> str:
     return "\n\n".join(sections)
 
 
+def admin_panel_keyboard() -> dict:
+    return {
+        "inline_keyboard": [
+            [{"text": "Обновить статистику", "callback_data": "admin:refresh"}],
+            [{"text": "Скачать резервную копию", "callback_data": "admin:backup"}],
+        ],
+    }
+
+
 def show_admin_panel(chat_id: int) -> None:
     send_message(
         chat_id,
         admin_panel_text(),
         parse_mode="HTML",
-        reply_markup={"inline_keyboard": [[{"text": "Обновить статистику", "callback_data": "admin:refresh"}]]},
+        reply_markup=admin_panel_keyboard(),
     )
+
+
+def send_admin_database_backup(chat_id: str) -> None:
+    try:
+        filename = f"bot-{datetime.now(MOSCOW):%Y%m%dT%H%M%S}-MSK.sqlite3"
+        with tempfile.TemporaryDirectory(prefix="telegram-backup-") as temporary_directory:
+            backup_path = Path(temporary_directory) / filename
+            storage.backup_database(DATABASE_FILE, backup_path)
+            size_bytes = backup_path.stat().st_size
+            if size_bytes > TELEGRAM_MAX_DOCUMENT_BYTES:
+                size_megabytes = size_bytes / 1_000_000
+                send_message(
+                    chat_id,
+                    f"Копия весит {size_megabytes:.1f} МБ и превышает лимит Telegram 50 МБ. "
+                    "Создайте её командой bash deploy/manage.sh backup /каталог-на-VPS.",
+                )
+                return
+            telegram_send_document(chat_id, backup_path, "Резервная копия SQLite.")
+        print(f"Резервная копия SQLite отправлена администратору {chat_id}.", flush=True)
+    except Exception as error:
+        print(
+            f"Не удалось создать или отправить резервную копию администратору {chat_id}: {error}",
+            flush=True,
+        )
+        try:
+            send_message(
+                chat_id,
+                "Не удалось создать или отправить резервную копию SQLite. Подробности — в журнале бота.",
+            )
+        except Exception as notification_error:
+            print(
+                f"Не удалось сообщить администратору {chat_id} об ошибке резервной копии: "
+                f"{notification_error}",
+                flush=True,
+            )
+    finally:
+        ADMIN_BACKUP_LOCK.release()
+
+
+def start_admin_database_backup(chat_id: str) -> bool:
+    if not ADMIN_BACKUP_LOCK.acquire(blocking=False):
+        return False
+    try:
+        threading.Thread(
+            target=send_admin_database_backup,
+            args=(chat_id,),
+            name="telegram-admin-backup",
+            daemon=True,
+        ).start()
+    except Exception:
+        ADMIN_BACKUP_LOCK.release()
+        raise
+    return True
 
 
 def edit_subscription_panel(chat_id: int, message_id: int, subscriptions: set[str]) -> None:
@@ -666,9 +773,26 @@ def handle_callback(state: dict, callback: dict) -> None:
         telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Откройте настройки в личном чате с ботом."})
         return
 
-    if callback.get("data") == "admin:refresh":
-        if str(callback.get("from", {}).get("id", "")) not in ADMIN_IDS:
+    data = callback.get("data", "")
+    if data in ("admin:refresh", "admin:backup"):
+        requester_id = str(callback.get("from", {}).get("id", ""))
+        if requester_id not in ADMIN_IDS or chat_id != requester_id:
             telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Нет доступа."})
+            return
+        if data == "admin:backup":
+            try:
+                started = start_admin_database_backup(chat_id)
+            except Exception as error:
+                print(f"Не удалось запустить резервное копирование SQLite: {error}", flush=True)
+                telegram("answerCallbackQuery", {
+                    "callback_query_id": callback["id"],
+                    "text": "Не удалось запустить создание копии.",
+                })
+                return
+            telegram("answerCallbackQuery", {
+                "callback_query_id": callback["id"],
+                "text": "Создаю копию, отправлю её сюда." if started else "Резервная копия уже создаётся.",
+            })
             return
         telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
         telegram("editMessageText", {
@@ -676,11 +800,10 @@ def handle_callback(state: dict, callback: dict) -> None:
             "message_id": message["message_id"],
             "text": admin_panel_text(),
             "parse_mode": "HTML",
-            "reply_markup": {"inline_keyboard": [[{"text": "Обновить статистику", "callback_data": "admin:refresh"}]]},
+            "reply_markup": admin_panel_keyboard(),
         })
         return
 
-    data = callback.get("data", "")
     if data.startswith("monitoring-errors:"):
         storage.ensure_user(DATABASE_FILE, chat_id)
         requested_state = data.partition(":")[2]
