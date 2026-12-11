@@ -84,6 +84,61 @@ class DatabaseCase(unittest.TestCase):
                                         error_event, message, admins)
         return payload
 
+
+class PrivacyDataTests(DatabaseCase):
+    def test_delete_user_data_removes_profile_subscriptions_queue_and_cooldown(self):
+        storage.set_subscriptions(self.db, 2, {A})
+        created_at = datetime.now(timezone.utc).isoformat()
+        selection = A.rsplit('|', 1)
+        with storage._connection(self.db) as connection:
+            for chat_id in ('1', '2'):
+                cursor = connection.execute(
+                    """INSERT INTO notification_outbox(event_id, chat_id, payload_json, created_at)
+                    VALUES (?, ?, ?, ?)""",
+                    (f'event-{chat_id}', chat_id,
+                     json.dumps({'method': 'sendMessage', 'chat_id': chat_id, 'message': 'Тест'}), created_at),
+                )
+                connection.execute(
+                    "INSERT INTO notification_subscriptions(notification_id, excursion_key, mode) VALUES (?, ?, ?)",
+                    (cursor.lastrowid, *selection),
+                )
+                connection.execute(
+                    "INSERT INTO chat_cooldowns(chat_id, until_epoch) VALUES (?, ?)",
+                    (chat_id, time.time() + 60),
+                )
+
+        self.assertTrue(storage.delete_user_data(self.db, 1))
+        with storage._connection(self.db) as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM users WHERE chat_id = '1'").fetchone())
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM subscriptions WHERE chat_id = '1'").fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM notification_outbox WHERE chat_id = '1'").fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM notification_subscriptions").fetchone()[0], 1)
+            self.assertIsNone(connection.execute("SELECT 1 FROM chat_cooldowns WHERE chat_id = '1'").fetchone())
+            self.assertIsNotNone(connection.execute("SELECT 1 FROM users WHERE chat_id = '2'").fetchone())
+            self.assertEqual(storage.get_subscriptions(self.db, 2), {A})
+        self.assertFalse(storage.delete_user_data(self.db, 1))
+
+    def test_privacy_command_returns_page_link_and_delete_instructions(self):
+        with patch.object(bot, 'STATUS_WEB_URL', 'https://example.test'):
+            with patch.object(bot, 'send_message') as send:
+                bot.handle_update({}, {'message': {
+                    'chat': {'id': 1, 'type': 'private'}, 'text': '/privacy',
+                }})
+        message = send.call_args.args[1]
+        self.assertIn('https://example.test/privacy', message)
+        self.assertIn('/delete_me', message)
+
+    def test_delete_me_command_removes_user_and_confirms_limits(self):
+        with patch.object(bot, 'send_message') as send:
+            bot.handle_update({}, {'message': {
+                'chat': {'id': 1, 'type': 'private'}, 'text': '/delete_me',
+            }})
+        self.assertEqual(storage.get_subscriptions(self.db, 1), set())
+        with storage._connection(self.db) as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM users WHERE chat_id = '1'").fetchone())
+        self.assertIn('архивные копии', send.call_args.args[1])
+
+
 class NotificationTests(DatabaseCase):
     def test_401_pauses_entire_queue_then_recovers_and_cancels_expired(self):
         now = time.time()
@@ -811,6 +866,24 @@ class HTTPTests(DatabaseCase):
             handler.do_POST()
         self.assertEqual(send.call_args.args[0], 403)
         self.assertFalse(bot.SITE_CHECK_REQUESTED.is_set())
+
+    def test_readiness_details_reject_non_loopback_peer(self):
+        handler = object.__new__(bot.StatusRequestHandler)
+        handler.path = '/readyz'
+        handler.client_address = ('172.18.0.3', 12345)
+        with patch.object(handler, 'send_error') as send:
+            handler._do_GET()
+        send.assert_called_once_with(404)
+        self.assertTrue(bot.is_loopback_address('127.0.0.1'))
+        self.assertTrue(bot.is_loopback_address('::1'))
+        self.assertFalse(bot.is_loopback_address('172.18.0.3'))
+
+    def test_privacy_page_is_served_publicly(self):
+        with urllib.request.urlopen(self.base + '/privacy') as response:
+            self.assertEqual(response.status, 200)
+            page = response.read().decode('utf-8')
+        self.assertIn('<title>Данные и конфиденциальность · Экскурсии</title>', page)
+        self.assertIn('/delete_me', page)
 
     def test_sqlite_errors_are_503(self):
         with patch.object(storage, 'get_statuses', side_effect=sqlite3.OperationalError('database locked')):

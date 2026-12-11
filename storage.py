@@ -467,6 +467,15 @@ def ensure_user(database_path: Path, chat_id: str | int) -> None:
         )
 
 
+def delete_user_data(database_path: Path, chat_id: str | int) -> bool:
+    chat_key = str(chat_id)
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute("DELETE FROM notification_outbox WHERE chat_id = ?", (chat_key,))
+        connection.execute("DELETE FROM chat_cooldowns WHERE chat_id = ?", (chat_key,))
+        deleted = connection.execute("DELETE FROM users WHERE chat_id = ?", (chat_key,)).rowcount
+    return deleted > 0
+
+
 def get_monitoring_error_notifications(database_path: Path, chat_id: str | int) -> bool:
     with _connection(database_path) as connection:
         row = connection.execute(

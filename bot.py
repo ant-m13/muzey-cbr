@@ -7,6 +7,7 @@ import heapq
 import hmac
 import html
 import http.client
+import ipaddress
 import json
 import math
 import os
@@ -74,6 +75,7 @@ DATABASE_FILE = BOT_DATA_DIR / "bot.sqlite3"
 STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
 STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
 SETTINGS_WEB_FILE = Path(__file__).parent / "web" / "settings.html"
+PRIVACY_WEB_FILE = Path(__file__).parent / "web" / "privacy.html"
 CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -547,12 +549,37 @@ def settings_web_url() -> str:
     ))
 
 
+def privacy_web_url() -> str:
+    parts = urllib.parse.urlsplit(STATUS_WEB_URL)
+    return urllib.parse.urlunsplit(parts._replace(
+        path=f"{parts.path.rstrip('/')}/privacy",
+        query="",
+        fragment="",
+    ))
+
+
+def privacy_message() -> str:
+    lines = [
+        "Данные и конфиденциальность",
+        "Бот хранит ваш числовой Telegram ID, выбранные экскурсии и типы записи, а также настройки уведомлений.",
+        "Имя пользователя и username в базе бота не сохраняются.",
+        "Данные остаются в рабочей базе, пока вы не отправите /delete_me.",
+        "Команда /stop выключает уведомления, сохраняя настройки. Команда /delete_me удаляет профиль, подписки и ожидающие уведомления из рабочей базы.",
+        "Ранее отправленные или находившиеся в отправке сообщения и архивные резервные копии этой командой не удаляются.",
+    ]
+    if STATUS_WEB_URL:
+        lines.append(f"Подробности: {privacy_web_url()}")
+    return "\n".join(lines)
+
+
 def configure_bot_commands() -> None:
     commands = [
         {"command": "start", "description": "Открыть настройки уведомлений"},
         {"command": "settings", "description": "Настроить уведомления"},
         {"command": "status", "description": "Показать доступность и время проверки"},
         {"command": "stop", "description": "Выключить уведомления"},
+        {"command": "privacy", "description": "Данные и конфиденциальность"},
+        {"command": "delete_me", "description": "Удалить мои данные бота"},
     ]
     telegram("setMyCommands", {"commands": commands})
     admin_commands = commands + [{"command": "admin", "description": "Статистика бота"}]
@@ -620,6 +647,7 @@ def subscription_panel_text(subscriptions: set[str], monitoring_errors_enabled: 
     return (
         f"<b>Настройки уведомлений</b>\n{summary}\n"
         f"Оповещения о сбоях мониторинга: <b>{error_notifications}</b>\n\n{instructions}"
+        "\n\nДанные и конфиденциальность: /privacy. Удалить данные бота: /delete_me."
     )
 
 
@@ -1779,6 +1807,13 @@ class BoundedHTTPServer(ThreadingHTTPServer):
             self.slots.release()
 
 
+def is_loopback_address(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
 class StatusRequestHandler(BaseHTTPRequestHandler):
     read_timeout = 5
 
@@ -1823,6 +1858,9 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
         if path == "/readyz":
+            if not is_loopback_address(self.client_address[0]):
+                self.send_error(404)
+                return
             now = time.time()
             scheduler = scheduler_snapshot()
             heartbeat_age = (
@@ -1910,6 +1948,8 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/settings":
             web_file = SETTINGS_WEB_FILE
+        elif path == "/privacy":
+            web_file = PRIVACY_WEB_FILE
         elif path in ("/", "/index.html"):
             web_file = STATUS_WEB_FILE
         else:
@@ -2530,6 +2570,16 @@ def handle_update(state: dict, update: dict) -> None:
             )
         else:
             send_message(chat_id, "Уведомления сейчас выключены. Настроить: /settings")
+    elif command == "/privacy":
+        send_message(chat_id, privacy_message())
+    elif command == "/delete_me":
+        storage.delete_user_data(DATABASE_FILE, chat_key)
+        send_message(
+            chat_id,
+            "Данные удалены из рабочей базы бота: профиль, подписки и ожидающие уведомления. "
+            "Ранее отправленные или находившиеся в отправке сообщения и архивные копии не удаляются. "
+            "Чтобы настроить уведомления заново, отправьте /start.",
+        )
     elif command == "/admin":
         if str(message.get("from", {}).get("id", "")) in ADMIN_IDS:
             show_admin_panel(chat_id)
