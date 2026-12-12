@@ -2439,6 +2439,40 @@ def _start_site_queue_workers() -> None:
             worker.start()
 
 
+def _outbox_notification_health_component(notification_id: int) -> str:
+    return f'outbox_notification:{notification_id}'
+
+
+def _persist_notification_state(notification_id: int, operation, *arguments):
+    component = _outbox_notification_health_component(notification_id)
+    try:
+        result = operation(*arguments)
+        state = storage.get_notification_state(DATABASE_FILE, notification_id)
+    except Exception as error:
+        set_storage_health(error, component)
+        raise
+    if state is None or state in ('sent', 'cancelled', 'failed'):
+        set_storage_health(component=component)
+    return result
+
+
+def _clear_terminal_notification_health() -> None:
+    with STORAGE_HEALTH_LOCK:
+        components = [
+            component for component in STORAGE_HEALTH['errors']
+            if component.startswith('outbox_notification:')
+        ]
+    for component in components:
+        _, _, notification_id = component.partition(':')
+        try:
+            state = storage.get_notification_state(DATABASE_FILE, int(notification_id))
+        except sqlite3.Error as error:
+            set_storage_health(error, 'outbox_claim')
+            return
+        if state is None or state in ('sent', 'cancelled', 'failed'):
+            set_storage_health(component=component)
+
+
 def deliver_one_notification() -> bool:
     global OUTBOX_HEARTBEAT, LAST_DELIVERY_EPOCH
     OUTBOX_HEARTBEAT = time.time()
@@ -2455,8 +2489,10 @@ def deliver_one_notification() -> bool:
     try:
         notification = storage.claim_notification(DATABASE_FILE, time.time())
     except Exception as error:
-        set_storage_health(error, 'outbox')
+        set_storage_health(error, 'outbox_claim')
         raise
+    set_storage_health(component='outbox_claim')
+    _clear_terminal_notification_health()
     if notification is None:
         return False
     try:
@@ -2465,10 +2501,10 @@ def deliver_one_notification() -> bool:
             statuses = storage.get_statuses(DATABASE_FILE)
             result = statuses.get(notification['status_key'], {})
             if str(result.get('availability_version', 'legacy')) != str(notification['version']):
-                storage.cancel_notification(
-                    DATABASE_FILE, notification['id'], 'Событие заменено более актуальным статусом.'
+                _persist_notification_state(
+                    notification['id'], storage.cancel_notification, DATABASE_FILE,
+                    notification['id'], 'Событие заменено более актуальным статусом.',
                 )
-                set_storage_health(component='outbox')
                 return True
             availability = result.get('last_availability') or result
             route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
@@ -2488,20 +2524,24 @@ def deliver_one_notification() -> bool:
                     selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
                     changed = route_keys & selected
                 if not selected or not changed:
-                    storage.cancel_notification(
+                    _persist_notification_state(
+                        notification['id'],
+                        storage.cancel_notification,
                         DATABASE_FILE,
                         notification['id'],
                         'Подписка отключена или маршрут отсутствует в каталоге.',
                     )
-                    set_storage_health(component='outbox')
                     return True
             elif notification['kind'] == 'admin_channel_availability':
                 route_keys = set(route.get('subscription_keys', set()))
                 if not route_keys:
-                    storage.cancel_notification(
-                        DATABASE_FILE, notification['id'], 'Маршрут отсутствует в каталоге.'
+                    _persist_notification_state(
+                        notification['id'],
+                        storage.cancel_notification,
+                        DATABASE_FILE,
+                        notification['id'],
+                        'Маршрут отсутствует в каталоге.',
                     )
-                    set_storage_health(component='outbox')
                     return True
                 selected = route_keys
                 changed = route_keys
@@ -2509,8 +2549,10 @@ def deliver_one_notification() -> bool:
                 selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
                 changed = route.get('subscription_keys', set()) & selected
                 if not changed:
-                    storage.cancel_notification(DATABASE_FILE, notification['id'], 'Подписка отключена.')
-                    set_storage_health(component='outbox')
+                    _persist_notification_state(
+                        notification['id'], storage.cancel_notification, DATABASE_FILE,
+                        notification['id'], 'Подписка отключена.',
+                    )
                     return True
                 if (
                     notification['chat_id'] in ADMIN_IDS
@@ -2541,25 +2583,33 @@ def deliver_one_notification() -> bool:
         if isinstance(error, TelegramAPIError) and error.error_code == 401:
             TELEGRAM_DELIVERY.update(state='auth_error', pause_until=time.time() + TELEGRAM_AUTH_RETRY_SECONDS,
                                      last_error=str(error))
-            storage.defer_notification(DATABASE_FILE, notification['id'], str(error), TELEGRAM_AUTH_RETRY_SECONDS)
+            _persist_notification_state(
+                notification['id'], storage.defer_notification, DATABASE_FILE,
+                notification['id'], str(error), TELEGRAM_AUTH_RETRY_SECONDS,
+            )
             print(f"Авторизация Telegram отклонена; доставка приостановлена: {error}", flush=True)
             return False
         permanent = isinstance(error, TelegramAPIError) and 400 <= error.error_code < 500 and error.error_code != 429
         if permanent:
-            storage.fail_notification(DATABASE_FILE, notification['id'], str(error))
+            _persist_notification_state(
+                notification['id'], storage.fail_notification, DATABASE_FILE,
+                notification['id'], str(error),
+            )
         else:
-            storage.retry_notification(DATABASE_FILE, notification['id'], notification['attempts'], str(error),
-                                       error.retry_after if isinstance(error, TelegramAPIError) else None)
-        set_storage_health(component='outbox')
+            _persist_notification_state(
+                notification['id'], storage.retry_notification, DATABASE_FILE,
+                notification['id'], notification['attempts'], str(error),
+                error.retry_after if isinstance(error, TelegramAPIError) else None,
+            )
         print(f"Доставка {notification['id']}: {'постоянная ошибка' if permanent else 'повтор запланирован'}: {error}", flush=True)
+    except sqlite3.Error as error:
+        set_storage_health(error, _outbox_notification_health_component(notification['id']))
+        raise
     else:
         TELEGRAM_DELIVERY.update(state='running', pause_until=0.0, last_error='')
-        try:
-            storage.finish_notification(DATABASE_FILE, notification['id'])
-        except Exception as error:
-            set_storage_health(error, 'outbox')
-            raise
-        set_storage_health(component='outbox')
+        _persist_notification_state(
+            notification['id'], storage.finish_notification, DATABASE_FILE, notification['id']
+        )
         LAST_DELIVERY_EPOCH = time.time()
     OUTBOX_HEARTBEAT = time.time()
     return True
@@ -2571,8 +2621,6 @@ def notification_outbox_loop() -> None:
             if not deliver_one_notification():
                 time.sleep(1)
         except Exception as error:
-            set_storage_health(error, 'outbox')
-            set_storage_health(error)
             print(f"Ошибка обработчика очереди уведомлений: {error}", flush=True)
             time.sleep(3)
 

@@ -1212,6 +1212,15 @@ def fail_notification(database_path: Path, notification_id: int, reason: str) ->
                            (datetime.now(timezone.utc).isoformat(), reason[:1000], notification_id))
 
 
+def get_notification_state(database_path: Path, notification_id: int) -> str | None:
+    with _connection(database_path) as connection:
+        row = connection.execute(
+            "SELECT state FROM notification_outbox WHERE id = ?",
+            (notification_id,),
+        ).fetchone()
+    return str(row['state']) if row else None
+
+
 def queue_metrics(database_path: Path, now: float) -> dict:
     with _connection(database_path) as connection:
         row = connection.execute("""SELECT COUNT(*) AS pending, MIN(created_at) AS oldest,
