@@ -682,6 +682,47 @@ class NotificationTests(DatabaseCase):
                 bot.process_miniapp_request({**request, 'subscriptions': []})
             self.assertEqual(bot.process_miniapp_request({'action': 'load'})['subscriptions'], [A])
 
+    def test_miniapp_settings_load_and_save_return_one_settings_snapshot(self):
+        storage.set_subscriptions(self.db, 1, {A}, status_layout='table')
+        original_get = storage.get_user_settings
+        read_snapshots = []
+
+        def read_then_change_layout(database_path, chat_id):
+            snapshot = original_get(database_path, chat_id)
+            read_snapshots.append(snapshot)
+            storage.set_subscriptions(database_path, chat_id, {A}, status_layout='vertical')
+            return snapshot
+
+        with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'), \
+                patch.object(storage, 'get_user_settings', side_effect=read_then_change_layout), \
+                patch.object(storage, 'get_user_status_layout', side_effect=AssertionError('separate layout read')):
+            loaded = bot.process_miniapp_request({'action': 'load'})
+        self.assertEqual(loaded['settings_version'], read_snapshots[0][1])
+        self.assertEqual(loaded['status_layout'], 'table')
+
+        with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'):
+            current = bot.process_miniapp_request({'action': 'load'})
+        original_save = storage.save_user_settings
+        save_snapshots = []
+
+        def save_then_change_layout(database_path, chat_id, selections, revision, layout):
+            snapshot = original_save(database_path, chat_id, selections, revision, layout)
+            save_snapshots.append(snapshot)
+            storage.set_subscriptions(database_path, chat_id, selections, status_layout='vertical')
+            return snapshot
+
+        request = {
+            'action': 'save', 'settings_version': current['settings_version'],
+            'subscriptions': [A], 'status_layout': 'table',
+        }
+        with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'), \
+                patch.object(storage, 'save_user_settings', side_effect=save_then_change_layout), \
+                patch.object(storage, 'get_user_status_layout', side_effect=AssertionError('separate layout read')):
+            saved = bot.process_miniapp_request(request)
+        self.assertEqual(saved['settings_version'], save_snapshots[0][1])
+        self.assertEqual(saved['status_layout'], 'table')
+        self.assertEqual(saved['subscriptions'], [A])
+
     def test_all_cities_coverage_and_compact_compatibility(self):
         pending = bot.web_all_status_payload()
         self.assertEqual(pending['coverage']['problem_routes'], 1)
@@ -1079,7 +1120,7 @@ class MigrationTests(unittest.TestCase):
                         connection.execute('INSERT INTO notification_outbox(event_id,chat_id,payload_json,state,created_at,sent_at,status_key,status_checked_at) VALUES (?,?,?,?,?,?,?,?)', (event, '1', message, state, now, sent, KEY, checked))
                 for _ in range(2):
                     storage.initialize_database(database, root / 'state.json', [], {KEY: {A}})
-                self.assertEqual(storage.get_user_settings(database, 1), ({A}, '7'))
+                self.assertEqual(storage.get_user_settings(database, 1), ({A}, '7', ''))
                 with closing(sqlite3.connect(database)) as connection, connection:
                     self.assertEqual(
                         connection.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],

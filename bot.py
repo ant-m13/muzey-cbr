@@ -1728,10 +1728,19 @@ def authenticate_miniapp_init_data(init_data: str) -> str:
     return str(user_id)
 
 
-def miniapp_catalog_payload(chat_id: str, all_subscriptions: set[str] | None = None, settings_version: str = '') -> dict:
+def miniapp_catalog_payload(
+    chat_id: str,
+    all_subscriptions: set[str] | None = None,
+    settings_version: str = '',
+    status_layout: str | None = None,
+) -> dict:
     entries = catalog_excursion_entries()
     if all_subscriptions is None:
-        all_subscriptions, settings_version = storage.get_user_settings(DATABASE_FILE, chat_id)
+        all_subscriptions, settings_version, status_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
+    elif status_layout is None:
+        _, current_version, status_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
+        if not settings_version:
+            settings_version = current_version
     selectable_entries = [entry for entry in entries if not entry["city_suspended"]]
     cities_by_code = {}
     excursions = []
@@ -1777,7 +1786,7 @@ def miniapp_catalog_payload(chat_id: str, all_subscriptions: set[str] | None = N
         "excursions": excursions,
         "subscriptions": sorted(subscriptions),
         "settings_version": settings_version,
-        "status_layout": storage.get_user_status_layout(DATABASE_FILE, chat_id),
+        "status_layout": status_layout,
         "default_status_layout": TELEGRAM_STATUS_LAYOUT,
     }
 
@@ -1800,24 +1809,25 @@ def process_miniapp_request(request_data: dict) -> dict:
         if not isinstance(selection, str):
             raise ValueError("Некорректная подписка.")
         selected.add(selection)
-    catalog_payload = miniapp_catalog_payload(chat_id)
+    stored_subscriptions, _, current_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
     available = {
-        subscription_key(excursion["key"], mode)
-        for excursion in catalog_payload["excursions"]
-        for mode in excursion["modes"]
+        subscription_key(entry["key"], mode)
+        for entry in catalog_excursion_entries()
+        if not entry["city_suspended"]
+        for mode in entry["reservation_urls"]
     }
-    if not selected.issubset(available | set(catalog_payload['subscriptions'])):
+    if not selected.issubset(available | stored_subscriptions):
         raise ValueError("В списке есть экскурсия или тип записи, которых нет в каталоге.")
     version = request_data.get("settings_version")
     if not isinstance(version, str) or not version:
         raise ValueError("Не указана версия настроек. Перечитайте данные.")
-    status_layout = request_data.get("status_layout", storage.get_user_status_layout(DATABASE_FILE, chat_id))
+    status_layout = request_data.get("status_layout", current_layout)
     if not isinstance(status_layout, str) or status_layout not in ("", "table", "vertical"):
         raise ValueError("Некорректный формат сообщений бота.")
-    saved, updated_version = storage.save_user_settings(
+    saved, updated_version, saved_layout = storage.save_user_settings(
         DATABASE_FILE, chat_id, selected, version, status_layout
     )
-    return {"ok": True, **miniapp_catalog_payload(chat_id, saved, updated_version)}
+    return {"ok": True, **miniapp_catalog_payload(chat_id, saved, updated_version, saved_layout)}
 
 
 def web_status_payload(city_code: str | None = None) -> dict:

@@ -546,16 +546,17 @@ def get_subscriptions(database_path: Path, chat_id: str | int) -> set[str]:
     return {f"{row['excursion_key']}|{row['mode']}" for row in rows}
 
 
-def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str], str]:
+def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str], str, str]:
     with _connection(database_path) as connection, _read_transaction(connection):
         row = connection.execute(
-            "SELECT settings_revision FROM users WHERE chat_id = ?", (str(chat_id),)
+            "SELECT settings_revision, status_layout FROM users WHERE chat_id = ?", (str(chat_id),)
         ).fetchone()
         selections = connection.execute(
             "SELECT excursion_key, mode FROM subscriptions WHERE chat_id = ?", (str(chat_id),)
         ).fetchall()
     version = str(row["settings_revision"]) if row else ""
-    return {f"{item['excursion_key']}|{item['mode']}" for item in selections}, version
+    layout = str(row["status_layout"]) if row else ""
+    return {f"{item['excursion_key']}|{item['mode']}" for item in selections}, version, layout
 
 
 def get_user_status_layout(database_path: Path, chat_id: str | int) -> str:
@@ -750,7 +751,8 @@ def set_subscriptions(
     expected_updated_at: str | None = None,
     return_revision: bool = False,
     status_layout: str | None = None,
-) -> set[str] | tuple[set[str], str]:
+    return_settings: bool = False,
+) -> set[str] | tuple[set[str], str] | tuple[set[str], str, str]:
     chat_key = str(chat_id)
     now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     parsed = set()
@@ -782,6 +784,8 @@ def set_subscriptions(
         layout_changed = status_layout is not None and current["status_layout"] != status_layout
         if current_selections == parsed and not layout_changed:
             saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
+            if return_settings:
+                return saved, str(current_revision), str(current["status_layout"])
             return (saved, str(current_revision)) if return_revision else saved
         if status_layout is None:
             connection.execute(
@@ -804,7 +808,10 @@ def set_subscriptions(
         revision = str(connection.execute(
             "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
         ).fetchone()["settings_revision"])
+        saved_layout = status_layout if status_layout is not None else str(current["status_layout"])
     saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
+    if return_settings:
+        return saved, revision, saved_layout
     return (saved, revision) if return_revision else saved
 
 
@@ -863,14 +870,14 @@ def save_user_settings(
     selections: set[str],
     expected_revision: str,
     status_layout: str | None = None,
-) -> tuple[set[str], str]:
+) -> tuple[set[str], str, str]:
     result = set_subscriptions(
         database_path,
         chat_id,
         selections,
         expected_revision,
-        True,
-        status_layout,
+        status_layout=status_layout,
+        return_settings=True,
     )
     return result
 
