@@ -119,4 +119,12 @@ const data = (subscriptions, version = '1') => ({
     assert.equal(text, label);
   }
   console.log('PASS city states: pending, unknown, network error, confirmed no seats, missing URL, suspended');
+
+  const changesPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'changes.html'), 'utf8');
+  const changesScripts = [...changesPage.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(changesScripts.length, 1);
+  assert.doesNotThrow(() => new vm.Script(changesScripts[0][1]));
+  assert.ok(changesPage.includes('fetch(`/api/changes?${params.toString()}`'));
+  assert.ok(changesPage.includes('@media (max-width: 620px)'));
+  console.log('PASS changes page: inline script syntax, API request, mobile layout');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

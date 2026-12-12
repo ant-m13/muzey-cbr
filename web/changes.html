@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f2f2">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <title>История изменений · Экскурсии Музея Банка России</title>
+  <style>
+    html { scrollbar-gutter: stable; }
+    :root {
+      color-scheme: light;
+      --ink: #292929;
+      --muted: #767980;
+      --green: #292929;
+      --yellow: #fae84b;
+      --paper: #ffffff;
+      --canvas: #f2f2f2;
+      --line: #e3e3e3;
+      --green-soft: #e8f3ee;
+      --red: #b94a35;
+      --red-soft: #fff0ec;
+      --amber: #755e08;
+      --amber-soft: #fff9d6;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--canvas); color: var(--ink); }
+    .page { width: min(940px, calc(100% - 36px)); margin: 0 auto; padding: 26px 0 48px; }
+    .topline { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 10px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+    .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #fae84b55; }
+    h1 { margin: 8px 0 6px; font-size: clamp(30px, 4vw, 40px); font-weight: 650; letter-spacing: -.025em; }
+    .lead { max-width: 760px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+    .resource-links { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 15px 0 0; }
+    .resource-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
+    .resource-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .resource-links svg { width: 16px; height: 16px; }
+    .filters { display: grid; grid-template-columns: minmax(180px, 250px) minmax(220px, 1fr); gap: 12px; margin: 24px 0 14px; }
+    .field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .field input, .field select { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
+    .field input:focus, .field select:focus { border-color: var(--green); outline: 2px solid #29292922; }
+    a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #29292988; outline-offset: 2px; }
+    .note { margin: 0 0 16px; border-left: 4px solid var(--yellow); border-radius: 8px; padding: 10px 12px; background: #ffffff; color: #595959; font-size: 12px; line-height: 1.5; }
+    .notice { display: none; margin: 0 0 14px; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; }
+    .notice.show { display: block; }
+    .notice.error { background: var(--red-soft); color: var(--red); }
+    .retry { margin-left: 8px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-weight: 750; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+    .notice.empty { display: block; border: 1px solid var(--line); background: var(--paper); color: var(--muted); text-align: center; }
+    .feed { display: grid; gap: 12px; }
+    .event { overflow: hidden; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: 0 8px 24px #29292908; }
+    .event-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 16px; border-bottom: 1px solid var(--line); padding: 14px 17px; }
+    .date { color: var(--ink); font-size: 13px; font-weight: 700; }
+    .kind { display: inline-flex; align-items: center; min-height: 27px; border-radius: 999px; padding: 5px 10px; background: #eeeeee; color: #555555; font-size: 11px; font-weight: 750; }
+    .mode { display: inline-flex; align-items: center; min-height: 27px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; color: var(--muted); font-size: 11px; font-weight: 700; }
+    .event-body { padding: 15px 17px 17px; }
+    .relations { display: grid; gap: 7px; margin: 0 0 14px; }
+    .relation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; font-size: 13px; line-height: 1.4; }
+    .city { color: var(--muted); font-size: 12px; font-weight: 650; }
+    .excursion { color: var(--ink); font-weight: 700; text-decoration: none; }
+    .excursion:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .change { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.45; }
+    .state { display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; border-radius: 999px; padding: 6px 10px; background: var(--green-soft); color: #063e32; font-size: 12px; font-weight: 700; }
+    .state.none { background: var(--red-soft); color: var(--red); }
+    .sessions { margin: 13px 0 0; border-top: 1px solid var(--line); padding-top: 11px; }
+    .sessions h2 { margin: 0 0 8px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+    .sessions ul { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
+    .sessions li { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fffdf0; font-size: 12px; font-weight: 650; }
+    .more-wrap { display: flex; justify-content: center; margin: 17px 0 0; }
+    .more { min-height: 42px; border: 1px solid var(--line); border-radius: 999px; padding: 9px 18px; background: var(--paper); color: var(--green); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .more:hover { border-color: var(--green); background: #f8f8f8; }
+    .more:disabled { cursor: wait; opacity: .65; }
+    [hidden] { display: none !important; }
+    @media (max-width: 620px) {
+      .page { width: min(100% - 24px, 560px); padding: 20px 0 34px; }
+      .filters { grid-template-columns: 1fr; gap: 10px; margin-top: 19px; }
+      .event-head { align-items: flex-start; flex-direction: column; padding: 13px 14px; }
+      .event-body { padding: 14px; }
+      .relation { align-items: flex-start; flex-direction: column; gap: 2px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <div class="topline"><span class="mark"></span><span>Музей Банка России · Экскурсии</span></div>
+    <h1>История изменений</h1>
+    <p class="lead">Подтверждённые изменения доступности, обнаруженные сайтом во время проверок страниц записи.</p>
+    <nav class="resource-links" aria-label="Навигация">
+      <a href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14" /></svg>
+        <span>Вернуться к доступности</span>
+      </a>
+      <a href="https://museum.cbr.ru/excursions/" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-7h6v7" /></svg>
+        <span>Экскурсии на сайте музея</span>
+      </a>
+    </nav>
+
+    <section class="filters" aria-label="Фильтры истории">
+      <label class="field">Город
+        <select id="city-filter"><option value="">Все города</option></select>
+      </label>
+      <label class="field">Поиск по городу, экскурсии или тегу
+        <input id="search-filter" type="search" maxlength="160" placeholder="#Нижний_Новгород" autocomplete="off">
+      </label>
+    </section>
+    <p class="note">Запись отражает изменение, обнаруженное сайтом. Она не подтверждает, что уведомление было отправлено или опубликовано в Telegram.</p>
+    <div class="notice error" id="load-error" role="alert"><span id="error-message"></span><button class="retry" id="retry-load" type="button">Повторить</button></div>
+    <p class="notice empty" id="empty-state" hidden>Подтверждённых изменений по выбранным фильтрам пока нет.</p>
+    <section class="feed" id="feed" aria-live="polite" aria-label="Лента изменений"></section>
+    <div class="more-wrap"><button class="more" id="load-more" type="button" hidden>Показать ещё</button></div>
+  </main>
+  <script>
+    (() => {
+      const PAGE_SIZE = 30;
+      const cityFilter = document.getElementById('city-filter');
+      const searchFilter = document.getElementById('search-filter');
+      const feed = document.getElementById('feed');
+      const errorNotice = document.getElementById('load-error');
+      const errorMessage = document.getElementById('error-message');
+      const emptyState = document.getElementById('empty-state');
+      const moreButton = document.getElementById('load-more');
+      const retryButton = document.getElementById('retry-load');
+      let nextOffset = 0;
+      let hasMore = false;
+      let loading = false;
+      let failedAppend = false;
+      let activeController = null;
+      let requestNumber = 0;
+      let debounceTimer;
+
+      function element(tag, className, value) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = value;
+        return node;
+      }
+
+      function formatDate(value) {
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return value;
+        return new Intl.DateTimeFormat('ru-RU', {
+          dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Moscow'
+        }).format(date);
+      }
+
+      function stateLabel(value) {
+        return value === 'available' ? 'Есть свободные места' : 'Свободных мест нет';
+      }
+
+      function seatLabel(seats) {
+        const category = new Intl.PluralRules('ru').select(seats);
+        const word = { one: 'место', few: 'места', many: 'мест', other: 'мест' }[category];
+        return `${seats} ${word}`;
+      }
+
+      function changeLabel(event) {
+        if (event.record_type === 'initial') return 'Первый подтверждённый результат: обнаружены свободные места.';
+        if (event.previous_state === 'none' && event.new_state === 'available') return 'Появились свободные места.';
+        if (event.previous_state === 'available' && event.new_state === 'none') return 'Свободные места закончились.';
+        return 'Изменился список доступных сеансов.';
+      }
+
+      function changedSlots(event) {
+        if (event.new_state !== 'available' || !Array.isArray(event.new_slots)) return [];
+        const oldSlots = Array.isArray(event.previous_slots) ? event.previous_slots : [];
+        const oldSeatsByTime = new Map(oldSlots.map(slot => [`${slot.date}|${slot.time}`, slot.seats]));
+        return event.new_slots.filter(slot => oldSeatsByTime.get(`${slot.date}|${slot.time}`) !== slot.seats);
+      }
+
+      function renderEvent(event) {
+        const card = element('article', 'event');
+        const head = element('header', 'event-head');
+        const date = element('time', 'date', formatDate(event.detected_at));
+        date.dateTime = event.detected_at;
+        head.append(
+          date,
+          element('span', 'kind', event.record_type === 'initial' ? 'Первое обнаружение' : 'Изменение доступности'),
+          element('span', 'mode', event.mode === 'group' ? 'Групповая запись' : 'Индивидуальная запись')
+        );
+
+        const body = element('div', 'event-body');
+        const relations = element('div', 'relations');
+        for (const association of event.associations || []) {
+          const relation = element('div', 'relation');
+          relation.append(element('span', 'city', association.city_name));
+          if (association.description_url) {
+            const link = element('a', 'excursion', association.excursion_name);
+            link.href = association.description_url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            relation.append(link);
+          } else {
+            relation.append(element('span', 'excursion', association.excursion_name));
+          }
+          relations.append(relation);
+        }
+        body.append(relations, element('p', 'change', changeLabel(event)));
+        body.append(element('span', `state${event.new_state === 'none' ? ' none' : ''}`, stateLabel(event.new_state)));
+
+        const sessions = changedSlots(event);
+        if (sessions.length) {
+          const section = element('section', 'sessions');
+          section.append(element('h2', '', 'Новые или обновившиеся сеансы'));
+          const list = element('ul', '');
+          for (const slot of sessions) {
+            list.append(element('li', '', `${slot.date} · ${slot.time} · ${seatLabel(slot.seats)}`));
+          }
+          section.append(list);
+          body.append(section);
+        }
+        card.append(head, body);
+        return card;
+      }
+
+      function updateCities(cities) {
+        const selected = cityFilter.value;
+        const options = [new Option('Все города', '')];
+        for (const city of cities || []) options.push(new Option(city.city_name, city.city_code));
+        cityFilter.replaceChildren(...options);
+        if ([...cityFilter.options].some(option => option.value === selected)) cityFilter.value = selected;
+      }
+
+      async function loadPage(append = false) {
+        if (loading && append) return;
+        if (activeController) activeController.abort();
+        const currentRequest = ++requestNumber;
+        const controller = new AbortController();
+        activeController = controller;
+        loading = true;
+        failedAppend = append;
+        moreButton.disabled = true;
+        errorNotice.classList.remove('show');
+        emptyState.hidden = true;
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(append ? nextOffset : 0) });
+        if (cityFilter.value) params.set('city', cityFilter.value);
+        if (searchFilter.value.trim()) params.set('q', searchFilter.value.trim());
+        try {
+          const response = await fetch(`/api/changes?${params.toString()}`, {
+            headers: { Accept: 'application/json' }, signal: controller.signal
+          });
+          const result = await response.json();
+          if (currentRequest !== requestNumber) return;
+          if (!response.ok) throw new Error(result.error || 'Не удалось загрузить историю.');
+          updateCities(result.cities);
+          if (!append) feed.replaceChildren();
+          for (const event of result.events) feed.append(renderEvent(event));
+          nextOffset = result.next_offset ?? result.offset + result.events.length;
+          hasMore = result.has_more;
+          moreButton.hidden = !hasMore;
+          emptyState.hidden = feed.childElementCount > 0;
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+          errorMessage.textContent = `${error.message || 'Ошибка загрузки истории.'} Проверьте соединение.`;
+          errorNotice.classList.add('show');
+          if (!append) {
+            feed.replaceChildren();
+            emptyState.hidden = true;
+          }
+          moreButton.hidden = !hasMore;
+        } finally {
+          if (currentRequest === requestNumber) {
+            activeController = null;
+            loading = false;
+            moreButton.disabled = false;
+          }
+        }
+      }
+
+      cityFilter.addEventListener('change', () => { nextOffset = 0; hasMore = false; loadPage(); });
+      searchFilter.addEventListener('input', () => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => { nextOffset = 0; hasMore = false; loadPage(); }, 250);
+      });
+      moreButton.addEventListener('click', () => loadPage(true));
+      retryButton.addEventListener('click', () => loadPage(failedAppend));
+      loadPage();
+    })();
+  </script>
+</body>
+</html>

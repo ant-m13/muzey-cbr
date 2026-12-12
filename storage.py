@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 AVAILABILITY_TTL = 30 * 60
 INCIDENT_TTL = 6 * 60 * 60
+AVAILABILITY_HISTORY_MAX_PAGE_SIZE = 100
+AVAILABILITY_HISTORY_MAX_OFFSET = 1_000_000
 
 
 class DatabaseIntegrityError(RuntimeError):
@@ -222,6 +224,132 @@ def _migrate(connection: sqlite3.Connection, version: int) -> None:
                 all_excursions INTEGER NOT NULL CHECK (all_excursions IN (0, 1)),
                 updated_at TEXT NOT NULL
             )"""
+        )
+    elif version == 7:
+        connection.execute(
+            """CREATE TABLE availability_history (
+                event_id TEXT PRIMARY KEY,
+                detected_at TEXT NOT NULL,
+                status_key TEXT NOT NULL,
+                mode TEXT NOT NULL CHECK (mode IN ('group', 'individual')),
+                record_type TEXT NOT NULL CHECK (record_type IN ('initial', 'change')),
+                previous_state TEXT CHECK (previous_state IS NULL OR previous_state IN ('available', 'none')),
+                previous_slots_json TEXT,
+                new_state TEXT NOT NULL CHECK (new_state IN ('available', 'none')),
+                new_slots_json TEXT NOT NULL,
+                search_text TEXT NOT NULL,
+                CHECK (
+                    (record_type = 'initial' AND previous_state IS NULL AND previous_slots_json IS NULL)
+                    OR (record_type = 'change' AND previous_state IS NOT NULL AND previous_slots_json IS NOT NULL)
+                )
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX availability_history_recent ON availability_history(detected_at DESC, event_id DESC)"
+        )
+        connection.execute(
+            "CREATE INDEX availability_history_by_status ON availability_history(status_key, detected_at DESC)"
+        )
+        connection.execute(
+            """CREATE TABLE availability_history_associations (
+                event_id TEXT NOT NULL REFERENCES availability_history(event_id) ON DELETE CASCADE,
+                city_code TEXT NOT NULL,
+                city_name TEXT NOT NULL,
+                city_tag TEXT NOT NULL,
+                city_name_search TEXT NOT NULL,
+                city_tag_search TEXT NOT NULL,
+                excursion_key TEXT NOT NULL,
+                excursion_name TEXT NOT NULL,
+                excursion_name_search TEXT NOT NULL,
+                description_url TEXT NOT NULL,
+                booking_url TEXT NOT NULL,
+                PRIMARY KEY (event_id, city_code, excursion_key)
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX availability_history_city_code ON availability_history_associations(city_code, event_id)"
+        )
+        connection.execute(
+            "CREATE INDEX availability_history_city_name ON availability_history_associations(city_name_search, event_id)"
+        )
+        connection.execute(
+            "CREATE INDEX availability_history_city_tag ON availability_history_associations(city_tag_search, event_id)"
+        )
+
+
+def _availability_snapshot(payload: dict | None) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    availability = payload.get('last_availability')
+    if not isinstance(availability, dict):
+        availability = payload
+    state = availability.get('state')
+    if state not in ('available', 'none'):
+        return None
+    slots = availability.get('slots', [])
+    if not isinstance(slots, list):
+        return None
+    return {'state': state, 'slots': slots}
+
+
+def _record_availability_history(
+    connection: sqlite3.Connection,
+    event_id: str,
+    status_key: str,
+    mode: str,
+    previous_payload: dict,
+    payload: dict,
+    associations: list[dict],
+) -> None:
+    previous = _availability_snapshot(previous_payload)
+    current = _availability_snapshot(payload)
+    if current is None or current == previous:
+        return
+
+    try:
+        detected_epoch = float(payload.get('checked_epoch', time.time()))
+        detected_at = datetime.fromtimestamp(detected_epoch, timezone.utc).isoformat(timespec='microseconds')
+    except (OverflowError, OSError, TypeError, ValueError):
+        detected_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+    search_parts = [status_key]
+    for association in associations:
+        search_parts.extend((
+            str(association.get('city_code') or ''),
+            str(association.get('city_name') or ''),
+            str(association.get('city_tag') or ''),
+            str(association.get('excursion_key') or ''),
+            str(association.get('excursion_name') or ''),
+            str(association.get('description_url') or ''),
+            str(association.get('booking_url') or ''),
+        ))
+    search_text = ' '.join(value for value in search_parts if value).casefold()
+    cursor = connection.execute(
+        """INSERT OR IGNORE INTO availability_history
+        (event_id, detected_at, status_key, mode, record_type, previous_state,
+         previous_slots_json, new_state, new_slots_json, search_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (event_id, detected_at, status_key, mode, 'initial' if previous is None else 'change',
+         previous.get('state') if previous else None,
+         json.dumps(previous['slots'], ensure_ascii=False) if previous else None,
+         current['state'], json.dumps(current['slots'], ensure_ascii=False), search_text),
+    )
+    if not cursor.rowcount:
+        return
+
+    for association in associations:
+        city_name = str(association.get('city_name') or '')
+        city_tag = str(association.get('city_tag') or '')
+        excursion_name = str(association.get('excursion_name') or '')
+        connection.execute(
+            """INSERT INTO availability_history_associations
+            (event_id, city_code, city_name, city_tag, city_name_search, city_tag_search,
+             excursion_key, excursion_name, excursion_name_search, description_url, booking_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (event_id, str(association.get('city_code') or ''), city_name, city_tag,
+             city_name.casefold(), city_tag.casefold(), str(association.get('excursion_key') or ''),
+             excursion_name, excursion_name.casefold(), str(association.get('description_url') or ''),
+             str(association.get('booking_url') or '')),
         )
 
 
@@ -732,6 +860,7 @@ def save_status_and_enqueue(
     admin_messages: dict[str, dict] | None = None,
     admin_availability_messages: dict[str, dict] | None = None,
     admin_channel_messages: dict[str, dict] | None = None,
+    history_associations: list[dict] | None = None,
 ) -> None:
     excursion_key, separator, mode = str(status_key).rpartition("|")
     if not separator or not excursion_key or mode not in ("group", "individual"):
@@ -761,6 +890,10 @@ def save_status_and_enqueue(
                 checked_at = excluded.checked_at""",
             (excursion_key, mode, json.dumps(payload, ensure_ascii=False), str(payload.get("checked_at", ""))),
         )
+        if event_id and history_associations is not None:
+            _record_availability_history(
+                connection, event_id, status_key, mode, previous, payload, history_associations
+            )
         if not event_id and not error_event_id:
             return
         parsed_keys = []
@@ -848,6 +981,110 @@ def _enqueue_messages(
         ).fetchone()[0]
         connection.executemany("INSERT OR IGNORE INTO notification_subscriptions VALUES (?, ?, ?)",
                                [(notification_id, *selection.rsplit('|', 1)) for selection in selections or set()])
+
+
+def get_availability_history(
+    database_path: Path,
+    city: str = '',
+    query: str = '',
+    limit: int = 30,
+    offset: int = 0,
+) -> dict:
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= AVAILABILITY_HISTORY_MAX_PAGE_SIZE
+    ):
+        raise ValueError(f'limit должен быть от 1 до {AVAILABILITY_HISTORY_MAX_PAGE_SIZE}.')
+    if (
+        isinstance(offset, bool)
+        or not isinstance(offset, int)
+        or not 0 <= offset <= AVAILABILITY_HISTORY_MAX_OFFSET
+    ):
+        raise ValueError(f'offset должен быть от 0 до {AVAILABILITY_HISTORY_MAX_OFFSET}.')
+    city_value = str(city or '').strip().casefold()
+    query_value = str(query or '').strip().casefold()
+    if len(city_value) > 160 or len(query_value) > 160:
+        raise ValueError('Параметр фильтра не должен превышать 160 символов.')
+
+    conditions = []
+    parameters: list[str | int] = []
+    if city_value:
+        conditions.append(
+            """EXISTS (
+                SELECT 1 FROM availability_history_associations AS city_filter
+                WHERE city_filter.event_id = availability_history.event_id
+                    AND (city_filter.city_code = ? OR city_filter.city_name_search = ?
+                        OR city_filter.city_tag_search = ?)
+            )"""
+        )
+        parameters.extend((city_value, city_value, city_value))
+    if query_value:
+        conditions.append('instr(availability_history.search_text, ?) > 0')
+        parameters.append(query_value)
+    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ''
+
+    with _connection(database_path) as connection, _read_transaction(connection):
+        rows = connection.execute(
+            f"""SELECT event_id, detected_at, status_key, mode, record_type, previous_state,
+                previous_slots_json, new_state, new_slots_json
+            FROM availability_history {where_clause}
+            ORDER BY detected_at DESC, event_id DESC LIMIT ? OFFSET ?""",
+            (*parameters, limit + 1, offset),
+        ).fetchall()
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        event_ids = [row['event_id'] for row in page_rows]
+        associations_by_event: dict[str, list[dict]] = {event_id: [] for event_id in event_ids}
+        if event_ids:
+            placeholders = ', '.join('?' for _ in event_ids)
+            association_rows = connection.execute(
+                f"""SELECT event_id, city_code, city_name, city_tag, excursion_key,
+                    excursion_name, description_url, booking_url
+                FROM availability_history_associations
+                WHERE event_id IN ({placeholders})
+                ORDER BY city_name_search, excursion_name_search, city_code, excursion_key""",
+                event_ids,
+            ).fetchall()
+            for association in association_rows:
+                associations_by_event[association['event_id']].append({
+                    'city_code': association['city_code'],
+                    'city_name': association['city_name'],
+                    'city_tag': association['city_tag'],
+                    'excursion_key': association['excursion_key'],
+                    'excursion_name': association['excursion_name'],
+                    'description_url': association['description_url'],
+                    'booking_url': association['booking_url'],
+                })
+        cities = connection.execute(
+            """SELECT city_code, city_name, city_tag
+            FROM availability_history_associations
+            GROUP BY city_code, city_name, city_tag, city_name_search
+            ORDER BY city_name_search, city_code"""
+        ).fetchall()
+
+    events = []
+    for row in page_rows:
+        events.append({
+            'event_id': row['event_id'],
+            'detected_at': row['detected_at'],
+            'status_key': row['status_key'],
+            'mode': row['mode'],
+            'record_type': row['record_type'],
+            'previous_state': row['previous_state'],
+            'previous_slots': json.loads(row['previous_slots_json']) if row['previous_slots_json'] is not None else None,
+            'new_state': row['new_state'],
+            'new_slots': json.loads(row['new_slots_json']),
+            'associations': associations_by_event[row['event_id']],
+        })
+    return {
+        'events': events,
+        'cities': [dict(row) for row in cities],
+        'limit': limit,
+        'offset': offset,
+        'has_more': has_more,
+        'next_offset': offset + limit if has_more else None,
+    }
 
 
 def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
@@ -987,17 +1224,29 @@ def queue_metrics(database_path: Path, now: float) -> dict:
             'next_attempt_epoch': row['next_attempt']}
 
 
-def cleanup_database(database_path: Path, now: float | None = None) -> dict:
+def cleanup_database(
+    database_path: Path,
+    now: float | None = None,
+    availability_history_days: int = 30,
+) -> dict:
+    if (
+        isinstance(availability_history_days, bool)
+        or not isinstance(availability_history_days, int)
+        or availability_history_days < 1
+    ):
+        raise ValueError('availability_history_days должен быть положительным целым числом.')
     now = time.time() if now is None else now
     now_utc = datetime.fromtimestamp(now, timezone.utc)
     outbox_cutoff = (now_utc - timedelta(days=30)).isoformat()
     processed_updates_cutoff = (now_utc - timedelta(days=7)).isoformat()
+    history_cutoff = (now_utc - timedelta(days=availability_history_days)).isoformat(timespec='microseconds')
     with _connection(database_path) as connection, _transaction(connection):
         outbox = connection.execute("DELETE FROM notification_outbox WHERE state IN ('sent', 'cancelled', 'failed') AND finished_at < ?",
                                     (outbox_cutoff,)).rowcount
         updates = connection.execute("DELETE FROM processed_updates WHERE processed_at < ?",
                                      (processed_updates_cutoff,)).rowcount
         connection.execute("DELETE FROM chat_cooldowns WHERE until_epoch <= ?", (now,))
+        connection.execute("DELETE FROM availability_history WHERE detected_at < ?", (history_cutoff,))
     return {'outbox': outbox, 'processed_updates': updates}
 
 
@@ -1048,6 +1297,15 @@ def _validate_restore_source(path: Path) -> None:
             connection.execute('SELECT notification_id, excursion_key, mode FROM notification_subscriptions LIMIT 0')
             connection.execute('SELECT update_id, processed_at FROM processed_updates LIMIT 0')
             connection.execute('SELECT chat_id, until_epoch FROM chat_cooldowns LIMIT 0')
+            connection.execute(
+                """SELECT event_id, detected_at, status_key, mode, record_type, previous_state,
+                    previous_slots_json, new_state, new_slots_json, search_text
+                FROM availability_history LIMIT 0"""
+            )
+            connection.execute(
+                """SELECT event_id, city_code, city_name, city_tag, excursion_key, excursion_name,
+                    description_url, booking_url FROM availability_history_associations LIMIT 0"""
+            )
             if connection.execute('PRAGMA foreign_key_check').fetchone() is not None:
                 raise ValueError('Нарушена ссылочная целостность схемы бота.')
             for row in connection.execute("SELECT excursion_key, mode, payload_json FROM statuses"):
@@ -1079,6 +1337,32 @@ def _validate_restore_source(path: Path) -> None:
                         seats = slot['seats']
                         if isinstance(seats, bool) or not isinstance(seats, int) or seats <= 0:
                             raise ValueError(f'Некорректная запись {field_path}.seats.')
+            for row in connection.execute(
+                """SELECT event_id, record_type, previous_state, previous_slots_json, new_state, new_slots_json
+                FROM availability_history"""
+            ):
+                if row['record_type'] not in ('initial', 'change') or (
+                    (row['record_type'] == 'initial') != (
+                        row['previous_state'] is None and row['previous_slots_json'] is None
+                    )
+                ):
+                    raise ValueError(f"Некорректная запись availability_history[{row['event_id']}].record_type.")
+                for suffix, state, slots_json in (
+                    ('previous', row['previous_state'], row['previous_slots_json']),
+                    ('new', row['new_state'], row['new_slots_json']),
+                ):
+                    if state is None and slots_json is None:
+                        continue
+                    try:
+                        slots = json.loads(slots_json)
+                    except (json.JSONDecodeError, TypeError) as error:
+                        raise ValueError(
+                            f"Некорректная запись availability_history[{row['event_id']}].{suffix}_slots_json."
+                        ) from error
+                    if state not in ('available', 'none') or not isinstance(slots, list):
+                        raise ValueError(
+                            f"Некорректная запись availability_history[{row['event_id']}].{suffix} доступности."
+                        )
             for row in connection.execute("SELECT id, kind, payload_json FROM notification_outbox"):
                 try:
                     payload = json.loads(row['payload_json'])

@@ -55,12 +55,29 @@ def _schedule_time(name: str, default: str) -> tuple[int, int]:
     return hour, minute
 
 
+def _positive_days(name: str, default: int) -> int:
+    value = os.environ.get(name, str(default)).strip()
+    try:
+        days = int(value)
+    except ValueError:
+        days = 0
+    if days >= 1:
+        return days
+    print(
+        f"Предупреждение: {name} должен содержать положительное целое число дней; "
+        f"используется значение по умолчанию {default}.",
+        flush=True,
+    )
+    return default
+
+
 SITE_REFRESH_SECONDS = _schedule_seconds("SITE_REFRESH_SECONDS", 15 * 60)
 SITE_FAST_REFRESH_SECONDS = _schedule_seconds("SITE_FAST_REFRESH_SECONDS", 60)
 POLL_SECONDS = SITE_FAST_REFRESH_SECONDS
 SITE_NIGHT_REFRESH_SECONDS = _schedule_seconds("SITE_NIGHT_REFRESH_SECONDS", 0, allow_zero=True)
 SITE_NIGHT_START = _schedule_time("SITE_NIGHT_START", "00:00")
 SITE_NIGHT_END = _schedule_time("SITE_NIGHT_END", "08:00")
+AVAILABILITY_HISTORY_DAYS = _positive_days("AVAILABILITY_HISTORY_DAYS", 30)
 if SITE_NIGHT_START == SITE_NIGHT_END:
     raise ValueError("SITE_NIGHT_START и SITE_NIGHT_END должны отличаться.")
 
@@ -76,6 +93,7 @@ STATUS_WEB_PORT = int(os.environ.get("STATUS_WEB_PORT", "8080"))
 STATUS_WEB_FILE = Path(__file__).parent / "web" / "index.html"
 SETTINGS_WEB_FILE = Path(__file__).parent / "web" / "settings.html"
 PRIVACY_WEB_FILE = Path(__file__).parent / "web" / "privacy.html"
+CHANGES_WEB_FILE = Path(__file__).parent / "web" / "changes.html"
 CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -313,6 +331,25 @@ def subscription_key(excursion_key: str, mode: str) -> str:
 def city_hashtag(city_name: str) -> str:
     tag = re.sub(r"\W+", "_", city_name, flags=re.UNICODE).strip("_")
     return f"#{tag}" if tag else ""
+
+
+def availability_history_associations(route: dict) -> list[dict]:
+    entries = catalog_index(CATALOG)['selections']
+    associations = []
+    for selection in sorted(route.get('subscription_keys', set())):
+        entry = entries.get(selection)
+        if not entry or entry['reservation_urls'].get(route['mode']) != route['url']:
+            continue
+        associations.append({
+            'city_code': entry['city_code'],
+            'city_name': entry['city_name'],
+            'city_tag': city_hashtag(entry['city_name']),
+            'excursion_key': entry['key'],
+            'excursion_name': entry['name'],
+            'description_url': entry['description_url'],
+            'booking_url': route['url'],
+        })
+    return associations
 
 
 def legacy_subscription_key_mapping() -> dict[str, str]:
@@ -1934,6 +1971,23 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/changes":
+            query = urllib.parse.parse_qs(parsed_url.query)
+            try:
+                limit = int(query.get('limit', ['30'])[0])
+                offset = int(query.get('offset', ['0'])[0])
+                history = storage.get_availability_history(
+                    DATABASE_FILE,
+                    city=query.get('city', [''])[0],
+                    query=query.get('q', [''])[0],
+                    limit=limit,
+                    offset=offset,
+                )
+            except ValueError as error:
+                self._send_json(400, {'ok': False, 'error': str(error)})
+                return
+            self._send_json(200, history)
+            return
         if path == "/api/status":
             query = urllib.parse.parse_qs(parsed_url.query)
             if query.get("all", [""])[0] == "1":
@@ -1967,6 +2021,8 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             web_file = SETTINGS_WEB_FILE
         elif path == "/privacy":
             web_file = PRIVACY_WEB_FILE
+        elif path == "/changes":
+            web_file = CHANGES_WEB_FILE
         elif path in ("/", "/index.html"):
             web_file = STATUS_WEB_FILE
         else:
@@ -2246,6 +2302,7 @@ def _check_site_route(
                     error_message_factory=create_error_message,
                     admin_messages=admin_messages,
                     admin_channel_messages=admin_channel_messages,
+                    history_associations=availability_history_associations(route) if event_id else None,
                 )
             except Exception as error:
                 set_storage_health(error, route['status_key'])
@@ -2567,7 +2624,7 @@ def site_availability_loop(state: dict) -> None:
             )
         schedule_due_routes(routes, state, watch_time, selected_keys)
         if time.monotonic() >= next_cleanup:
-            storage.cleanup_database(DATABASE_FILE)
+            storage.cleanup_database(DATABASE_FILE, availability_history_days=AVAILABILITY_HISTORY_DAYS)
             next_cleanup = time.monotonic() + 3600
         SITE_CHECK_REQUESTED.wait(1)
 

@@ -7,6 +7,7 @@ services:
     environment:
       BOT_DATA_DIR: /data
       STATUS_WEB_PORT: 8080
+      AVAILABILITY_HISTORY_DAYS: ${AVAILABILITY_HISTORY_DAYS:-30}
       TZ: Europe/Moscow
     volumes:
       - bot_data:/data
