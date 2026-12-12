@@ -10,7 +10,7 @@ import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 
 SCHEMA_VERSION = "8"
@@ -1319,7 +1319,10 @@ def get_availability_history(
     return result
 
 
-def _validate_notification_batch(connection: sqlite3.Connection, now: float) -> set[int]:
+def _validate_notification_batch(
+    connection: sqlite3.Connection,
+    now: float,
+) -> tuple[set[int], list[str]]:
     cursor_row = connection.execute(
         "SELECT value FROM metadata WHERE key = 'notification_validation_cursor'"
     ).fetchone()
@@ -1332,7 +1335,7 @@ def _validate_notification_batch(connection: sqlite3.Connection, now: float) -> 
         rows = connection.execute(OUTBOX_VALIDATION_BATCH_SELECT_SQL, (0,)).fetchall()
         cursor_id = 0
     if not rows:
-        return set()
+        return set(), []
     notification_ids = [row['id'] for row in rows]
     placeholders = ', '.join('?' for _ in notification_ids)
     connection.execute(
@@ -1346,6 +1349,14 @@ def _validate_notification_batch(connection: sqlite3.Connection, now: float) -> 
             now,
         ),
     )
+    cancelled_status_keys = [
+        row['status_key']
+        for row in connection.execute(
+            f"""SELECT status_key FROM notification_outbox
+            WHERE id IN ({placeholders}) AND state = 'cancelled'""",
+            notification_ids,
+        ).fetchall()
+    ]
     next_cursor = notification_ids[-1]
     if next_cursor != cursor_id:
         connection.execute(
@@ -1353,18 +1364,25 @@ def _validate_notification_batch(connection: sqlite3.Connection, now: float) -> 
             ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
             (str(next_cursor),),
         )
-    return set(notification_ids)
+    return set(notification_ids), cancelled_status_keys
 
 
-def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
+def claim_notification(
+    database_path: Path,
+    now: float,
+    lease_seconds: int = 60,
+    on_cancelled: Callable[[list[str]], None] | None = None,
+) -> dict | None:
     with _connection(database_path) as connection, _transaction(connection):
-        validated_ids = _validate_notification_batch(connection, now)
+        validated_ids, cancelled_status_keys = _validate_notification_batch(connection, now)
+        if cancelled_status_keys and on_cancelled is not None:
+            on_cancelled(cancelled_status_keys)
         for _ in range(OUTBOX_VALIDATION_BATCH_SIZE):
             row = connection.execute(
                 """SELECT notification_outbox.id, notification_outbox.chat_id,
                     notification_outbox.payload_json, notification_outbox.attempts,
                     notification_outbox.kind, notification_outbox.status_key, notification_outbox.version,
-                    notification_outbox.expires_at
+                    notification_outbox.expires_at, notification_outbox.created_at
                 FROM notification_outbox
                 WHERE ((state = 'pending' AND available_at <= ?)
                     OR (state = 'processing' AND lease_until <= ?))
@@ -1385,6 +1403,8 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
                     ),
                 )
                 if connection.execute('SELECT changes()').fetchone()[0]:
+                    if on_cancelled is not None:
+                        on_cancelled([row['status_key']])
                     next_candidate = connection.execute(
                         """SELECT notification_outbox.id
                         FROM notification_outbox
@@ -1412,6 +1432,7 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
                 "status_key": row["status_key"],
                 "version": row["version"],
                 "expires_at": float(row["expires_at"]),
+                "created_at": row["created_at"],
             }
         return None
 

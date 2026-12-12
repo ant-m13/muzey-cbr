@@ -16,6 +16,7 @@ import random
 import re
 import socket
 import sqlite3
+import statistics
 import tempfile
 import threading
 import time
@@ -23,7 +24,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timedelta
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html.parser import HTMLParser
@@ -210,6 +212,69 @@ LAST_DELIVERY_EPOCH = 0.0
 TELEGRAM_POLL = {'state': 'starting', 'last_success_epoch': 0.0, 'pause_until': 0.0, 'last_error': ''}
 TELEGRAM_DELIVERY = {'state': 'running', 'pause_until': 0.0, 'last_error': ''}
 TELEGRAM_AUTH_RETRY_SECONDS = 30
+PERFORMANCE_SAMPLE_LIMIT = 2048
+
+
+class RoutePerformanceMetrics:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.started_at = time.time()
+        self._samples = {
+            mode: {
+                metric: deque(maxlen=PERFORMANCE_SAMPLE_LIMIT)
+                for metric in ('queue_wait', 'museum_response', 'delivery')
+            }
+            for mode in ('ordinary', 'fast')
+        }
+        self._counters = {mode: {} for mode in ('ordinary', 'fast')}
+
+    def observe(self, mode: str, metric: str, seconds: float) -> None:
+        with self._lock:
+            self._samples[mode][metric].append(max(0.0, seconds))
+
+    def increment(self, mode: str, counter: str) -> None:
+        with self._lock:
+            counters = self._counters[mode]
+            counters[counter] = counters.get(counter, 0) + 1
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            result = {'started_at': self.started_at, 'modes': {}}
+            for mode, metrics in self._samples.items():
+                mode_result = {'counters': dict(self._counters[mode]), 'durations': {}}
+                for metric, samples in metrics.items():
+                    ordered = sorted(samples)
+                    if ordered:
+                        mode_result['durations'][metric] = {
+                            'median': statistics.median(ordered),
+                            'p95': ordered[max(0, math.ceil(len(ordered) * 0.95) - 1)],
+                            'samples': len(ordered),
+                        }
+                    else:
+                        mode_result['durations'][metric] = None
+                result['modes'][mode] = mode_result
+            return result
+
+
+ROUTE_PERFORMANCE = RoutePerformanceMetrics()
+
+
+def route_performance_mode(url: str = '', priority: int | None = None) -> str:
+    if priority is not None:
+        return 'fast' if priority in (-1, 0) else 'ordinary'
+    with SITE_CHECK_LOCK:
+        return 'fast' if url in SITE_FAST_URLS else 'ordinary'
+
+
+def notification_performance_mode(notification: dict) -> str:
+    route = catalog_index(CATALOG)['by_status'].get(notification.get('status_key', ''), {})
+    return route_performance_mode(route.get('url', ''))
+
+
+def record_notification_cancellations(status_keys: list[str]) -> None:
+    for status_key in status_keys:
+        mode = notification_performance_mode({'status_key': status_key})
+        ROUTE_PERFORMANCE.increment(mode, 'cancelled')
 
 
 class TelegramAPIError(Exception):
@@ -829,6 +894,7 @@ def admin_panel_text() -> str:
     }
     stats = storage.get_subscription_statistics(DATABASE_FILE, valid_subscriptions)
     scheduler = scheduler_snapshot()
+    performance = ROUTE_PERFORMANCE.snapshot()
     heartbeat_age = (
         max(0, int(time.time() - scheduler["heartbeat_epoch"]))
         if scheduler["heartbeat_epoch"]
@@ -856,6 +922,35 @@ def admin_panel_text() -> str:
         f"перезапусков: <b>{scheduler['restart_count']}</b>",
         f"Последний обход: <b>{last_scan}</b>",
     ]
+    sections.append("<b>Задержки маршрутов с момента запуска</b>")
+    for mode, title in (("ordinary", "Обычный"), ("fast", "Ускоренный")):
+        mode_metrics = performance['modes'][mode]
+        durations = mode_metrics['durations']
+        duration_labels = (
+            ('queue_wait', 'очередь URL'),
+            ('museum_response', 'ответ музея'),
+            ('delivery', 'доставка'),
+        )
+        formatted_durations = []
+        for metric, label in duration_labels:
+            sample = durations[metric]
+            if sample is None:
+                formatted_durations.append(f"{label}: нет данных")
+            else:
+                formatted_durations.append(
+                    f"{label}: медиана {sample['median'] * 1000:.0f} мс · "
+                    f"p95 {sample['p95'] * 1000:.0f} мс · n={sample['samples']}"
+                )
+        counters = mode_metrics['counters']
+        sections.append(
+            f"<b>{title}</b> · " + " · ".join(formatted_durations) + "\n"
+            f"Проверок: {counters.get('museum_attempts', 0)} · "
+            f"повторов: {counters.get('museum_retries', 0)} · "
+            f"отмен перед отправкой: {counters.get('cancelled', 0)} · "
+            f"музей 429/5xx: {counters.get('museum_429', 0)}/{counters.get('museum_5xx', 0)} · "
+            f"Telegram 429/5xx: {counters.get('telegram_429', 0)}/{counters.get('telegram_5xx', 0)} · "
+            f"повторных отправок: {counters.get('telegram_retries', 0)}"
+        )
     if scheduler["last_error"]:
         sections.append(f"Последняя ошибка планировщика: {html.escape(scheduler['last_error'])}")
     by_city = {}
@@ -2280,8 +2375,10 @@ def _check_site_route(
     minimum_age_seconds: float,
     state: dict,
     expected_interval_seconds: int,
+    metric_mode: str | None = None,
 ) -> str:
     url = route["url"]
+    metric_mode = metric_mode or route_performance_mode(url)
     now = time.monotonic()
     with SITE_CHECK_LOCK:
         if url in SITE_IN_PROGRESS:
@@ -2293,6 +2390,7 @@ def _check_site_route(
             return "skipped"
         SITE_IN_PROGRESS.add(url)
         SITE_ACTIVE_SINCE[url] = time.time()
+        is_retry = SITE_FAILURE_COUNTS.get(url, 0) > 0
         previous_attempt_epoch = SITE_LAST_ATTEMPT_EPOCH.get(url)
         SITE_LAST_CHECKED[url] = now
         SITE_LAST_ATTEMPT_EPOCH[url] = time.time()
@@ -2301,10 +2399,20 @@ def _check_site_route(
         status_name = route["status_key"].rsplit("|", 1)[0]
         attempt_epoch = time.time()
         attempt_at = datetime.fromtimestamp(attempt_epoch, MOSCOW).strftime("%d.%m.%Y %H:%M:%S")
+        fetch_started = time.monotonic()
         try:
             _, result = fetch_page(((status_name, route["mode"]), url))
         except Exception as error:
             result = {"state": "error", "detail": f"Ошибка проверки: {error}"}
+        ROUTE_PERFORMANCE.observe(metric_mode, 'museum_response', time.monotonic() - fetch_started)
+        ROUTE_PERFORMANCE.increment(metric_mode, 'museum_attempts')
+        if is_retry:
+            ROUTE_PERFORMANCE.increment(metric_mode, 'museum_retries')
+        http_status = int(result.get('http_status', 0) or 0)
+        if http_status == 429:
+            ROUTE_PERFORMANCE.increment(metric_mode, 'museum_429')
+        elif http_status >= 500:
+            ROUTE_PERFORMANCE.increment(metric_mode, 'museum_5xx')
         previous = state.setdefault("statuses", {}).get(route["status_key"], {})
         previous_availability = previous.get("last_availability")
         if not isinstance(previous_availability, dict) and previous.get("state") in ("available", "none"):
@@ -2502,12 +2610,24 @@ def _site_queue_worker() -> None:
             if SITE_SCHEDULED.get(route["url"]) != (priority, sequence):
                 SITE_ROUTE_QUEUE.task_done()
                 continue
+            enqueued_at = SITE_ENQUEUED.get(route['url'], time.time())
+        ROUTE_PERFORMANCE.observe(
+            route_performance_mode(priority=priority),
+            'queue_wait',
+            time.time() - enqueued_at,
+        )
         try:
             # Re-evaluate the interval at dequeue: the fast window or last
             # subscription may have disappeared while the route was waiting.
             expected_interval_seconds = route_refresh_interval(route['url'], time.time())
             minimum_age_seconds = 0 if priority == -1 else expected_interval_seconds
-            result = _check_site_route(route, minimum_age_seconds, state, expected_interval_seconds)
+            result = _check_site_route(
+                route,
+                minimum_age_seconds,
+                state,
+                expected_interval_seconds,
+                route_performance_mode(priority=priority),
+            )
             if result not in ("skipped",):
                 record_scheduler_scan(int(result in ("available", "none")), int(result in ("error", "unknown")))
         except Exception as error:
@@ -2616,6 +2736,7 @@ def _cancel_notification_delivery(notification: dict, reason: str) -> None:
     _persist_notification_state(
         notification['id'], storage.cancel_notification, DATABASE_FILE, notification['id'], reason
     )
+    ROUTE_PERFORMANCE.increment(notification_performance_mode(notification), 'cancelled')
 
 
 def _defer_notification_for_refresh(notification: dict, route_url: str, reason: str) -> None:
@@ -2764,7 +2885,11 @@ def deliver_one_notification() -> bool:
             return False
         TELEGRAM_DELIVERY.update(state='running', pause_until=0.0, last_error='')
     try:
-        notification = storage.claim_notification(DATABASE_FILE, time.time())
+        notification = storage.claim_notification(
+            DATABASE_FILE,
+            time.time(),
+            on_cancelled=record_notification_cancellations,
+        )
     except Exception as error:
         set_storage_health(error, 'outbox_claim')
         raise
@@ -2772,6 +2897,7 @@ def deliver_one_notification() -> bool:
     _clear_terminal_notification_health()
     if notification is None:
         return False
+    metric_mode = notification_performance_mode(notification)
     rendered_selections = None
     try:
         message = dict(notification['payload'])
@@ -2779,10 +2905,7 @@ def deliver_one_notification() -> bool:
             not TELEGRAM_ADMIN_CHANNEL_ID
             or str(notification['chat_id']) != str(TELEGRAM_ADMIN_CHANNEL_ID)
         ):
-            _persist_notification_state(
-                notification['id'], storage.cancel_notification, DATABASE_FILE,
-                notification['id'], 'Канал уведомлений отключён или изменился.',
-            )
+            _cancel_notification_delivery(notification, 'Канал уведомлений отключён или изменился.')
             return True
         recipient = str(notification['chat_id'])
         message['chat_id'] = recipient
@@ -2790,10 +2913,7 @@ def deliver_one_notification() -> bool:
             statuses = storage.get_statuses(DATABASE_FILE, {notification['status_key']})
             result = statuses.get(notification['status_key'], {})
             if str(result.get('availability_version', 'legacy')) != str(notification['version']):
-                _persist_notification_state(
-                    notification['id'], storage.cancel_notification, DATABASE_FILE,
-                    notification['id'], 'Событие заменено более актуальным статусом.',
-                )
+                _cancel_notification_delivery(notification, 'Событие заменено более актуальным статусом.')
                 return True
             availability = result.get('last_availability') or result
             route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
@@ -2813,24 +2933,14 @@ def deliver_one_notification() -> bool:
                     selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
                     changed = route_keys & selected
                 if not selected or not changed:
-                    _persist_notification_state(
-                        notification['id'],
-                        storage.cancel_notification,
-                        DATABASE_FILE,
-                        notification['id'],
-                        'Подписка отключена или маршрут отсутствует в каталоге.',
+                    _cancel_notification_delivery(
+                        notification, 'Подписка отключена или маршрут отсутствует в каталоге.'
                     )
                     return True
             elif notification['kind'] == 'admin_channel_availability':
                 route_keys = set(route.get('subscription_keys', set()))
                 if not route_keys:
-                    _persist_notification_state(
-                        notification['id'],
-                        storage.cancel_notification,
-                        DATABASE_FILE,
-                        notification['id'],
-                        'Маршрут отсутствует в каталоге.',
-                    )
+                    _cancel_notification_delivery(notification, 'Маршрут отсутствует в каталоге.')
                     return True
                 selected = route_keys
                 changed = route_keys
@@ -2838,10 +2948,7 @@ def deliver_one_notification() -> bool:
                 selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
                 changed = route.get('subscription_keys', set()) & selected
                 if not changed:
-                    _persist_notification_state(
-                        notification['id'], storage.cancel_notification, DATABASE_FILE,
-                        notification['id'], 'Подписка отключена.',
-                    )
+                    _cancel_notification_delivery(notification, 'Подписка отключена.')
                     return True
             delivery_statuses = storage.get_statuses(
                 DATABASE_FILE,
@@ -2867,34 +2974,40 @@ def deliver_one_notification() -> bool:
             )
             if incident.get('state') not in ('error', 'unknown') or not incident.get('incident_version') or \
                     str(incident['incident_version']) != str(notification['version']):
-                _persist_notification_state(
-                    notification['id'], storage.cancel_notification, DATABASE_FILE,
-                    notification['id'], 'Сбой устранён или заменён другим событием.',
-                )
+                _cancel_notification_delivery(notification, 'Сбой устранён или заменён другим событием.')
                 return True
             if notification['kind'] == 'admin_error' and recipient not in {
                 str(admin_id) for admin_id in ADMIN_IDS
             }:
-                _persist_notification_state(
-                    notification['id'], storage.cancel_notification, DATABASE_FILE,
-                    notification['id'], 'Получатель больше не является администратором.',
-                )
+                _cancel_notification_delivery(notification, 'Получатель больше не является администратором.')
                 return True
             if notification['kind'] == 'user_error' and not storage.user_error_notification_is_active(
                 DATABASE_FILE, notification['id'], recipient
             ):
-                _persist_notification_state(
-                    notification['id'], storage.cancel_notification, DATABASE_FILE,
-                    notification['id'], 'Подписка на оповещения о сбоях отключена.',
-                )
+                _cancel_notification_delivery(notification, 'Подписка на оповещения о сбоях отключена.')
                 return True
         if not _notification_ready_to_send(notification, recipient, message, rendered_selections):
             return True
+        if notification['attempts'] > 1:
+            ROUTE_PERFORMANCE.increment(metric_mode, 'telegram_retries')
         if message['method'] == 'sendMessage':
             send_message(recipient, message['message'])
         else:
             send_rich_message(recipient, message['message'])
+        try:
+            created_at = datetime.fromisoformat(notification['created_at'])
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            created_epoch = created_at.timestamp()
+        except (KeyError, TypeError, ValueError):
+            created_epoch = time.time()
+        ROUTE_PERFORMANCE.observe(metric_mode, 'delivery', time.time() - created_epoch)
     except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
+        if isinstance(error, TelegramAPIError):
+            if error.error_code == 429:
+                ROUTE_PERFORMANCE.increment(metric_mode, 'telegram_429')
+            elif error.error_code >= 500:
+                ROUTE_PERFORMANCE.increment(metric_mode, 'telegram_5xx')
         if isinstance(error, TelegramAPIError) and error.error_code == 401:
             TELEGRAM_DELIVERY.update(state='auth_error', pause_until=time.time() + TELEGRAM_AUTH_RETRY_SECONDS,
                                      last_error=str(error))

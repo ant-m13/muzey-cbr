@@ -743,8 +743,8 @@ class NotificationTests(DatabaseCase):
         self.enqueue()
         original_claim = storage.claim_notification
 
-        def claim_then_change(database, now, lease_seconds=60):
-            notification = original_claim(database, now, lease_seconds)
+        def claim_then_change(database, now, lease_seconds=60, **kwargs):
+            notification = original_claim(database, now, lease_seconds, **kwargs)
             if notification:
                 current = storage.get_statuses(database)[KEY]
                 current['last_availability'] = {'state': 'available', 'slots': [{**SLOT, 'seats': 2}]}
