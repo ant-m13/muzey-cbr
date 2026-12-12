@@ -35,11 +35,11 @@
     .resource-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
     .resource-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
     .resource-links svg { width: 16px; height: 16px; }
-    .filters { display: grid; grid-template-columns: minmax(180px, 250px) minmax(220px, 1fr); gap: 12px; margin: 24px 0 14px; }
+    .filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 24px 0 14px; }
     .field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
-    .field input, .field select { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
-    .field input:focus, .field select:focus { border-color: var(--green); outline: 2px solid #29292922; }
-    a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #29292988; outline-offset: 2px; }
+    .field input { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
+    .field input:focus { border-color: var(--green); outline: 2px solid #29292922; }
+    a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid #29292988; outline-offset: 2px; }
     .notice { display: none; margin: 0 0 14px; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; }
     .notice.show { display: block; }
     .notice.error { background: var(--red-soft); color: var(--red); }
@@ -54,7 +54,8 @@
     .event-body { padding: 15px 17px 17px; }
     .relations { display: grid; gap: 7px; margin: 0 0 14px; }
     .relation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; font-size: 13px; line-height: 1.4; }
-    .city { color: var(--muted); font-size: 12px; font-weight: 650; }
+    .city-tag { min-height: 28px; border: 1px solid #eadb75; border-radius: 999px; padding: 5px 10px; background: #fff9d6; color: #5e4d00; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .city-tag:hover { border-color: #d4bd20; background: #fff4a8; }
     .excursion { color: var(--ink); font-weight: 700; text-decoration: none; }
     .excursion:hover { text-decoration: underline; text-underline-offset: 3px; }
     .change { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.45; }
@@ -71,7 +72,7 @@
     [hidden] { display: none !important; }
     @media (max-width: 620px) {
       .page { width: min(100% - 24px, 560px); padding: 20px 0 34px; }
-      .filters { grid-template-columns: 1fr; gap: 10px; margin-top: 19px; }
+      .filters { margin-top: 19px; }
       .event-head { align-items: flex-start; flex-direction: column; padding: 13px 14px; }
       .event-body { padding: 14px; }
       .relation { align-items: flex-start; flex-direction: column; gap: 2px; }
@@ -95,10 +96,7 @@
       </a>
     </nav>
 
-    <section class="filters" aria-label="Фильтры истории">
-      <label class="field">Город
-        <select id="city-filter"><option value="">Все города</option></select>
-      </label>
+    <section class="filters" aria-label="Поиск по истории">
       <label class="field">Поиск по городу, экскурсии или тегу
         <input id="search-filter" type="search" maxlength="160" placeholder="#Нижний_Новгород" autocomplete="off">
       </label>
@@ -111,7 +109,6 @@
   <script>
     (() => {
       const PAGE_SIZE = 30;
-      const cityFilter = document.getElementById('city-filter');
       const searchFilter = document.getElementById('search-filter');
       const feed = document.getElementById('feed');
       const errorNotice = document.getElementById('load-error');
@@ -181,7 +178,17 @@
         const relations = element('div', 'relations');
         for (const association of event.associations || []) {
           const relation = element('div', 'relation');
-          relation.append(element('span', 'city', association.city_name));
+          const cityTag = element('button', 'city-tag', association.city_tag || association.city_name);
+          cityTag.type = 'button';
+          cityTag.setAttribute('aria-label', `Показать изменения по городу ${association.city_name}`);
+          cityTag.addEventListener('click', () => {
+            clearTimeout(debounceTimer);
+            searchFilter.value = cityTag.textContent;
+            nextOffset = 0;
+            hasMore = false;
+            loadPage();
+          });
+          relation.append(cityTag);
           if (association.description_url) {
             const link = element('a', 'excursion', association.excursion_name);
             link.href = association.description_url;
@@ -211,14 +218,6 @@
         return card;
       }
 
-      function updateCities(cities) {
-        const selected = cityFilter.value;
-        const options = [new Option('Все города', '')];
-        for (const city of cities || []) options.push(new Option(city.city_name, city.city_code));
-        cityFilter.replaceChildren(...options);
-        if ([...cityFilter.options].some(option => option.value === selected)) cityFilter.value = selected;
-      }
-
       async function loadPage(append = false) {
         if (loading && append) return;
         if (activeController) activeController.abort();
@@ -231,7 +230,6 @@
         errorNotice.classList.remove('show');
         emptyState.hidden = true;
         const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(append ? nextOffset : 0) });
-        if (cityFilter.value) params.set('city', cityFilter.value);
         if (searchFilter.value.trim()) params.set('q', searchFilter.value.trim());
         try {
           const response = await fetch(`/api/changes?${params.toString()}`, {
@@ -240,7 +238,6 @@
           const result = await response.json();
           if (currentRequest !== requestNumber) return;
           if (!response.ok) throw new Error(result.error || 'Не удалось загрузить историю.');
-          updateCities(result.cities);
           if (!append) feed.replaceChildren();
           for (const event of result.events) feed.append(renderEvent(event));
           nextOffset = result.next_offset ?? result.offset + result.events.length;
@@ -265,7 +262,6 @@
         }
       }
 
-      cityFilter.addEventListener('change', () => { nextOffset = 0; hasMore = false; loadPage(); });
       searchFilter.addEventListener('input', () => {
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => { nextOffset = 0; hasMore = false; loadPage(); }, 250);

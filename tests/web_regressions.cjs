@@ -8,9 +8,10 @@ function element(tag = 'div') {
   return {
     tagName: tag, children: [], dataset: {}, value: '', hidden: false,
     textContent: '', selectedOptions: [], classList: { add() {}, remove() {} },
+    listeners: {},
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
-    setAttribute() {}, addEventListener() {},
+    setAttribute() {}, addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); },
   };
 }
 
@@ -23,6 +24,7 @@ function surface(filename, fetch, search = '') {
   const confirmations = [];
   const context = vm.createContext({
     console, URL, URLSearchParams, AbortController,
+    clearTimeout() {},
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     document: { hidden: true, getElementById: get, querySelector: get,
       createElement: element, addEventListener() {}, title: '' },
@@ -126,5 +128,24 @@ const data = (subscriptions, version = '1') => ({
   assert.doesNotThrow(() => new vm.Script(changesScripts[0][1]));
   assert.ok(changesPage.includes('fetch(`/api/changes?${params.toString()}`'));
   assert.ok(changesPage.includes('@media (max-width: 620px)'));
-  console.log('PASS changes page: inline script syntax, API request, mobile layout');
+  assert.ok(!changesPage.includes('id="city-filter"'));
+  const changesRequests = [];
+  const historyPayload = { events: [{ event_id: 'history-1', detected_at: '2026-01-01T10:00:00Z',
+    record_type: 'change', mode: 'group', previous_state: 'none', new_state: 'available',
+    previous_slots: [], new_slots: [], associations: [{ city_name: 'Нижний Новгород',
+      city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: '' }] }],
+    offset: 0, next_offset: 1, has_more: false };
+  const changesApp = surface('changes.html', async (url) => {
+    changesRequests.push(url);
+    return response(historyPayload);
+  });
+  await settle();
+  assert.equal(changesRequests.length, 1);
+  const cityTag = changesApp.elements.get('feed').children[0].children[1].children[0].children[0].children[0];
+  assert.equal(cityTag.textContent, '#Нижний_Новгород');
+  cityTag.listeners.click[0]();
+  await settle();
+  assert.equal(changesApp.elements.get('search-filter').value, '#Нижний_Новгород');
+  assert.equal(new URL(changesRequests.at(-1), 'https://test.invalid').searchParams.get('q'), '#Нижний_Новгород');
+  console.log('PASS changes page: inline script, API, mobile layout, clickable city-tag filtering');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
