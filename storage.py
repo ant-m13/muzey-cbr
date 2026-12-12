@@ -13,11 +13,43 @@ from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 AVAILABILITY_TTL = 30 * 60
 INCIDENT_TTL = 6 * 60 * 60
 AVAILABILITY_HISTORY_MAX_PAGE_SIZE = 100
 AVAILABILITY_HISTORY_MAX_OFFSET = 1_000_000
+OUTDATED_NOTIFICATION_STATUS_SQL = """NOT EXISTS (
+    SELECT 1 FROM statuses
+    WHERE notification_outbox.status_key || '' = excursion_key || '|' || mode
+        AND CASE WHEN notification_outbox.kind IN (
+            'availability', 'admin_availability', 'admin_channel_availability'
+        )
+            THEN CAST(json_extract(payload_json, '$.availability_version') AS TEXT) = notification_outbox.version
+            ELSE json_extract(payload_json, '$.state') IN ('error', 'unknown')
+                AND json_extract(payload_json, '$.incident_version') = notification_outbox.version
+        END
+)"""
+OUTDATED_NOTIFICATION_CANCELLATION_SQL = f"""UPDATE notification_outbox
+    SET state = 'cancelled', lease_until = 0, awaiting_refresh = 0,
+        finished_at = ?, last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
+    WHERE state IN ('pending', 'processing') AND (
+        expires_at <= ? OR {OUTDATED_NOTIFICATION_STATUS_SQL}
+        OR (kind NOT IN ('admin_error', 'admin_availability', 'admin_channel_availability') AND NOT EXISTS (
+            SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
+            JOIN users USING (chat_id)
+            WHERE links.notification_id = notification_outbox.id
+                AND subscriptions.chat_id = notification_outbox.chat_id
+                AND (notification_outbox.kind != 'user_error' OR users.monitoring_error_notifications = 1)
+        )) OR (kind = 'admin_availability' AND NOT EXISTS (
+            SELECT 1 FROM admin_notification_preferences
+            WHERE chat_id = notification_outbox.chat_id AND all_excursions = 1
+        ) AND NOT EXISTS (
+            SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
+            JOIN users USING (chat_id)
+            WHERE links.notification_id = notification_outbox.id
+                AND subscriptions.chat_id = notification_outbox.chat_id
+        ))
+    )"""
 
 
 class DatabaseIntegrityError(RuntimeError):
@@ -284,6 +316,13 @@ def _migrate(connection: sqlite3.Connection, version: int) -> None:
         )
         connection.execute(
             "CREATE INDEX availability_history_city_tag ON availability_history_associations(city_tag_search, event_id)"
+        )
+    elif version == 8:
+        _add_column(
+            connection,
+            "notification_outbox",
+            "awaiting_refresh",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (awaiting_refresh IN (0, 1))",
         )
 
 
@@ -761,11 +800,61 @@ def set_subscriptions(
                 "INSERT INTO subscriptions(chat_id, excursion_key, mode, created_at) VALUES (?, ?, ?, ?)",
                 [(chat_key, excursion_key, mode, now) for excursion_key, mode in sorted(parsed)],
             )
+            _wake_waiting_notification_refreshes(connection, chat_key)
         revision = str(connection.execute(
             "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
         ).fetchone()["settings_revision"])
     saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
     return (saved, revision) if return_revision else saved
+
+
+def _wake_waiting_notification_refreshes(connection: sqlite3.Connection, chat_key: str) -> None:
+    connection.execute(
+        """UPDATE notification_outbox SET available_at = ?, lease_until = 0, awaiting_refresh = 0
+            WHERE chat_id = ? AND state = 'pending' AND awaiting_refresh = 1""",
+        (time.time(), chat_key),
+    )
+
+
+def process_user_update(
+    database_path: Path,
+    update_id: int,
+    chat_id: str | int,
+    action: str,
+) -> bool:
+    """Atomically record a destructive subscription update and apply its data change."""
+    if action not in ("stop", "delete"):
+        raise ValueError(f"Unsupported user update action: {action}")
+    chat_key = str(chat_id)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _connection(database_path) as connection, _transaction(connection):
+        inserted = connection.execute(
+            "INSERT OR IGNORE INTO processed_updates(update_id, processed_at) VALUES (?, ?)",
+            (update_id, now),
+        )
+        if inserted.rowcount == 0:
+            return False
+        if action == "delete":
+            connection.execute("DELETE FROM notification_outbox WHERE chat_id = ?", (chat_key,))
+            connection.execute("DELETE FROM chat_cooldowns WHERE chat_id = ?", (chat_key,))
+            connection.execute("DELETE FROM admin_notification_preferences WHERE chat_id = ?", (chat_key,))
+            connection.execute("DELETE FROM users WHERE chat_id = ?", (chat_key,))
+        else:
+            connection.execute(
+                "INSERT OR IGNORE INTO users(chat_id, created_at, updated_at) VALUES (?, ?, ?)",
+                (chat_key, now, now),
+            )
+            removed = connection.execute(
+                "DELETE FROM subscriptions WHERE chat_id = ?", (chat_key,)
+            ).rowcount
+            if removed:
+                connection.execute(
+                    "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1 "
+                    "WHERE chat_id = ?",
+                    (now, chat_key),
+                )
+            _wake_waiting_notification_refreshes(connection, chat_key)
+    return True
 
 
 def save_user_settings(
@@ -900,6 +989,13 @@ def save_status_and_enqueue(
                 checked_at = excluded.checked_at""",
             (excursion_key, mode, json.dumps(payload, ensure_ascii=False), str(payload.get("checked_at", ""))),
         )
+        if payload.get('state') in ('available', 'none'):
+            checked_epoch = time.time()
+            connection.execute(
+                """UPDATE notification_outbox SET available_at = ?, awaiting_refresh = 0, last_error = ''
+                    WHERE status_key = ? AND state = 'pending' AND awaiting_refresh = 1 AND expires_at > ?""",
+                (checked_epoch, status_key, checked_epoch),
+            )
         if event_id and history_associations is not None:
             _record_availability_history(
                 connection, event_id, status_key, mode, previous, payload, history_associations
@@ -1101,38 +1197,13 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
-                finished_at = ?, last_error = 'Общая рассылка в личные чаты заменена каналом.'
+                awaiting_refresh = 0, finished_at = ?, last_error = 'Общая рассылка в личные чаты заменена каналом.'
             WHERE kind = 'admin_availability' AND state IN ('pending', 'processing')""",
             (datetime.fromtimestamp(now, timezone.utc).isoformat(),),
         )
         connection.execute(
-            """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
-                finished_at = ?, last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
-            WHERE state IN ('pending', 'processing') AND (
-                expires_at <= ? OR NOT EXISTS (
-                    SELECT 1 FROM statuses WHERE excursion_key || '|' || mode = notification_outbox.status_key
-                    AND CASE WHEN notification_outbox.kind IN (
-                        'availability', 'admin_availability', 'admin_channel_availability'
-                    )
-                        THEN CAST(json_extract(payload_json, '$.availability_version') AS TEXT) = notification_outbox.version
-                        ELSE json_extract(payload_json, '$.state') IN ('error', 'unknown')
-                            AND json_extract(payload_json, '$.incident_version') = notification_outbox.version END
-                ) OR (kind NOT IN ('admin_error', 'admin_availability', 'admin_channel_availability') AND NOT EXISTS (
-                    SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
-                    JOIN users USING (chat_id)
-                    WHERE links.notification_id = notification_outbox.id
-                    AND subscriptions.chat_id = notification_outbox.chat_id
-                    AND (notification_outbox.kind != 'user_error' OR users.monitoring_error_notifications = 1)
-                )) OR (kind = 'admin_availability' AND NOT EXISTS (
-                    SELECT 1 FROM admin_notification_preferences
-                    WHERE chat_id = notification_outbox.chat_id AND all_excursions = 1
-                ) AND NOT EXISTS (
-                    SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
-                    JOIN users USING (chat_id)
-                    WHERE links.notification_id = notification_outbox.id
-                    AND subscriptions.chat_id = notification_outbox.chat_id
-                ))
-            )""", (datetime.fromtimestamp(now, timezone.utc).isoformat(), now)
+            OUTDATED_NOTIFICATION_CANCELLATION_SQL,
+            (datetime.fromtimestamp(now, timezone.utc).isoformat(), now),
         )
         row = connection.execute(
             """SELECT notification_outbox.id, notification_outbox.chat_id,
@@ -1162,6 +1233,29 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
             "status_key": row["status_key"],
             "version": row["version"],
         }
+
+
+def defer_notification_until_refresh(database_path: Path, notification_id: int, reason: str) -> None:
+    now = time.time()
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """UPDATE notification_outbox SET state = 'pending', available_at = expires_at,
+                lease_until = 0, awaiting_refresh = 1, last_error = ?
+                WHERE id = ? AND state = 'processing' AND expires_at > ?""",
+            (reason[:1000], notification_id, now),
+        )
+
+
+def notification_refresh_status_keys(database_path: Path, now: float | None = None) -> set[str]:
+    now = time.time() if now is None else now
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            """SELECT DISTINCT status_key FROM notification_outbox
+                WHERE state = 'pending' AND awaiting_refresh = 1 AND expires_at > ?
+                    AND status_key != ''""",
+            (now,),
+        ).fetchall()
+    return {row['status_key'] for row in rows}
 
 
 def defer_notification(database_path: Path, notification_id: int, reason: str, delay: float) -> None:

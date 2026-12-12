@@ -1,4 +1,5 @@
 .git
+.codex-attachments/
 .env
 .venv
 venv

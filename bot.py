@@ -201,6 +201,7 @@ SITE_QUEUE_WORKERS_STARTED = False
 SITE_QUEUE_THREADS: list[threading.Thread] = []
 OUTBOX_THREAD: threading.Thread | None = None
 SITE_FAST_URLS: set[str] = set()
+SITE_PRIORITY_REQUESTS: set[str] = set()
 SITE_ENQUEUED: dict[str, float] = {}
 SITE_ACTIVE_SINCE: dict[str, float] = {}
 SERVICE_STARTED = time.time()
@@ -227,6 +228,13 @@ class TelegramAPIError(Exception):
             return max(0, seconds) if seconds is not None and math.isfinite(seconds) else None
         except (TypeError, ValueError):
             return None
+
+
+class TelegramTransportError(OSError):
+    def __init__(self, method: str, reason: str | None = None):
+        detail = method if reason is None else f"{method}: {reason}"
+        super().__init__(detail)
+        self.method = method if reason is not None else ""
 
 
 def set_storage_health(error: Exception | None = None, component: str = 'general') -> None:
@@ -460,6 +468,76 @@ def load_state() -> dict:
     return {"statuses": storage.get_statuses(DATABASE_FILE)}
 
 
+def _telegram_retry_after(headers) -> float | None:
+    value = headers.get('Retry-After') if headers else None
+    if not value:
+        return None
+    try:
+        delay = float(value)
+    except (TypeError, ValueError):
+        try:
+            delay = parsedate_to_datetime(value).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return max(0, delay) if math.isfinite(delay) else None
+
+
+def _decode_telegram_response(
+    method: str,
+    response_body: bytes,
+    http_status: int = 200,
+    http_reason: str = '',
+    headers=None,
+) -> dict:
+    try:
+        payload = json.loads(response_body.decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        if http_status >= 400:
+            parameters = {}
+            retry_after = _telegram_retry_after(headers)
+            if retry_after is not None:
+                parameters['retry_after'] = retry_after
+            raise TelegramAPIError(method, http_status, http_reason or 'Ошибка HTTP Telegram', parameters) from error
+        raise TelegramTransportError(method, 'ответ содержит некорректный JSON') from error
+    if not isinstance(payload, dict) or not isinstance(payload.get('ok'), bool):
+        if http_status >= 400:
+            parameters = {}
+            retry_after = _telegram_retry_after(headers)
+            if retry_after is not None:
+                parameters['retry_after'] = retry_after
+            raise TelegramAPIError(method, http_status, http_reason or 'Ошибка HTTP Telegram', parameters)
+        raise TelegramTransportError(method, 'ответ имеет неожиданную структуру')
+    if not payload['ok']:
+        error_code = payload.get('error_code', http_status)
+        if isinstance(error_code, bool) or not isinstance(error_code, int):
+            error_code = http_status
+        parameters = payload.get('parameters')
+        if not isinstance(parameters, dict):
+            parameters = {}
+        retry_after = _telegram_retry_after(headers)
+        if retry_after is not None:
+            parameters = {**parameters, 'retry_after': parameters.get('retry_after', retry_after)}
+        raise TelegramAPIError(
+            method,
+            error_code,
+            str(payload.get('description') or http_reason or 'Ошибка Telegram API'),
+            parameters,
+        )
+    if 'result' not in payload:
+        raise TelegramTransportError(method, 'в ответе отсутствует результат')
+    if method == 'getUpdates':
+        updates = payload['result']
+        if not isinstance(updates, list) or any(
+            not isinstance(update, dict)
+            or isinstance(update.get('update_id'), bool)
+            or not isinstance(update.get('update_id'), int)
+            or update['update_id'] < 0
+            for update in updates
+        ):
+            raise TelegramTransportError(method, 'список обновлений имеет неожиданную структуру')
+    return payload
+
+
 def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
     encoded = {
         key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
@@ -471,30 +549,22 @@ def telegram(method: str, data: dict | None = None, timeout: int = 35) -> dict:
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        if not payload.get("ok", False):
-            raise TelegramAPIError(
-                method,
-                int(payload.get("error_code", 500)),
-                str(payload.get("description", "Неизвестная ошибка Telegram API")),
-                payload.get("parameters"),
-            )
-        return payload
+            response_body = response.read()
+        return _decode_telegram_response(method, response_body)
     except urllib.error.HTTPError as error:
         try:
-            response_body = error.read().decode("utf-8", errors="replace")
+            try:
+                response_body = error.read()
+            except http.client.HTTPException:
+                response_body = b''
         finally:
             error.close()
         try:
-            payload = json.loads(response_body)
-        except (json.JSONDecodeError, AttributeError):
-            payload = {}
-        raise TelegramAPIError(
-            method,
-            int(payload.get("error_code", error.code)),
-            str(payload.get("description") or error.reason),
-            payload.get("parameters"),
-        ) from error
+            return _decode_telegram_response(method, response_body, error.code, str(error.reason), error.headers)
+        except TelegramAPIError as api_error:
+            raise api_error from error
+    except http.client.HTTPException as error:
+        raise TelegramTransportError(method, 'неполный HTTP-ответ') from error
 
 
 def telegram_send_document(chat_id: int | str, document_path: Path, caption: str) -> dict:
@@ -524,15 +594,15 @@ def telegram_send_document(chat_id: int | str, document_path: Path, caption: str
                 connection.send(chunk)
         connection.send(ending)
         response = connection.getresponse()
-        payload = json.loads(response.read().decode("utf-8"))
-        if not payload.get("ok", False):
-            raise TelegramAPIError(
-                "sendDocument",
-                int(payload.get("error_code", response.status)),
-                str(payload.get("description", response.reason)),
-                payload.get("parameters"),
-            )
-        return payload
+        try:
+            response_body = response.read()
+        except http.client.HTTPException as error:
+            raise TelegramTransportError('sendDocument', 'неполный HTTP-ответ') from error
+        return _decode_telegram_response(
+            'sendDocument', response_body, response.status, response.reason, response.headers
+        )
+    except http.client.HTTPException as error:
+        raise TelegramTransportError('sendDocument', 'неполный HTTP-ответ') from error
     finally:
         connection.close()
 
@@ -848,7 +918,7 @@ def edit_subscription_panel(chat_id: int, message_id: int, subscriptions: set[st
     })
 
 
-def handle_callback(state: dict, callback: dict) -> None:
+def handle_callback(state: dict, callback: dict, update_id: int | None = None) -> bool:
     message = callback.get("message", {})
     chat_id = str(message.get("chat", {}).get("id", ""))
     if not chat_id or message.get("chat", {}).get("type") != "private":
@@ -927,16 +997,21 @@ def handle_callback(state: dict, callback: dict) -> None:
         })
         return
 
-    storage.ensure_user(DATABASE_FILE, chat_id)
-    subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_id)
     if data == "p:none":
-        subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, set())
+        if update_id is not None:
+            if not storage.process_user_update(DATABASE_FILE, update_id, chat_id, 'stop'):
+                return True
+            subscriptions = set()
+        else:
+            storage.ensure_user(DATABASE_FILE, chat_id)
+            subscriptions = storage.set_subscriptions(DATABASE_FILE, chat_id, set())
     else:
         telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Неизвестная команда."})
         return
 
     telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
     edit_subscription_panel(chat_id, message["message_id"], subscriptions)
+    return update_id is not None
 
 
 class ReservationFormParser(HTMLParser):
@@ -2497,6 +2572,25 @@ def deliver_one_notification() -> bool:
         return False
     try:
         message = dict(notification['payload'])
+        if notification['kind'] == 'admin_channel_availability' and (
+            not TELEGRAM_ADMIN_CHANNEL_ID
+            or str(notification['chat_id']) != str(TELEGRAM_ADMIN_CHANNEL_ID)
+        ):
+            _persist_notification_state(
+                notification['id'], storage.cancel_notification, DATABASE_FILE,
+                notification['id'], 'Канал уведомлений отключён или изменился.',
+            )
+            return True
+        if notification['kind'] == 'admin_error' and str(notification['chat_id']) not in {
+            str(admin_id) for admin_id in ADMIN_IDS
+        }:
+            _persist_notification_state(
+                notification['id'], storage.cancel_notification, DATABASE_FILE,
+                notification['id'], 'Получатель больше не является администратором.',
+            )
+            return True
+        recipient = str(notification['chat_id'])
+        message['chat_id'] = recipient
         if notification['kind'] in ('availability', 'admin_availability', 'admin_channel_availability'):
             statuses = storage.get_statuses(DATABASE_FILE)
             result = statuses.get(notification['status_key'], {})
@@ -2508,12 +2602,23 @@ def deliver_one_notification() -> bool:
                 return True
             availability = result.get('last_availability') or result
             route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
-            view = route_status_view({**result, **availability}, route.get('url', ''))
+            route_url = route.get('url', '')
+            view = route_status_view({**result, **availability}, route_url)
             if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
-                storage.cancel_notification(
-                    DATABASE_FILE, notification['id'], 'Нет актуальных доступных сеансов.'
+                if not route_url:
+                    _persist_notification_state(
+                        notification['id'], storage.cancel_notification, DATABASE_FILE,
+                        notification['id'], 'Страница записи отсутствует в каталоге.',
+                    )
+                    return True
+                _persist_notification_state(
+                    notification['id'],
+                    storage.defer_notification_until_refresh,
+                    DATABASE_FILE,
+                    notification['id'],
+                    'Ожидает свежего подтверждения доступности.',
                 )
-                set_storage_health(component='outbox')
+                _request_priority_site_check(route_url)
                 return True
             if notification['kind'] == 'admin_availability':
                 route_keys = set(route.get('subscription_keys', set()))
@@ -2554,14 +2659,6 @@ def deliver_one_notification() -> bool:
                         notification['id'], 'Подписка отключена.',
                     )
                     return True
-                if (
-                    notification['chat_id'] in ADMIN_IDS
-                    and storage.get_admin_all_notifications(DATABASE_FILE, notification['chat_id'])
-                ):
-                    all_route_keys = set(route.get('subscription_keys', set()))
-                    if all_route_keys:
-                        selected = all_route_keys
-                        changed = all_route_keys
             delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
             layout = storage.get_user_status_layout(DATABASE_FILE, notification['chat_id']) or TELEGRAM_STATUS_LAYOUT
             message_html = status_table(delivery_statuses, selected, changed, layout)
@@ -2576,10 +2673,10 @@ def deliver_one_notification() -> bool:
                     message_html = f"{message_html}\n<hr/>\n<p>{tags}</p>"
             message['message'] = message_html
         if message['method'] == 'sendMessage':
-            send_message(message['chat_id'], message['message'])
+            send_message(recipient, message['message'])
         else:
-            send_rich_message(message['chat_id'], message['message'])
-    except Exception as error:
+            send_rich_message(recipient, message['message'])
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
         if isinstance(error, TelegramAPIError) and error.error_code == 401:
             TELEGRAM_DELIVERY.update(state='auth_error', pause_until=time.time() + TELEGRAM_AUTH_RETRY_SECONDS,
                                      last_error=str(error))
@@ -2637,6 +2734,31 @@ def schedule_due_routes(routes: list[dict], state: dict, watch_time: bool, selec
     _schedule_site_routes(fast, state, SITE_FAST_REFRESH_SECONDS, SITE_FAST_REFRESH_SECONDS, 0)
 
 
+def _request_priority_site_check(url: str) -> None:
+    with SITE_CHECK_LOCK:
+        SITE_PRIORITY_REQUESTS.add(url)
+
+
+def _schedule_requested_priority_routes(routes: list[dict], state: dict) -> set[str]:
+    with SITE_CHECK_LOCK:
+        requested_urls = set(SITE_PRIORITY_REQUESTS)
+        SITE_PRIORITY_REQUESTS.clear()
+    if not requested_urls:
+        return set()
+    selected_routes = [route for route in routes if route['url'] in requested_urls]
+    if selected_routes:
+        _schedule_site_routes(selected_routes, state, 0, SITE_FAST_REFRESH_SECONDS, -1)
+    return {route['url'] for route in selected_routes}
+
+
+def _schedule_waiting_notification_checks(routes: list[dict], state: dict) -> set[str]:
+    status_keys = storage.notification_refresh_status_keys(DATABASE_FILE)
+    selected_routes = [route for route in routes if route['status_key'] in status_keys]
+    if selected_routes:
+        _schedule_site_routes(selected_routes, state, 0, SITE_FAST_REFRESH_SECONDS, -1)
+    return {route['url'] for route in selected_routes}
+
+
 def site_availability_loop(state: dict) -> None:
     routes = catalog_booking_routes()
     _start_site_queue_workers()
@@ -2664,6 +2786,10 @@ def site_availability_loop(state: dict) -> None:
         with SITE_CHECK_LOCK:
             SITE_LAST_CHECKED[route["url"]] = now_monotonic - age
 
+    waiting_urls = _schedule_waiting_notification_checks(routes, state)
+    if waiting_urls:
+        print(f"Повторная проверка ожидающих уведомлений: {len(waiting_urls)} страниц записи.", flush=True)
+
     print(f"Проверка сайта запущена: {len(routes)} уникальных страниц записи.", flush=True)
     night_schedule = "выключено"
     if SITE_NIGHT_REFRESH_SECONDS:
@@ -2683,6 +2809,7 @@ def site_availability_loop(state: dict) -> None:
     while True:
         _start_site_queue_workers()
         update_scheduler(heartbeat_epoch=time.time())
+        _schedule_requested_priority_routes(routes, state)
         watch_time = is_watch_time(datetime.now(MOSCOW))
         selected_keys = storage.get_all_subscription_keys(DATABASE_FILE) if watch_time else set()
         if watch_time and TELEGRAM_ADMIN_CHANNEL_ID:
@@ -2744,11 +2871,10 @@ def is_night_time(now: datetime) -> bool:
     return current_minute >= start_minute or current_minute < end_minute
 
 
-def handle_update(state: dict, update: dict) -> None:
+def handle_update(state: dict, update: dict, update_id: int | None = None) -> bool:
     callback = update.get("callback_query")
     if callback:
-        handle_callback(state, callback)
-        return
+        return handle_callback(state, callback, update_id)
     message = update.get("message", {})
     text = message.get("text", "").strip().split("@", 1)[0].split()
     if not text:
@@ -2793,13 +2919,17 @@ def handle_update(state: dict, update: dict) -> None:
     elif command == "/privacy":
         send_message(chat_id, privacy_message())
     elif command == "/delete_me":
-        storage.delete_user_data(DATABASE_FILE, chat_key)
+        if update_id is None:
+            storage.delete_user_data(DATABASE_FILE, chat_key)
+        elif not storage.process_user_update(DATABASE_FILE, update_id, chat_key, 'delete'):
+            return True
         send_message(
             chat_id,
             "Данные удалены из рабочей базы бота: профиль, подписки и ожидающие уведомления. "
             "Ранее отправленные или находившиеся в отправке сообщения и архивные копии не удаляются. "
             "Чтобы настроить уведомления заново, отправьте /start.",
         )
+        return update_id is not None
     elif command == "/admin":
         requester_id = str(message.get("from", {}).get("id", ""))
         if requester_id in ADMIN_IDS and chat_key == requester_id:
@@ -2811,8 +2941,12 @@ def handle_update(state: dict, update: dict) -> None:
     elif command in ("/admin_all_on", "/admin_all_off"):
         send_message(chat_id, "Общие изменения доступности теперь публикуются в канале.")
     elif command in ("/stop", "/unsubscribe"):
-        storage.set_subscriptions(DATABASE_FILE, chat_key, set())
+        if update_id is None:
+            storage.set_subscriptions(DATABASE_FILE, chat_key, set())
+        elif not storage.process_user_update(DATABASE_FILE, update_id, chat_key, 'stop'):
+            return True
         show_subscription_panel(chat_id, set())
+        return update_id is not None
 
 
 def handle_updates(state: dict, offset: int) -> int:
@@ -2825,7 +2959,7 @@ def handle_updates(state: dict, offset: int) -> int:
                 if storage.is_update_processed(DATABASE_FILE, update_id):
                     break
                 try:
-                    handle_update(state, update)
+                    atomically_processed = handle_update(state, update, update_id)
                 except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:
                     print(f"Ошибка обработки обновления Telegram {update_id}: {error}", flush=True)
                     if not (isinstance(error, TelegramAPIError) and error.error_code in (400, 403)):
@@ -2836,7 +2970,8 @@ def handle_updates(state: dict, offset: int) -> int:
                         elif isinstance(error, TelegramAPIError) and error.error_code >= 500:
                             time.sleep(2 + (time.monotonic() % 3))
                         return offset
-                storage.mark_update_processed(DATABASE_FILE, update_id)
+                if not atomically_processed:
+                    storage.mark_update_processed(DATABASE_FILE, update_id)
                 set_storage_health()
                 break
             except sqlite3.Error as error:
