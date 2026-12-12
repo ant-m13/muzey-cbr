@@ -734,29 +734,59 @@ def subscription_keyboard(subscriptions: set[str], monitoring_errors_enabled: bo
 
 def subscription_panel_text(subscriptions: set[str], monitoring_errors_enabled: bool = False) -> str:
     entries = catalog_excursion_entries()
+    subscriptions = set(subscriptions)
     valid_subscriptions = {
         subscription_key(entry["key"], mode)
         for entry in entries
+        if not entry["city_suspended"]
         for mode in entry["reservation_urls"]
     }
-    subscriptions = subscriptions & valid_subscriptions
+    active_subscriptions = subscriptions & valid_subscriptions
+    paused_subscriptions = subscriptions - valid_subscriptions
     selected_entries = {
         entry["key"]
         for entry in entries
-        if any(subscription_key(entry["key"], mode) in subscriptions for mode in entry["reservation_urls"])
+        if any(
+            subscription_key(entry["key"], mode) in active_subscriptions
+            for mode in entry["reservation_urls"]
+        )
     }
     selected_cities = {
         entry["city_code"]
         for entry in entries
         if entry["key"] in selected_entries
     }
-    if not subscriptions:
-        summary = "Оповещения выключены"
-    else:
-        summary = (
-            f"Выбрано экскурсий: <b>{len(selected_entries)}</b> · "
-            f"городов: <b>{len(selected_cities)}</b> · типов записи: <b>{len(subscriptions)}</b>"
+    if active_subscriptions:
+        active_summary = (
+            f"Действующие подписки: <b>{len(selected_entries)} экскурсий · "
+            f"{len(selected_cities)} городов · {len(active_subscriptions)} типов записи</b>"
         )
+    else:
+        active_summary = "Действующие подписки: нет"
+    entries_by_key = {entry["key"]: entry for entry in entries}
+    paused_by_key: dict[str, set[str]] = {}
+    for selection in paused_subscriptions:
+        excursion_key, separator, mode = selection.rpartition("|")
+        if separator and mode in ("group", "individual"):
+            paused_by_key.setdefault(excursion_key, set()).add(mode)
+    paused_lines = []
+    for excursion_key, modes in sorted(paused_by_key.items()):
+        entry = entries_by_key.get(excursion_key)
+        name = entry["name"] if entry else excursion_key
+        if entry and entry["city_name"]:
+            name = f"{name} · {entry['city_name']}"
+        mode_labels = [
+            label for mode, label in (("group", "Группы"), ("individual", "Индивидуально"))
+            if mode in modes
+        ]
+        paused_lines.append(f"• {html.escape(name)}: {', '.join(mode_labels)}")
+    paused_summary = (
+        "Приостановленные подписки:\n" + "\n".join(paused_lines)
+        if paused_lines else "Приостановленные подписки: нет"
+    )
+    summary = f"{active_summary}\n{paused_summary}"
+    if not subscriptions:
+        summary = "Оповещения выключены\n" + summary
     instructions = (
         "Нажмите «Настроить уведомления», чтобы выбрать город, экскурсии и тип записи. "
         "Подписки на разные города сохраняются одновременно."

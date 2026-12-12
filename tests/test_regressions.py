@@ -734,6 +734,56 @@ class NotificationTests(DatabaseCase):
                 bot.process_miniapp_request({**request, 'subscriptions': []})
             self.assertEqual(bot.process_miniapp_request({'action': 'load'})['subscriptions'], [A])
 
+    def test_settings_panel_separates_active_and_paused_subscriptions(self):
+        bot.CATALOG = {
+            'updated_at': '2026-12-09T00:00:00+00:00', 'cities': [
+                {'code': 'active', 'name': 'Действующий город', 'excursion_count': 1, 'excursions': [
+                    {'id': 'a', 'name': 'Действующая экскурсия', 'reservation_urls': {'group': URL}},
+                ]},
+                {'code': 'paused', 'name': 'Приостановленный город', 'suspended': True, 'excursion_count': 1,
+                 'excursions': [
+                    {'id': 'b', 'name': 'Приостановленная экскурсия', 'reservation_urls': {'group': URL + '?paused'}},
+                 ]},
+            ],
+        }
+        active = 'catalog:active:a|group'
+        missing_mode = 'catalog:active:a|individual'
+        suspended_branch = 'catalog:paused:b|group'
+        deleted = 'catalog:retired:gone|group'
+        selected = {active, missing_mode, suspended_branch, deleted}
+        storage.set_subscriptions(self.db, 1, selected)
+
+        storage.set_monitoring_error_notifications(self.db, 1, True)
+        with patch.object(bot, 'send_message') as send:
+            bot.handle_update({}, {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/settings'}})
+        panel = send.call_args.args[1]
+        self.assertIn('Действующие подписки', panel)
+        self.assertIn('Приостановленные подписки', panel)
+        self.assertIn('Действующая экскурсия', panel)
+        self.assertIn('Приостановленная экскурсия', panel)
+        self.assertIn('catalog:retired:gone', panel)
+        self.assertNotIn('Оповещения выключены', panel)
+
+        for layout in ('table', 'vertical'):
+            with self.subTest(layout=layout):
+                storage.set_subscriptions(self.db, 1, selected, status_layout=layout)
+                with patch.object(bot, 'send_rich_message') as send:
+                    bot.handle_update({}, {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/status'}})
+                status = send.call_args.args[1]
+                self.assertIn('Действующая экскурсия', status)
+                self.assertIn('Подписка приостановлена', status)
+                self.assertIn('Приостановленные подписки', status)
+                self.assertIn('Временно не проводится', status)
+
+        payload = bot.miniapp_catalog_payload('1')
+        self.assertEqual(set(payload['subscriptions']), selected)
+        active_item = next(item for item in payload['excursions'] if item['key'] == 'catalog:active:a')
+        branch_item = next(item for item in payload['excursions'] if item['key'] == 'catalog:paused:b')
+        deleted_item = next(item for item in payload['excursions'] if item['key'] == 'catalog:retired:gone')
+        self.assertEqual(active_item['paused_modes'], ['individual'])
+        self.assertEqual(branch_item['paused_modes'], ['group'])
+        self.assertEqual(deleted_item['paused_modes'], ['group'])
+
     def test_miniapp_settings_load_and_save_return_one_settings_snapshot(self):
         storage.set_subscriptions(self.db, 1, {A}, status_layout='table')
         original_get = storage.get_user_settings
