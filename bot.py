@@ -1837,7 +1837,7 @@ def service_progress(statuses: dict | None = None, now: float | None = None) -> 
     ), default=0)
     never_checked = bool(routes) and coverage['checked_routes'] == 0
     starting = never_checked and not last_scan and now - SERVICE_STARTED <= 60
-    delayed = active_age > 60 or (pending and now - (last_scan or SERVICE_STARTED) > 120)
+    delayed = active_age > 60
     delayed = delayed or (never_checked and not last_scan and now - SERVICE_STARTED > 60)
     delayed = delayed or overdue_queued > 0
     poll = dict(TELEGRAM_POLL)
