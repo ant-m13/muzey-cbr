@@ -719,6 +719,29 @@ def get_monitoring_error_notifications(database_path: Path, chat_id: str | int) 
     return bool(row["monitoring_error_notifications"]) if row else False
 
 
+def user_error_notification_is_active(
+    database_path: Path,
+    notification_id: int,
+    chat_id: str | int,
+) -> bool:
+    with _connection(database_path) as connection:
+        row = connection.execute(
+            """SELECT 1 FROM notification_outbox AS notifications
+            JOIN users ON users.chat_id = notifications.chat_id
+            WHERE notifications.id = ? AND notifications.chat_id = ?
+                AND notifications.kind = 'user_error'
+                AND users.monitoring_error_notifications = 1
+                AND EXISTS (
+                    SELECT 1 FROM notification_subscriptions AS links
+                    JOIN subscriptions USING (excursion_key, mode)
+                    WHERE links.notification_id = notifications.id
+                        AND subscriptions.chat_id = notifications.chat_id
+                )""",
+            (notification_id, str(chat_id)),
+        ).fetchone()
+    return row is not None
+
+
 def set_monitoring_error_notifications(
     database_path: Path,
     chat_id: str | int,

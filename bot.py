@@ -2591,14 +2591,6 @@ def deliver_one_notification() -> bool:
                 notification['id'], 'Канал уведомлений отключён или изменился.',
             )
             return True
-        if notification['kind'] == 'admin_error' and str(notification['chat_id']) not in {
-            str(admin_id) for admin_id in ADMIN_IDS
-        }:
-            _persist_notification_state(
-                notification['id'], storage.cancel_notification, DATABASE_FILE,
-                notification['id'], 'Получатель больше не является администратором.',
-            )
-            return True
         recipient = str(notification['chat_id'])
         message['chat_id'] = recipient
         if notification['kind'] in ('availability', 'admin_availability', 'admin_channel_availability'):
@@ -2682,6 +2674,31 @@ def deliver_one_notification() -> bool:
                 if tags:
                     message_html = f"{message_html}\n<hr/>\n<p>{tags}</p>"
             message['message'] = message_html
+        if notification['kind'] in ('user_error', 'admin_error'):
+            incident = storage.get_statuses(DATABASE_FILE).get(notification['status_key'], {})
+            if incident.get('state') not in ('error', 'unknown') or not incident.get('incident_version') or \
+                    str(incident['incident_version']) != str(notification['version']):
+                _persist_notification_state(
+                    notification['id'], storage.cancel_notification, DATABASE_FILE,
+                    notification['id'], 'Сбой устранён или заменён другим событием.',
+                )
+                return True
+            if notification['kind'] == 'admin_error' and recipient not in {
+                str(admin_id) for admin_id in ADMIN_IDS
+            }:
+                _persist_notification_state(
+                    notification['id'], storage.cancel_notification, DATABASE_FILE,
+                    notification['id'], 'Получатель больше не является администратором.',
+                )
+                return True
+            if notification['kind'] == 'user_error' and not storage.user_error_notification_is_active(
+                DATABASE_FILE, notification['id'], recipient
+            ):
+                _persist_notification_state(
+                    notification['id'], storage.cancel_notification, DATABASE_FILE,
+                    notification['id'], 'Подписка на оповещения о сбоях отключена.',
+                )
+                return True
         if message['method'] == 'sendMessage':
             send_message(recipient, message['message'])
         else:

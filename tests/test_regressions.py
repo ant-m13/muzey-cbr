@@ -545,6 +545,58 @@ class NotificationTests(DatabaseCase):
         self.assertIsNone(storage.claim_notification(self.db, time.time()))
         self.assertEqual({row['state'] for row in self.rows()}, {'cancelled'})
 
+    def test_user_error_recovery_after_claim_cancels_before_send(self):
+        storage.set_monitoring_error_notifications(self.db, 1, True)
+        self.enqueue(state='error', event=None, error_event='incident')
+        original_claim = storage.claim_notification
+
+        def claim_then_recover(*args, **kwargs):
+            notification = original_claim(*args, **kwargs)
+            if notification is not None:
+                storage.save_statuses(self.db, {KEY: {'state': 'none', 'slots': []}})
+            return notification
+
+        with patch.object(storage, 'claim_notification', side_effect=claim_then_recover), \
+                patch.object(bot, 'send_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        send.assert_not_called()
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+
+    def test_user_error_opt_out_after_claim_cancels_before_send(self):
+        storage.set_monitoring_error_notifications(self.db, 1, True)
+        self.enqueue(state='error', event=None, error_event='incident')
+        original_claim = storage.claim_notification
+
+        def claim_then_opt_out(*args, **kwargs):
+            notification = original_claim(*args, **kwargs)
+            if notification is not None:
+                storage.set_monitoring_error_notifications(self.db, 1, False)
+            return notification
+
+        with patch.object(storage, 'claim_notification', side_effect=claim_then_opt_out), \
+                patch.object(bot, 'send_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        send.assert_not_called()
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+
+    def test_admin_error_recovery_after_claim_cancels_before_send(self):
+        self.enqueue(state='error', event=None, error_event='incident',
+                     admins={'99': {'method': 'sendMessage', 'chat_id': '99', 'message': 'admin'}})
+        original_claim = storage.claim_notification
+
+        def claim_then_recover(*args, **kwargs):
+            notification = original_claim(*args, **kwargs)
+            if notification is not None:
+                storage.save_statuses(self.db, {KEY: {'state': 'none', 'slots': []}})
+            return notification
+
+        with patch.object(bot, 'ADMIN_IDS', {'99'}), \
+                patch.object(storage, 'claim_notification', side_effect=claim_then_recover), \
+                patch.object(bot, 'send_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        send.assert_not_called()
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+
     def test_error_threshold_and_same_incident_survive_recheck(self):
         storage.set_monitoring_error_notifications(self.db, 1, True)
         self.scan({'state': 'error', 'detail': 'timeout'})
