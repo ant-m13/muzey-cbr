@@ -212,6 +212,60 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
   assert.equal(navigationPage.elements.get('topline-label').textContent, 'Музей Банка России · Город city-b');
   console.log('PASS city navigation: URL, API, selector, title and rows follow back/forward in both modes');
 
+  let resolveSlowCity;
+  let resolveSlowAllCities;
+  let cityBRequests = 0;
+  let allCitiesRequests = 0;
+  const guardedSearchPage = surface('index.html', async (url) => {
+    const requestUrl = new URL(url, 'https://test.invalid');
+    if (requestUrl.searchParams.get('all') === '1') {
+      allCitiesRequests += 1;
+      if (allCitiesRequests === 1) return new Promise((resolve) => { resolveSlowAllCities = resolve; });
+      return response(allCitiesPayload);
+    }
+    const code = requestUrl.searchParams.get('branch');
+    if (code === 'city-b') {
+      cityBRequests += 1;
+      if (cityBRequests === 1) return new Promise((resolve) => { resolveSlowCity = resolve; });
+      if (cityBRequests === 2) return response({error: 'temporary failure'}, 503);
+      return response(cityPayload('city-b'));
+    }
+    return response(cityPayload('city-a'));
+  }, '?branch=city-a');
+  const searchInput = guardedSearchPage.elements.get('search-input');
+  const renderedRowText = () => guardedSearchPage.elements.get('rows').children[0].children[0].children[0].textContent;
+  await settle();
+  guardedSearchPage.elements.get('city-select').value = 'city-b';
+  guardedSearchPage.elements.get('city-select').listeners.change[0]();
+  searchInput.value = 'неподходящий запрос';
+  assert.doesNotThrow(() => searchInput.listeners.input[0]());
+  assert.equal(renderedRowText(), 'Маршрут city-a');
+  searchInput.value = '';
+  guardedSearchPage.updateLocation('/?branch=city-a');
+  guardedSearchPage.emitWindow('popstate');
+  await settle();
+  resolveSlowCity(response(cityPayload('city-b')));
+  await settle();
+  assert.equal(guardedSearchPage.elements.get('topline-label').textContent, 'Музей Банка России · Город city-a');
+  assert.equal(renderedRowText(), 'Маршрут city-a');
+  guardedSearchPage.updateLocation('/?view=available&branch=city-a');
+  guardedSearchPage.emitWindow('popstate');
+  assert.doesNotThrow(() => searchInput.listeners.input[0]());
+  resolveSlowAllCities(response({error: 'temporary failure'}, 503));
+  await settle();
+  assert.doesNotThrow(() => searchInput.listeners.input[0]());
+  await guardedSearchPage.elements.get('refresh').listeners.click[0]();
+  assert.equal(guardedSearchPage.elements.get('page-title').textContent, 'Экскурсии со свободными местами');
+  searchInput.value = '';
+  guardedSearchPage.updateLocation('/?branch=city-b');
+  guardedSearchPage.emitWindow('popstate');
+  await settle();
+  assert.doesNotThrow(() => searchInput.listeners.input[0]());
+  await guardedSearchPage.elements.get('refresh').listeners.click[0]();
+  assert.equal(guardedSearchPage.elements.get('topline-label').textContent, 'Музей Банка России · Город city-b');
+  assert.equal(renderedRowText(), 'Маршрут city-b');
+  console.log('PASS search: ignores mismatched data during slow, late, failed and retried requests');
+
   const changesPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'changes.html'), 'utf8');
   const changesScripts = [...changesPage.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(changesScripts.length, 1);

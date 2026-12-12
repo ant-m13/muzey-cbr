@@ -225,6 +225,11 @@
     const toplineLabel = document.getElementById("topline-label");
     let availableView = new URLSearchParams(window.location.search).get("view") === "available";
     let latestData = null;
+    let latestDataKey = null;
+
+    function currentDataKey() {
+      return availableView ? "available" : `city:${selectedCity()}`;
+    }
 
     function selectedCity() {
       return new URLSearchParams(window.location.search).get("branch") || "nizhniy-novgorod";
@@ -526,6 +531,7 @@
 
     function render(data) {
       latestData = data;
+      latestDataKey = currentDataKey();
       if (availableView) renderAvailablePage(data);
       else renderCityPage(data);
     }
@@ -584,7 +590,7 @@
     previousCityButton.addEventListener("click", () => navigateCityBy(-1));
     nextCityButton.addEventListener("click", () => navigateCityBy(1));
     searchInput.addEventListener("input", () => {
-      if (latestData) {
+      if (latestData && latestDataKey === currentDataKey()) {
         if (availableView) renderAvailablePage(latestData);
         else renderCityPage(latestData);
       }
