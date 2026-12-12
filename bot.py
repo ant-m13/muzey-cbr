@@ -310,6 +310,11 @@ def subscription_key(excursion_key: str, mode: str) -> str:
     return f"{excursion_key}|{mode}"
 
 
+def city_hashtag(city_name: str) -> str:
+    tag = re.sub(r"\W+", "_", city_name, flags=re.UNICODE).strip("_")
+    return f"#{tag}" if tag else ""
+
+
 def legacy_subscription_key_mapping() -> dict[str, str]:
     entries = catalog_excursion_entries()
     mapping = {}
@@ -2431,7 +2436,17 @@ def deliver_one_notification() -> bool:
                         changed = all_route_keys
             delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
             layout = storage.get_user_status_layout(DATABASE_FILE, notification['chat_id']) or TELEGRAM_STATUS_LAYOUT
-            message['message'] = status_table(delivery_statuses, selected, changed, layout)
+            message_html = status_table(delivery_statuses, selected, changed, layout)
+            if notification['kind'] == 'admin_channel_availability':
+                city_tags = dict.fromkeys(
+                    city_hashtag(entry['city_name'])
+                    for entry in selected_catalog_entries(selected)
+                    if entry['city_name']
+                )
+                tags = ' '.join(tag for tag in city_tags if tag)
+                if tags:
+                    message_html = f"{message_html}\n<hr/>\n<p>{tags}</p>"
+            message['message'] = message_html
         if message['method'] == 'sendMessage':
             send_message(message['chat_id'], message['message'])
         else:
