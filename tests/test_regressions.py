@@ -714,7 +714,10 @@ class ParsingTests(unittest.TestCase):
                                     capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(current.read_text(encoding='utf-8'), original)
-            self.assertEqual(json.loads(report.read_text()), {'added': {}, 'removed': {}, 'changed': {}})
+            self.assertEqual(json.loads(report.read_text()), {
+                'active_route_count': {'before': 1, 'after': 1},
+                'added': {}, 'removed': {}, 'changed': {}, 'cities': {},
+            })
             self.assertTrue(candidate.is_file())
 
     def test_report_collisions_preserve_every_catalog_file(self):

@@ -306,13 +306,15 @@ def same_file(first: Path, second: Path) -> bool:
         return False
 
 
-def validate_catalog(catalog: object) -> None:
+def validate_catalog(catalog: object) -> dict:
     if not isinstance(catalog, dict) or not isinstance(catalog.get('cities'), list) or not catalog['cities']:
         raise ValueError('Каталог пуст или повреждён: ожидается непустой список cities.')
     if not isinstance(catalog.get('updated_at'), str) or not catalog['updated_at']:
         raise ValueError('Некорректное поле updated_at.')
     codes = set()
     count = 0
+    all_routes = set()
+    city_summaries = {}
     for city in catalog['cities']:
         if not isinstance(city, dict) or not city.get('code') or not city.get('name') or not isinstance(city.get('excursions'), list):
             raise ValueError('Повреждена запись города в каталоге.')
@@ -322,6 +324,7 @@ def validate_catalog(catalog: object) -> None:
         if type(city.get('excursion_count')) is not int or city['excursion_count'] != len(city['excursions']):
             raise ValueError(f"Некорректное поле excursion_count города {city['code']}.")
         ids = set()
+        city_routes = set()
         for item in city['excursions']:
             if not isinstance(item, dict) or not item.get('id') or not item.get('name') or not isinstance(item.get('reservation_urls'), dict):
                 raise ValueError(f"Повреждена экскурсия города {city['code']}.")
@@ -329,25 +332,108 @@ def validate_catalog(catalog: object) -> None:
                 raise ValueError(f"Повтор ID экскурсии в городе {city['code']}: {item['id']}")
             ids.add(str(item['id']))
             for mode, url in item['reservation_urls'].items():
+                if not isinstance(url, str):
+                    raise ValueError(f"Некорректная ссылка записи: {url}")
                 parsed = urlsplit(url)
                 if mode not in ('group', 'individual') or parsed.scheme != 'https' or parsed.netloc != 'museum.cbr.ru' or not re.search(rf'/reservation-{mode}/?$', parsed.path):
                     raise ValueError(f"Некорректная ссылка записи: {url}")
+                if not city.get('suspended', False):
+                    city_routes.add((mode, url))
             count += 1
+        all_routes.update(city_routes)
+        city_summaries[str(city['code'])] = {
+            'name': city['name'],
+            'suspended': bool(city.get('suspended', False)),
+            'excursion_count': len(city['excursions']),
+            'active_route_count': len(city_routes),
+            'routes': [
+                {'mode': mode, 'url': url}
+                for mode, url in sorted(city_routes)
+            ],
+        }
     if not count:
         raise ValueError('Каталог не содержит ни одной экскурсии.')
+    return {'active_route_count': len(all_routes), 'cities': city_summaries}
 
 
 def catalog_diff(old: dict, new: dict) -> dict:
-    validate_catalog(old)
-    validate_catalog(new)
+    old_summary = validate_catalog(old)
+    new_summary = validate_catalog(new)
+    if old_summary['active_route_count'] and not new_summary['active_route_count']:
+        raise ValueError('Кандидат потерял все рабочие маршруты записи.')
+
     def index(value):
         return {f"{city['code']}:{item['id']}": {**item, 'city_name': city['name'], 'suspended': city.get('suspended', False)}
                 for city in value.get('cities', []) for item in city.get('excursions', [])}
+
     before, after = index(old), index(new)
-    return {'added': {key: after[key] for key in sorted(after.keys() - before.keys())},
-            'removed': {key: before[key] for key in sorted(before.keys() - after.keys())},
-            'changed': {key: {'before': before[key], 'after': after[key]} for key in sorted(before.keys() & after.keys())
-                        if before[key] != after[key]}}
+    added = {key: after[key] for key in sorted(after.keys() - before.keys())}
+    removed = {key: before[key] for key in sorted(before.keys() - after.keys())}
+    changed = {
+        key: {'before': before[key], 'after': after[key]}
+        for key in sorted(before.keys() & after.keys())
+        if before[key] != after[key]
+    }
+    old_cities = {str(city['code']): city for city in old.get('cities', [])}
+    new_cities = {str(city['code']): city for city in new.get('cities', [])}
+    city_changes = {}
+    for city_code in sorted(old_cities.keys() | new_cities.keys()):
+        old_city = old_cities.get(city_code)
+        new_city = new_cities.get(city_code)
+        old_routes = {
+            (route['mode'], route['url'])
+            for route in old_summary['cities'].get(city_code, {}).get('routes', [])
+        }
+        new_routes = {
+            (route['mode'], route['url'])
+            for route in new_summary['cities'].get(city_code, {}).get('routes', [])
+        }
+        old_excursions = {
+            str(item['id']): item for item in (old_city or {}).get('excursions', [])
+        }
+        new_excursions = {
+            str(item['id']): item for item in (new_city or {}).get('excursions', [])
+        }
+        added_excursions = sorted(new_excursions.keys() - old_excursions.keys())
+        removed_excursions = sorted(old_excursions.keys() - new_excursions.keys())
+        changed_excursions = sorted(
+            excursion_id
+            for excursion_id in old_excursions.keys() & new_excursions.keys()
+            if old_excursions[excursion_id] != new_excursions[excursion_id]
+        )
+        before_city = old_summary['cities'].get(city_code)
+        after_city = new_summary['cities'].get(city_code)
+        if (
+            before_city != after_city
+            or added_excursions
+            or removed_excursions
+            or changed_excursions
+        ):
+            city_changes[city_code] = {
+                'before': before_city,
+                'after': after_city,
+                'added_routes': [
+                    {'mode': mode, 'url': url}
+                    for mode, url in sorted(new_routes - old_routes)
+                ],
+                'removed_routes': [
+                    {'mode': mode, 'url': url}
+                    for mode, url in sorted(old_routes - new_routes)
+                ],
+                'added_excursions': added_excursions,
+                'removed_excursions': removed_excursions,
+                'changed_excursions': changed_excursions,
+            }
+    return {
+        'active_route_count': {
+            'before': old_summary['active_route_count'],
+            'after': new_summary['active_route_count'],
+        },
+        'added': added,
+        'removed': removed,
+        'changed': changed,
+        'cities': city_changes,
+    }
 
 
 def main() -> None:
@@ -369,7 +455,8 @@ def main() -> None:
     previous = json.loads(arguments.compare.read_text(encoding='utf-8'))
     report = catalog_diff(previous, catalog)
     excursion_count = sum(city['excursion_count'] for city in catalog['cities'])
-    summary = (f"Saved {len(catalog['cities'])} cities and {excursion_count} excursions "
+    summary = (f"Saved {len(catalog['cities'])} cities, {excursion_count} excursions and "
+               f"{report['active_route_count']['after']} active booking routes "
                f"to {arguments.output} ({catalog['updated_at']}).")
     report_bytes = (json.dumps(report, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     catalog_bytes = (json.dumps(catalog, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
