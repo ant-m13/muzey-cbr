@@ -5,9 +5,12 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 function element(tag = 'div') {
+  const classes = new Set();
   return {
     tagName: tag, children: [], dataset: {}, value: '', hidden: false,
-    textContent: '', selectedOptions: [], classList: { add() {}, remove() {} },
+    textContent: '', selectedOptions: [], classList: {
+      add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, contains(name) { return classes.has(name); },
+    },
     listeners: {},
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
@@ -15,8 +18,21 @@ function element(tag = 'div') {
   };
 }
 
-function surface(filename, fetch, search = '') {
+function surface(filename, fetch, search = '', options = {}) {
   const elements = new Map();
+  const timers = new Map();
+  let timerNow = 0;
+  let nextTimerId = 0;
+  const scheduleTimer = (callback, delay = 0) => {
+    const timerId = ++nextTimerId;
+    timers.set(timerId, {callback, due: timerNow + delay});
+    return timerId;
+  };
+  const clearTimer = (timerId) => timers.delete(timerId);
+  const globalSetTimeout = options.manualTimers
+    ? scheduleTimer
+    : (callback) => { callback(); return 1; };
+  const windowSetTimeout = options.manualTimers ? scheduleTimer : () => 1;
   const get = (id) => {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
@@ -34,15 +50,15 @@ function surface(filename, fetch, search = '') {
   };
   const context = vm.createContext({
     console, URL, URLSearchParams, AbortController,
-    setTimeout(callback) { callback(); return 1; },
-    clearTimeout() {},
+    setTimeout: globalSetTimeout,
+    clearTimeout: clearTimer,
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     document: { hidden: true, getElementById: get, querySelector: get,
       createElement: element, addEventListener() {}, title: '' },
     window: { location,
       history: { pushState(_state, _title, url) { updateLocation(url); },
         replaceState(_state, _title, url) { updateLocation(url); } },
-      setTimeout() { return 1; }, clearTimeout() {},
+      setTimeout: windowSetTimeout, clearTimeout: clearTimer,
       addEventListener(name, listener) { (windowListeners[name] ??= []).push(listener); },
       Telegram: { WebApp: { initData: 'fixture', ready() {}, expand() {},
         enableClosingConfirmation() { confirmations.push(true); },
@@ -54,6 +70,16 @@ function surface(filename, fetch, search = '') {
   vm.runInContext(script, context);
   return { context, elements, confirmations, location, updateLocation,
     emitWindow: (name) => windowListeners[name]?.forEach((listener) => listener()),
+    advanceTimers: (milliseconds) => {
+      timerNow += milliseconds;
+      while (true) {
+        const due = [...timers.entries()].filter(([, timer]) => timer.due <= timerNow)
+          .sort((left, right) => left[1].due - right[1].due || left[0] - right[0])[0];
+        if (!due) return;
+        timers.delete(due[0]);
+        due[1].callback();
+      }
+    },
     run: (code) => vm.runInContext(code, context) };
 }
 
@@ -392,4 +418,70 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
   assert.equal(filteredRequest.has('city'), false);
   assert.equal(filteredRequest.has('q'), false);
   console.log('PASS changes page: cursor paging, exact city tags, free search and filter reset');
+
+  const timedRequests = [];
+  let rejectOldFilter;
+  const timedChangesApp = surface('changes.html', (url, options) => {
+    timedRequests.push({url, options});
+    const query = new URL(url, 'https://test.invalid').searchParams.get('q');
+    if (timedRequests.length === 1) return Promise.resolve(response(historyPayload));
+    if (query === 'первый') {
+      return new Promise((_resolve, reject) => { rejectOldFilter = reject; });
+    }
+    if (query === 'тайм-аут') {
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => {
+          const error = new Error('aborted');
+          error.name = 'AbortError';
+          reject(error);
+        }, {once: true});
+      });
+    }
+    return Promise.resolve(response({...historyPayload, events: [historyEvent('filtered')], has_more: false,
+      next_offset: null, next_cursor: null}));
+  }, '', {manualTimers: true});
+  await settle();
+  const timedSearch = timedChangesApp.elements.get('search-filter');
+  const timedMore = timedChangesApp.elements.get('load-more');
+  timedSearch.value = 'первый';
+  timedSearch.listeners.input[0]();
+  assert.equal(timedMore.disabled, true);
+  assert.equal(timedMore.hidden, true);
+  timedMore.listeners.click[0]();
+  assert.equal(timedRequests.length, 1);
+  timedChangesApp.advanceTimers(249);
+  await settle();
+  assert.equal(timedRequests.length, 1);
+  timedChangesApp.advanceTimers(1);
+  await settle();
+  assert.equal(timedRequests.length, 2);
+  let requestParams = new URL(timedRequests.at(-1).url, 'https://test.invalid').searchParams;
+  assert.equal(requestParams.get('q'), 'первый');
+  assert.equal(requestParams.has('cursor_event_id'), false);
+  assert.equal(requestParams.get('offset'), '0');
+  timedSearch.value = 'второй';
+  timedSearch.listeners.input[0]();
+  assert.equal(timedRequests[1].options.signal.aborted, true);
+  timedChangesApp.advanceTimers(250);
+  await settle();
+  assert.equal(timedRequests.length, 3);
+  assert.equal(timedChangesApp.elements.get('load-error').classList.contains('show'), false);
+  const lateError = new Error('late failure');
+  rejectOldFilter(lateError);
+  await settle();
+  assert.equal(timedChangesApp.elements.get('load-error').classList.contains('show'), false);
+  assert.match(nodeText(timedChangesApp.elements.get('feed').children[0]), /Изменение доступности/);
+  timedSearch.value = 'тайм-аут';
+  timedSearch.listeners.input[0]();
+  timedChangesApp.advanceTimers(250);
+  await settle();
+  timedChangesApp.advanceTimers(15000);
+  await settle();
+  assert.match(timedChangesApp.elements.get('error-message').textContent, /15 секунд/);
+  assert.equal(timedMore.hidden, true);
+  timedChangesApp.elements.get('retry-load').listeners.click[0]();
+  await settle();
+  assert.equal(timedRequests.length, 5);
+  assert.equal(timedChangesApp.elements.get('load-error').classList.contains('show'), false);
+  console.log('PASS history search: immediate cursor reset, debounce, late errors, timeout and retry');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
