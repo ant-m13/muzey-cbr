@@ -169,6 +169,23 @@ class AvailabilityHistoryTests(unittest.TestCase):
         self.assertEqual(len(self.history(query='вторая экскурсия')['events']), 4)
         self.assertEqual(self.history()['cities'][0]['city_tag'], '#Нижний_Новгород')
 
+        ungrouped_page = self.history(limit=2, include_cities=False)
+        self.assertNotIn('cities', ungrouped_page)
+        self.assertEqual(
+            {key: value for key, value in first_page.items() if key != 'cities'},
+            ungrouped_page,
+        )
+        ungrouped_next_page = self.history(
+            limit=2,
+            cursor=(first_page['next_cursor']['detected_at'], first_page['next_cursor']['event_id']),
+            include_cities=False,
+        )
+        self.assertEqual(
+            [event['event_id'] for event in second_page['events']],
+            [event['event_id'] for event in ungrouped_next_page['events']],
+        )
+        self.assertEqual(second_page['next_cursor'], ungrouped_next_page['next_cursor'])
+
     def test_cursor_pagination_ignores_newer_insertions_and_breaks_timestamp_ties(self):
         def insert_history(event_id, detected_at):
             with storage._connection(self.database) as connection, storage._transaction(connection):
@@ -285,6 +302,11 @@ class AvailabilityHistoryTests(unittest.TestCase):
         with urlopen(f'{base_url}/api/changes?q=%23%D0%9D%D0%B8%D0%B6%D0%BD%D0%B8%D0%B9_%D0%9D%D0%BE%D0%B2%D0%B3%D0%BE%D1%80%D0%BE%D0%B4') as response:
             payload = json.loads(response.read())
         self.assertEqual(len(payload['events']), 2)
+        self.assertNotIn('cities', payload)
+        self.assertEqual(
+            payload,
+            self.history(query='#Нижний_Новгород', include_cities=False),
+        )
         first_page = storage.get_availability_history(self.database, limit=1)
         cursor_query = urlencode({
             'limit': 1,
@@ -294,6 +316,7 @@ class AvailabilityHistoryTests(unittest.TestCase):
         with urlopen(f'{base_url}/api/changes?{cursor_query}') as response:
             next_page = json.loads(response.read())
         self.assertEqual(len(next_page['events']), 1)
+        self.assertNotIn('cities', next_page)
         self.assertNotEqual(next_page['events'][0]['event_id'], first_page['events'][0]['event_id'])
         with urlopen(f'{base_url}/changes') as response:
             page = response.read().decode('utf-8')

@@ -2140,6 +2140,7 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
                     limit=limit,
                     offset=offset,
                     cursor=(cursor_detected_at, cursor_event_id) if cursor_detected_at else None,
+                    include_cities=False,
                 )
             except ValueError as error:
                 self._send_json(400, {'ok': False, 'error': str(error)})

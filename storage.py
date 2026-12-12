@@ -1177,6 +1177,7 @@ def get_availability_history(
     limit: int = 30,
     offset: int = 0,
     cursor: tuple[str, str] | None = None,
+    include_cities: bool = True,
 ) -> dict:
     if (
         isinstance(limit, bool)
@@ -1202,6 +1203,8 @@ def get_availability_history(
         or len(cursor[1]) > 256
     ):
         raise ValueError('Некорректный курсор истории.')
+    if not isinstance(include_cities, bool):
+        raise ValueError('include_cities должен быть логическим значением.')
 
     conditions = []
     parameters: list[str | int] = []
@@ -1257,12 +1260,14 @@ def get_availability_history(
                     'description_url': association['description_url'],
                     'booking_url': association['booking_url'],
                 })
-        cities = connection.execute(
-            """SELECT city_code, city_name, city_tag
-            FROM availability_history_associations
-            GROUP BY city_code, city_name, city_tag, city_name_search
-            ORDER BY city_name_search, city_code"""
-        ).fetchall()
+        cities = []
+        if include_cities:
+            cities = connection.execute(
+                """SELECT city_code, city_name, city_tag
+                FROM availability_history_associations
+                GROUP BY city_code, city_name, city_tag, city_name_search
+                ORDER BY city_name_search, city_code"""
+            ).fetchall()
 
     events = []
     for row in page_rows:
@@ -1278,9 +1283,8 @@ def get_availability_history(
             'new_slots': json.loads(row['new_slots_json']),
             'associations': associations_by_event[row['event_id']],
         })
-    return {
+    result = {
         'events': events,
-        'cities': [dict(row) for row in cities],
         'limit': limit,
         'offset': offset,
         'has_more': has_more,
@@ -1290,6 +1294,9 @@ def get_availability_history(
             'event_id': page_rows[-1]['event_id'],
         } if has_more and page_rows else None,
     }
+    if include_cities:
+        result['cities'] = [dict(row) for row in cities]
+    return result
 
 
 def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
