@@ -438,8 +438,12 @@ def selected_catalog_entries(subscriptions: set[str] | None) -> list[dict]:
     index = catalog_index(CATALOG)
     if subscriptions is None:
         return index['entries']
-    entries = {entry['key']: entry for selection in subscriptions
-               if (entry := index['selections'].get(selection)) is not None}
+    selected_keys = set()
+    for selection in subscriptions:
+        excursion_key, separator, mode = selection.rpartition('|')
+        if separator and mode in ('group', 'individual'):
+            selected_keys.add(excursion_key)
+    entries = {entry['key']: entry for entry in index['entries'] if entry['key'] in selected_keys}
     return sorted(entries.values(), key=lambda entry: index['entry_order'][entry['key']])
 
 
@@ -1298,7 +1302,17 @@ def _status_table(
         show_individual = "individual" in entry["reservation_urls"] and (
             subscriptions is None or individual_key in subscriptions
         )
-        if not show_group and not show_individual:
+        paused_group = (
+            subscriptions is not None
+            and group_key in subscriptions
+            and "group" not in entry["reservation_urls"]
+        )
+        paused_individual = (
+            subscriptions is not None
+            and individual_key in subscriptions
+            and "individual" not in entry["reservation_urls"]
+        )
+        if not show_group and not show_individual and not paused_group and not paused_individual:
             continue
         if entry["city_code"] != last_city_code:
             rows.append(
@@ -1321,7 +1335,9 @@ def _status_table(
         else:
             group_slots = []
             group_status = (
-                "Без изменений"
+                "Подписка приостановлена"
+                if paused_group
+                else "Без изменений"
                 if changed_subscriptions is not None and subscriptions is not None and group_key in subscriptions
                 else "Не выбрано"
                 if changed_subscriptions is None and subscriptions is not None and group_key not in subscriptions
@@ -1338,7 +1354,9 @@ def _status_table(
         else:
             individual_slots = []
             individual_status = (
-                "Без изменений"
+                "Подписка приостановлена"
+                if paused_individual
+                else "Без изменений"
                 if changed_subscriptions is not None and subscriptions is not None and individual_key in subscriptions
                 else "Не выбрано"
                 if changed_subscriptions is None and subscriptions is not None and individual_key not in subscriptions
@@ -1409,7 +1427,17 @@ def status_cards(
         show_individual = "individual" in entry["reservation_urls"] and (
             subscriptions is None or individual_key in subscriptions
         )
-        if not show_group and not show_individual:
+        paused_group = (
+            subscriptions is not None
+            and group_key in subscriptions
+            and "group" not in entry["reservation_urls"]
+        )
+        paused_individual = (
+            subscriptions is not None
+            and individual_key in subscriptions
+            and "individual" not in entry["reservation_urls"]
+        )
+        if not show_group and not show_individual and not paused_group and not paused_individual:
             continue
         if entry["city_code"] != last_city_code:
             rows.append(f"<h3>{html.escape(entry['city_name'])}</h3>")
@@ -1433,7 +1461,9 @@ def status_cards(
             else:
                 slots = []
                 status = (
-                    "Без изменений"
+                    "Подписка приостановлена"
+                    if (paused_group if mode == "group" else paused_individual)
+                    else "Без изменений"
                     if changed_subscriptions is not None and subscriptions is not None and key in subscriptions
                     else "Не выбрано"
                     if changed_subscriptions is None and subscriptions is not None and key not in subscriptions
