@@ -87,6 +87,24 @@ const data = (subscriptions, version = '1') => ({
   assert.equal(settings.run("makeSwitch(excursions.at(-1), 'group', 'Группы').disabled"), false);
   settings.run("selected.delete('paused|group')");
   assert.equal(settings.run("makeSwitch(excursions.at(-1), 'group', 'Группы').disabled"), false);
+  settings.run(`excursions = [
+    {key:'active', city_code:'test', name:'Active', modes:['group'], paused_modes:['individual'], target_audience:[], duration:''},
+    {key:'retired', city_code:'test', name:'Retired', modes:[], paused_modes:['group'], target_audience:[], duration:''},
+    {key:'other', city_code:'other', name:'Other', modes:['group'], paused_modes:[], target_audience:[], duration:''},
+  ]; selected = new Set(['active|group', 'active|individual', 'retired|group', 'other|group']);`);
+  const clickPreset = (preset) => settings.elements.get('presets').listeners.click[0](
+    {target: {closest: () => ({dataset: {preset}})}});
+  clickPreset('all');
+  assert.deepEqual([...settings.run('selected')].sort(),
+    ['active|group', 'active|individual', 'other|group', 'retired|group']);
+  clickPreset('group');
+  assert.deepEqual([...settings.run('selected')].sort(),
+    ['active|group', 'active|individual', 'other|group', 'retired|group']);
+  clickPreset('individual');
+  assert.deepEqual([...settings.run('selected')].sort(),
+    ['active|individual', 'other|group', 'retired|group']);
+  clickPreset('none');
+  assert.deepEqual([...settings.run('selected')].sort(), ['other|group']);
   console.log('PASS Mini App: edits after 409 and during reload, failed reload preserves draft, additions/removals merge, fresh revision, paused removal, native closing confirmation');
 
   const payload = { cities: [], monitored: true, checked_at: 'fixture',

@@ -540,10 +540,13 @@
       const mode = button.dataset.preset;
       const cityItems = excursions.filter((item) => item.city_code === citySelect.value);
       for (const item of cityItems) {
-        for (const itemMode of new Set([...item.modes, ...(item.paused_modes || [])])) {
+        for (const itemMode of item.modes) {
           const key = keyFor(item, itemMode);
           selected.delete(key);
-          if (item.modes.includes(itemMode) && (mode === "all" || mode === itemMode)) selected.add(key);
+          if (mode === "all" || mode === itemMode) selected.add(key);
+        }
+        if (mode === "none") {
+          for (const itemMode of item.paused_modes || []) selected.delete(keyFor(item, itemMode));
         }
       }
       statusLine.textContent = "Есть несохранённые изменения.";
