@@ -1841,15 +1841,13 @@ def process_miniapp_request(request_data: dict) -> dict:
         if not isinstance(selection, str):
             raise ValueError("Некорректная подписка.")
         selected.add(selection)
-    stored_subscriptions, _, current_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
+    _, _, current_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
     available = {
         subscription_key(entry["key"], mode)
         for entry in catalog_excursion_entries()
         if not entry["city_suspended"]
         for mode in entry["reservation_urls"]
     }
-    if not selected.issubset(available | stored_subscriptions):
-        raise ValueError("В списке есть экскурсия или тип записи, которых нет в каталоге.")
     version = request_data.get("settings_version")
     if not isinstance(version, str) or not version:
         raise ValueError("Не указана версия настроек. Перечитайте данные.")
@@ -1857,7 +1855,7 @@ def process_miniapp_request(request_data: dict) -> dict:
     if not isinstance(status_layout, str) or status_layout not in ("", "table", "vertical"):
         raise ValueError("Некорректный формат сообщений бота.")
     saved, updated_version, saved_layout = storage.save_user_settings(
-        DATABASE_FILE, chat_id, selected, version, status_layout
+        DATABASE_FILE, chat_id, selected, version, status_layout, available
     )
     return {"ok": True, **miniapp_catalog_payload(chat_id, saved, updated_version, saved_layout)}
 

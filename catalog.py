@@ -316,8 +316,12 @@ def validate_catalog(catalog: object) -> dict:
     all_routes = set()
     city_summaries = {}
     for city in catalog['cities']:
-        if not isinstance(city, dict) or not city.get('code') or not city.get('name') or not isinstance(city.get('excursions'), list):
+        if not isinstance(city, dict) or not isinstance(city.get('code'), str) or not city['code'].strip() \
+                or not isinstance(city.get('name'), str) or not city['name'].strip() \
+                or not isinstance(city.get('excursions'), list):
             raise ValueError('Повреждена запись города в каталоге.')
+        if 'suspended' in city and not isinstance(city['suspended'], bool):
+            raise ValueError(f"Некорректное поле suspended города {city['code']}.")
         if city['code'] in codes:
             raise ValueError(f"Повтор кода города: {city['code']}")
         codes.add(city['code'])
@@ -326,12 +330,24 @@ def validate_catalog(catalog: object) -> dict:
         ids = set()
         city_routes = set()
         for item in city['excursions']:
-            if not isinstance(item, dict) or not item.get('id') or not item.get('name') or not isinstance(item.get('reservation_urls'), dict):
+            if not isinstance(item, dict) or not isinstance(item.get('id'), str) or not item['id'].strip() \
+                    or not isinstance(item.get('name'), str) or not item['name'].strip():
                 raise ValueError(f"Повреждена экскурсия города {city['code']}.")
+            reservation_urls = item.get('reservation_urls', {})
+            if not isinstance(reservation_urls, dict):
+                raise ValueError(f"Некорректные ссылки записи экскурсии {item['id']}.")
+            target_audience = item.get('target_audience', [])
+            if not isinstance(target_audience, list) or any(
+                not isinstance(value, str) or not value.strip() for value in target_audience
+            ):
+                raise ValueError(f"Некорректное поле target_audience экскурсии {item['id']}.")
+            for field in ('description_url', 'duration'):
+                if field in item and not isinstance(item[field], str):
+                    raise ValueError(f"Некорректное поле {field} экскурсии {item['id']}.")
             if str(item['id']) in ids:
                 raise ValueError(f"Повтор ID экскурсии в городе {city['code']}: {item['id']}")
             ids.add(str(item['id']))
-            for mode, url in item['reservation_urls'].items():
+            for mode, url in reservation_urls.items():
                 if not isinstance(url, str):
                     raise ValueError(f"Некорректная ссылка записи: {url}")
                 parsed = urlsplit(url)

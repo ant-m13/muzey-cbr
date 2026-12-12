@@ -807,8 +807,8 @@ class NotificationTests(DatabaseCase):
         original_save = storage.save_user_settings
         save_snapshots = []
 
-        def save_then_change_layout(database_path, chat_id, selections, revision, layout):
-            snapshot = original_save(database_path, chat_id, selections, revision, layout)
+        def save_then_change_layout(database_path, chat_id, selections, revision, layout, available):
+            snapshot = original_save(database_path, chat_id, selections, revision, layout, available)
             save_snapshots.append(snapshot)
             storage.set_subscriptions(database_path, chat_id, selections, status_layout='vertical')
             return snapshot
@@ -1544,6 +1544,44 @@ class HTTPTests(DatabaseCase):
                 urllib.request.urlopen(urllib.request.Request(self.base + '/api/miniapp/settings', data=b'{}'))
             self.assertEqual(caught.exception.code, 503)
             caught.exception.close()
+
+    def test_removed_subscription_in_stale_miniapp_save_returns_409(self):
+        storage.set_subscriptions(self.db, 1, {A}, status_layout='table')
+        with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'):
+            initial = bot.process_miniapp_request({'action': 'load'})
+        storage.set_subscriptions(self.db, 1, set(), status_layout='vertical')
+        updated_catalog = copy.deepcopy(bot.CATALOG)
+        updated_catalog['cities'][0]['suspended'] = True
+        bot.CATALOG = updated_catalog
+
+        def post(data):
+            request = urllib.request.Request(
+                self.base + '/api/miniapp/settings',
+                data=json.dumps({'init_data': 'test', **data}).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+            )
+            return urllib.request.urlopen(request)
+
+        with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                post({
+                    'action': 'save', 'subscriptions': [A], 'status_layout': 'table',
+                    'settings_version': initial['settings_version'],
+                })
+            self.assertEqual(caught.exception.code, 409)
+            self.assertFalse(json.load(caught.exception)['ok'])
+            caught.exception.close()
+            with post({'action': 'load'}) as response:
+                current = json.load(response)
+            self.assertEqual(current['subscriptions'], [])
+            self.assertEqual(current['status_layout'], 'vertical')
+            with post({
+                'action': 'save', 'subscriptions': [], 'status_layout': 'table',
+                'settings_version': current['settings_version'],
+            }) as response:
+                saved = json.load(response)
+        self.assertEqual(saved['status_layout'], 'table')
+        self.assertEqual(storage.get_subscriptions(self.db, 1), set())
 
     def test_bounded_processing_and_read_timeout(self):
         for _ in range(32):

@@ -783,6 +783,7 @@ def set_subscriptions(
     return_revision: bool = False,
     status_layout: str | None = None,
     return_settings: bool = False,
+    available_selections: set[str] | None = None,
 ) -> set[str] | tuple[set[str], str] | tuple[set[str], str, str]:
     chat_key = str(chat_id)
     now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
@@ -794,6 +795,14 @@ def set_subscriptions(
         parsed.add((excursion_key, mode))
     if status_layout is not None and status_layout not in ("", "table", "vertical"):
         raise ValueError(f"Invalid status layout: {status_layout}")
+    available = None
+    if available_selections is not None:
+        available = set()
+        for selection in available_selections:
+            excursion_key, separator, mode = selection.rpartition("|")
+            if not separator or not excursion_key or mode not in ("group", "individual"):
+                raise ValueError(f"Invalid available subscription key: {selection}")
+            available.add((excursion_key, mode))
 
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
@@ -812,6 +821,8 @@ def set_subscriptions(
                 "SELECT excursion_key, mode FROM subscriptions WHERE chat_id = ?", (chat_key,)
             )
         }
+        if available is not None and not parsed.issubset(available | current_selections):
+            raise ValueError("В списке есть экскурсия или тип записи, которых нет в каталоге.")
         layout_changed = status_layout is not None and current["status_layout"] != status_layout
         if current_selections == parsed and not layout_changed:
             saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
@@ -920,6 +931,7 @@ def save_user_settings(
     selections: set[str],
     expected_revision: str,
     status_layout: str | None = None,
+    available_selections: set[str] | None = None,
 ) -> tuple[set[str], str, str]:
     result = set_subscriptions(
         database_path,
@@ -928,6 +940,7 @@ def save_user_settings(
         expected_revision,
         status_layout=status_layout,
         return_settings=True,
+        available_selections=available_selections,
     )
     return result
 
@@ -1560,7 +1573,9 @@ def _validate_restore_source(path: Path) -> None:
             connection.execute(
                 'SELECT settings_revision, monitoring_error_notifications, status_layout FROM users LIMIT 0'
             )
-            connection.execute('SELECT kind, version, expires_at, finished_at FROM notification_outbox LIMIT 0')
+            connection.execute(
+                'SELECT kind, version, expires_at, finished_at, awaiting_refresh FROM notification_outbox LIMIT 0'
+            )
             connection.execute('SELECT notification_id, excursion_key, mode FROM notification_subscriptions LIMIT 0')
             connection.execute('SELECT update_id, processed_at FROM processed_updates LIMIT 0')
             connection.execute('SELECT chat_id, until_epoch FROM chat_cooldowns LIMIT 0')
@@ -1630,6 +1645,30 @@ def _validate_restore_source(path: Path) -> None:
                         raise ValueError(
                             f"Некорректная запись availability_history[{row['event_id']}].{suffix} доступности."
                         )
+                    if (state == 'available' and not slots) or (state == 'none' and slots):
+                        raise ValueError(
+                            f"Некорректная запись availability_history[{row['event_id']}].{suffix}: "
+                            'список сеансов не соответствует состоянию.'
+                        )
+                    for index, slot in enumerate(slots):
+                        field_path = f"availability_history[{row['event_id']}].{suffix}_slots[{index}]"
+                        if not isinstance(slot, dict) or not all(
+                            field in slot for field in ('date', 'time', 'seats')
+                        ):
+                            raise ValueError(f'Некорректная запись {field_path}: не хватает date, time или seats.')
+                        if not isinstance(slot['date'], str) or not isinstance(slot['time'], str):
+                            raise ValueError(f'Некорректная запись {field_path}.date/time.')
+                        try:
+                            parsed_datetime = datetime.strptime(
+                                f"{slot['date']} {slot['time']}", '%d.%m.%Y %H:%M'
+                            )
+                        except ValueError as error:
+                            raise ValueError(f'Некорректная запись {field_path}.date/time.') from error
+                        if parsed_datetime.strftime('%d.%m.%Y %H:%M') != f"{slot['date']} {slot['time']}":
+                            raise ValueError(f'Некорректная запись {field_path}.date/time.')
+                        seats = slot['seats']
+                        if isinstance(seats, bool) or not isinstance(seats, int) or seats <= 0:
+                            raise ValueError(f'Некорректная запись {field_path}.seats.')
             for row in connection.execute("SELECT id, kind, payload_json FROM notification_outbox"):
                 try:
                     payload = json.loads(row['payload_json'])
@@ -1661,6 +1700,9 @@ def _validate_restore_source(path: Path) -> None:
                     raise ValueError(
                         f"Некорректная запись notification_outbox[{row['id']}]: не хватает message."
                     )
+        notification_refresh_status_keys(probe)
+        claim_notification(probe, time.time())
+        get_availability_history(probe, limit=1)
     finally:
         for suffix in ('', '-wal', '-shm'):
             probe.with_name(probe.name + suffix).unlink(missing_ok=True)

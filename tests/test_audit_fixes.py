@@ -22,6 +22,59 @@ from test_regressions import A, B, CATALOG, KEY, SLOT, URL, DatabaseCase
 
 
 class RestoreAndImportTests(unittest.TestCase):
+    def test_restore_rejects_schema_8_without_awaiting_refresh_before_replace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / 'source.sqlite3', root / 'target.sqlite3'
+            for path in (source, target):
+                storage.initialize_database(path, root / 'absent.json', [])
+            storage.set_subscriptions(target, 8, {B})
+            with storage._connection(source) as connection:
+                connection.execute('ALTER TABLE notification_outbox DROP COLUMN awaiting_refresh')
+            source_before = source.read_bytes()
+            target_before = target.read_bytes()
+
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'awaiting_refresh'):
+                storage.restore_database(source, target)
+
+            self.assertEqual(source.read_bytes(), source_before)
+            self.assertEqual(target.read_bytes(), target_before)
+            self.assertEqual(storage.get_subscriptions(target, 8), {B})
+
+    def test_restore_rejects_malformed_history_slots_and_preserves_destination(self):
+        invalid_rows = (
+            ('initial', None, None, 'available', '[null]'),
+            ('initial', None, None, 'available', '[]'),
+            ('initial', None, None, 'available', '[{"date":null,"time":"14:00","seats":1}]'),
+            ('initial', None, None, 'available', '[{"date":"01.01.2099","time":"25:00","seats":1}]'),
+            ('initial', None, None, 'available', '[{"date":"01.01.2099","time":"14:00","seats":true}]'),
+            ('initial', None, None, 'none', '[{"date":"01.01.2099","time":"14:00","seats":1}]'),
+            ('change', 'available', '[{"date":"01.01.2099","time":"14:00","seats":0}]', 'none', '[]'),
+        )
+        for index, row in enumerate(invalid_rows):
+            with self.subTest(row=row), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, target = root / 'source.sqlite3', root / 'target.sqlite3'
+                for path in (source, target):
+                    storage.initialize_database(path, root / 'absent.json', [])
+                storage.set_subscriptions(target, 8, {B})
+                with storage._connection(source) as connection:
+                    connection.execute(
+                        """INSERT INTO availability_history
+                            (event_id, detected_at, status_key, mode, record_type, previous_state,
+                            previous_slots_json, new_state, new_slots_json, search_text)
+                            VALUES (?, ?, ?, 'group', ?, ?, ?, ?, ?, '')""",
+                        (f'event-{index}', '2026-12-12T00:00:00+00:00', KEY,
+                         row[0], row[1], row[2], row[3], row[4]),
+                    )
+                before = target.read_bytes()
+
+                with self.assertRaisesRegex(ValueError, 'availability_history'):
+                    storage.restore_database(source, target)
+
+                self.assertEqual(target.read_bytes(), before)
+                self.assertEqual(storage.get_subscriptions(target, 8), {B})
+
     def test_restore_minimal_historical_v1_then_migrate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -863,6 +916,55 @@ class ApiAuditTests(DatabaseCase):
 
 
 class CatalogAuditTests(unittest.TestCase):
+    def test_catalog_validation_checks_types_and_allows_optional_fields(self):
+        self.assertEqual(catalog.validate_catalog(copy.deepcopy(CATALOG))['active_route_count'], 1)
+        no_links = copy.deepcopy(CATALOG)
+        del no_links['cities'][0]['excursions'][0]['reservation_urls']
+        self.assertEqual(catalog.validate_catalog(no_links)['active_route_count'], 1)
+        suspended = copy.deepcopy(CATALOG)
+        suspended['cities'][0]['suspended'] = True
+        self.assertEqual(catalog.validate_catalog(suspended)['active_route_count'], 0)
+        invalid_candidates = []
+        for field, value in (
+            ('target_audience', '5-8 классы'),
+            ('target_audience', ['5-8 классы', None]),
+            ('id', 1),
+            ('name', 7),
+        ):
+            candidate = copy.deepcopy(CATALOG)
+            candidate['cities'][0]['excursions'][0][field] = value
+            invalid_candidates.append(candidate)
+        candidate = copy.deepcopy(CATALOG)
+        candidate['cities'][0]['code'] = 7
+        invalid_candidates.append(candidate)
+        candidate = copy.deepcopy(CATALOG)
+        candidate['cities'][0]['name'] = ['Тестовый город']
+        invalid_candidates.append(candidate)
+        candidate = copy.deepcopy(CATALOG)
+        candidate['cities'][0]['suspended'] = 'false'
+        invalid_candidates.append(candidate)
+        for candidate in invalid_candidates:
+            with self.subTest(candidate=candidate), self.assertRaises(ValueError):
+                catalog.validate_catalog(candidate)
+
+    def test_catalog_diff_rejects_total_route_loss_and_reports_city_url_change(self):
+        missing_routes = copy.deepcopy(CATALOG)
+        for excursion in missing_routes['cities'][0]['excursions']:
+            excursion['reservation_urls'] = {}
+        with self.assertRaisesRegex(ValueError, 'потерял все рабочие маршруты'):
+            catalog.catalog_diff(CATALOG, missing_routes)
+
+        changed_url = copy.deepcopy(CATALOG)
+        changed_url['cities'][0]['excursions'][0]['reservation_urls']['group'] = (
+            'https://museum.cbr.ru/excursions/replacement/reservation-group/'
+        )
+        report = catalog.catalog_diff(CATALOG, changed_url)
+        self.assertEqual(report['active_route_count'], {'before': 1, 'after': 2})
+        self.assertEqual(report['cities']['test']['added_routes'], [
+            {'mode': 'group', 'url': 'https://museum.cbr.ru/excursions/replacement/reservation-group/'}
+        ])
+        self.assertEqual(report['cities']['test']['removed_routes'], [])
+
     def test_concurrent_publications_leave_a_matching_report_and_candidate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -966,6 +1068,15 @@ class CatalogAuditTests(unittest.TestCase):
             run(['--output', str(compare)])
             invalid = copy.deepcopy(CATALOG)
             del invalid['cities'][0]['excursion_count']
+            candidate.write_text(json.dumps(invalid), encoding='utf-8')
+            run(['--output', str(output)])
+            invalid = copy.deepcopy(CATALOG)
+            invalid['cities'][0]['excursions'][0]['target_audience'] = '5-8 классы'
+            candidate.write_text(json.dumps(invalid), encoding='utf-8')
+            run(['--output', str(output)])
+            invalid = copy.deepcopy(CATALOG)
+            for item in invalid['cities'][0]['excursions']:
+                item['reservation_urls'] = {}
             candidate.write_text(json.dumps(invalid), encoding='utf-8')
             run(['--output', str(output)])
 
