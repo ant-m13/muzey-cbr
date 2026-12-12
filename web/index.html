@@ -230,6 +230,12 @@
       return new URLSearchParams(window.location.search).get("branch") || "nizhniy-novgorod";
     }
 
+    function syncViewFromUrl() {
+      availableView = new URLSearchParams(window.location.search).get("view") === "available";
+      citySelect.value = selectedCity();
+      citySelect.disabled = availableView;
+    }
+
     function updateCityNavigation(cities, selectedCode, visible) {
       const selectedIndex = cities.findIndex((city) => (city.code || city.city_code) === selectedCode);
       const showButtons = cities.length > 0;
@@ -262,7 +268,7 @@
       if (nextPath === currentPath) return;
       if (replace) window.history.replaceState({}, "", nextPath);
       else window.history.pushState({}, "", nextPath);
-      availableView = nextUrl.searchParams.get("view") === "available";
+      syncViewFromUrl();
       loadStatus().then(scheduleStatusRefresh);
     }
 
@@ -542,7 +548,7 @@
       try {
         const statusUrl = availableView
           ? `/api/status?all=1&compact=1&ts=${Date.now()}`
-          : `/api/status?branch=${encodeURIComponent(citySelect.value || selectedCity())}&ts=${Date.now()}`;
+          : `/api/status?branch=${encodeURIComponent(selectedCity())}&ts=${Date.now()}`;
         const response = await fetch(statusUrl, { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
@@ -599,7 +605,7 @@
       navigateTo(url);
     });
     window.addEventListener("popstate", () => {
-      availableView = new URLSearchParams(window.location.search).get("view") === "available";
+      syncViewFromUrl();
       loadStatus().then(scheduleStatusRefresh);
     });
     document.addEventListener("visibilitychange", () => {

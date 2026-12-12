@@ -22,14 +22,27 @@ function surface(filename, fetch, search = '') {
     return elements.get(id);
   };
   const confirmations = [];
+  const windowListeners = {};
+  const location = { search, pathname: '/', hash: '', origin: 'https://test.invalid',
+    href: 'https://test.invalid/' + search };
+  const updateLocation = (value) => {
+    const url = new URL(value, location.href);
+    location.search = url.search;
+    location.pathname = url.pathname;
+    location.hash = url.hash;
+    location.href = url.href;
+  };
   const context = vm.createContext({
     console, URL, URLSearchParams, AbortController,
     clearTimeout() {},
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     document: { hidden: true, getElementById: get, querySelector: get,
       createElement: element, addEventListener() {}, title: '' },
-    window: { location: { search, origin: 'https://test.invalid', href: 'https://test.invalid/' + search },
-      setTimeout() { return 1; }, clearTimeout() {}, addEventListener() {},
+    window: { location,
+      history: { pushState(_state, _title, url) { updateLocation(url); },
+        replaceState(_state, _title, url) { updateLocation(url); } },
+      setTimeout() { return 1; }, clearTimeout() {},
+      addEventListener(name, listener) { (windowListeners[name] ??= []).push(listener); },
       Telegram: { WebApp: { initData: 'fixture', ready() {}, expand() {},
         enableClosingConfirmation() { confirmations.push(true); },
         disableClosingConfirmation() { confirmations.push(false); } } } },
@@ -38,7 +51,9 @@ function surface(filename, fetch, search = '') {
   const source = fs.readFileSync(path.join(__dirname, '..', 'web', filename), 'utf8');
   const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]).join('\n');
   vm.runInContext(script, context);
-  return { context, elements, confirmations, run: (code) => vm.runInContext(code, context) };
+  return { context, elements, confirmations, location, updateLocation,
+    emitWindow: (name) => windowListeners[name]?.forEach((listener) => listener()),
+    run: (code) => vm.runInContext(code, context) };
 }
 
 const settle = () => new Promise(setImmediate);
@@ -145,6 +160,57 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
     assert.equal(text, label);
   }
   console.log('PASS city states: pending, unknown, network error, confirmed no seats, missing URL, suspended');
+
+  const navigationRequests = [];
+  const cityPayload = (code) => ({
+    cities: [{code: 'city-a', name: 'Город city-a'}, {code: 'city-b', name: 'Город city-b'}],
+    city_code: code, city_name: `Город ${code}`, monitored: true, suspended: false,
+    coverage: {last_successful_at: '12.12.2026 10:00 МСК', checked_routes: 1, total_routes: 1,
+      problem_routes: 0, time_range: 'fixture'},
+    excursions: [{name: `Маршрут ${code}`, description_url: '/description', target_audience: [], duration: '',
+      availability: {group: {state: 'none', slots: [], stale: false},
+        individual: {state: 'none', slots: [], stale: false}}}],
+  });
+  const allCitiesPayload = {monitored: true, coverage: {last_successful_at: '12.12.2026 10:00 МСК',
+    checked_routes: 1, total_routes: 1, problem_routes: 0, time_range: 'fixture'},
+    cities: [{code: 'city-a', city_name: 'Город city-a', suspended: false, excursions: []},
+      {code: 'city-b', city_name: 'Город city-b', suspended: false, excursions: []}]};
+  const navigationPage = surface('index.html', async (url) => {
+    navigationRequests.push(url);
+    return response(url.includes('all=1') ? allCitiesPayload
+      : cityPayload(new URL(url, 'https://test.invalid').searchParams.get('branch')));
+  }, '?branch=city-a');
+  await settle();
+  assert.equal(new URL(navigationRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-a');
+  navigationPage.elements.get('city-select').value = 'city-b';
+  navigationPage.elements.get('city-select').listeners.change[0]();
+  await settle();
+  assert.equal(new URL(navigationRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-b');
+  navigationPage.updateLocation('/?branch=city-a');
+  navigationPage.emitWindow('popstate');
+  await settle();
+  assert.equal(new URL(navigationRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-a');
+  assert.equal(navigationPage.elements.get('city-select').value, 'city-a');
+  assert.equal(navigationPage.elements.get('topline-label').textContent, 'Музей Банка России · Город city-a');
+  assert.equal(navigationPage.context.document.title, 'Экскурсии · Город city-a');
+  assert.equal(navigationPage.elements.get('rows').children[0].children[0].children[0].textContent, 'Маршрут city-a');
+  navigationPage.updateLocation('/?view=available&branch=city-a');
+  navigationPage.emitWindow('popstate');
+  await settle();
+  assert.ok(navigationRequests.at(-1).includes('all=1'));
+  assert.equal(navigationPage.elements.get('city-select').disabled, true);
+  assert.equal(navigationPage.elements.get('.city-selector').hidden, false);
+  navigationPage.updateLocation('/?view=available&branch=city-b');
+  navigationPage.emitWindow('popstate');
+  await settle();
+  assert.equal(navigationPage.elements.get('city-select').value, 'city-b');
+  navigationPage.updateLocation('/?branch=city-b');
+  navigationPage.emitWindow('popstate');
+  await settle();
+  assert.equal(new URL(navigationRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-b');
+  assert.equal(navigationPage.elements.get('city-select').disabled, false);
+  assert.equal(navigationPage.elements.get('topline-label').textContent, 'Музей Банка России · Город city-b');
+  console.log('PASS city navigation: URL, API, selector, title and rows follow back/forward in both modes');
 
   const changesPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'changes.html'), 'utf8');
   const changesScripts = [...changesPage.matchAll(/<script>([\s\S]*?)<\/script>/g)];
