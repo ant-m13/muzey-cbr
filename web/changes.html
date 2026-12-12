@@ -118,6 +118,7 @@
       const retryButton = document.getElementById('retry-load');
       let nextOffset = 0;
       let nextCursor = null;
+      let cityFilter = '';
       let hasMore = false;
       let loading = false;
       let failedAppend = false;
@@ -206,6 +207,7 @@
           cityTag.setAttribute('aria-label', `Показать изменения по городу ${association.city_name}`);
           cityTag.addEventListener('click', () => {
             clearTimeout(debounceTimer);
+            cityFilter = association.city_code || '';
             searchFilter.value = cityTag.textContent;
             nextOffset = 0;
             nextCursor = null;
@@ -260,7 +262,8 @@
         } else {
           params.set('offset', String(append ? nextOffset : 0));
         }
-        if (searchFilter.value.trim()) params.set('q', searchFilter.value.trim());
+        if (cityFilter) params.set('city', cityFilter);
+        else if (searchFilter.value.trim()) params.set('q', searchFilter.value.trim());
         try {
           const response = await fetch(`/api/changes?${params.toString()}`, {
             headers: { Accept: 'application/json' }, signal: controller.signal
@@ -295,6 +298,7 @@
 
       searchFilter.addEventListener('input', () => {
         clearTimeout(debounceTimer);
+        cityFilter = '';
         debounceTimer = setTimeout(() => {
           nextOffset = 0;
           nextCursor = null;

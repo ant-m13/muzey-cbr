@@ -134,6 +134,17 @@ class AvailabilityHistoryTests(unittest.TestCase):
         )
 
     def test_city_hashtag_search_pagination_and_city_filter_use_sqlite(self):
+        self.catalog = copy.deepcopy(self.catalog)
+        self.catalog['cities'].append({
+            'code': 'test-neighbor', 'name': 'Нижний Новгородский', 'excursion_count': 1,
+            'excursions': [{
+                'id': 'neighbor', 'name': 'Соседняя экскурсия',
+                'description_url': 'https://museum.cbr.ru/neighbor/',
+                'reservation_urls': {'group': URL},
+            }],
+        })
+        bot.CATALOG = self.catalog
+        self.route = bot.catalog_booking_routes(self.catalog)[0]
         self.scan({'state': 'available', 'slots': [SLOT]})
         self.scan({'state': 'available', 'slots': [OTHER_SLOT]})
         self.scan({'state': 'none', 'slots': []})
@@ -150,6 +161,9 @@ class AvailabilityHistoryTests(unittest.TestCase):
             & {event['event_id'] for event in second_page['events']}
         )
         self.assertEqual(len(self.history(city='test')['events']), 4)
+        self.assertEqual(len(self.history(city='test-neighbor')['events']), 4)
+        self.assertEqual(len(self.history(city='Нижний Новгород')['events']), 4)
+        self.assertEqual(len(self.history(city='Нижний Новгородский')['events']), 4)
         self.assertEqual(len(self.history(city='Нижний Новгород')['events']), 4)
         self.assertEqual(len(self.history(query='#Нижний_Новгород')['events']), 4)
         self.assertEqual(len(self.history(query='вторая экскурсия')['events']), 4)

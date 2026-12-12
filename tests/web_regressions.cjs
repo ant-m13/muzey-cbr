@@ -34,6 +34,7 @@ function surface(filename, fetch, search = '') {
   };
   const context = vm.createContext({
     console, URL, URLSearchParams, AbortController,
+    setTimeout(callback) { callback(); return 1; },
     clearTimeout() {},
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     document: { hidden: true, getElementById: get, querySelector: get,
@@ -275,13 +276,16 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
   assert.ok(!changesPage.includes('id="city-filter"'));
   const changesRequests = [];
   const session = (time, seats) => ({date: '01.02.2027', time, seats});
-  const historyEvent = (eventId) => ({ event_id: eventId, detected_at: '2026-01-01T10:00:00Z',
+  const primaryCity = {city_code: 'nizhniy-novgorod', city_name: 'Нижний Новгород',
+    city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: ''};
+  const similarCity = {city_code: 'nizhniy-novgorod-region', city_name: 'Нижний Новгородский',
+    city_tag: '#Нижний_Новгородский', excursion_name: 'Тестовая экскурсия', description_url: ''};
+  const historyEvent = (eventId, associations = [primaryCity]) => ({ event_id: eventId, detected_at: '2026-01-01T10:00:00Z',
     record_type: 'change', mode: 'group', previous_state: 'none', new_state: 'available',
-    previous_slots: [], new_slots: [], associations: [{ city_name: 'Нижний Новгород',
-      city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: '' }] });
+    previous_slots: [], new_slots: [], associations });
   const sessionEvents = [
     {...historyEvent('history-6'), record_type: 'initial', previous_state: null,
-      previous_slots: null, new_slots: [session('10:00', 3)]},
+      previous_slots: null, new_slots: [session('10:00', 3)], associations: [primaryCity, similarCity]},
     {...historyEvent('history-5'), previous_state: 'available', new_state: 'available',
       previous_slots: [session('10:00', 3), session('11:00', 2)], new_slots: [session('10:00', 3)]},
     {...historyEvent('history-4'), previous_state: 'available', new_state: 'available',
@@ -333,9 +337,29 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
   cityTag.listeners.click[0]();
   await settle();
   assert.equal(changesApp.elements.get('search-filter').value, '#Нижний_Новгород');
-  const filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
-  assert.equal(filteredRequest.get('q'), '#Нижний_Новгород');
+  let filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.get('city'), 'nizhniy-novgorod');
+  assert.equal(filteredRequest.has('q'), false);
   assert.equal(filteredRequest.get('offset'), '0');
-  assert.equal(filteredRequest.has('cursor_event_id'), false);
-  console.log('PASS changes page: inline script, cursor pagination, filter reset, API and mobile layout');
+  const similarCityTag = changesApp.elements.get('feed').children[0].children[1].children[0].children[1].children[0];
+  assert.equal(similarCityTag.textContent, '#Нижний_Новгородский');
+  similarCityTag.listeners.click[0]();
+  await settle();
+  filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.get('city'), 'nizhniy-novgorod-region');
+  assert.equal(filteredRequest.has('q'), false);
+  const searchFilter = changesApp.elements.get('search-filter');
+  searchFilter.value += ' район';
+  searchFilter.listeners.input[0]();
+  await settle();
+  filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.has('city'), false);
+  assert.equal(filteredRequest.get('q'), '#Нижний_Новгородский район');
+  searchFilter.value = '';
+  searchFilter.listeners.input[0]();
+  await settle();
+  filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.has('city'), false);
+  assert.equal(filteredRequest.has('q'), false);
+  console.log('PASS changes page: cursor paging, exact city tags, free search and filter reset');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
