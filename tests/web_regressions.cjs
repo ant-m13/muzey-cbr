@@ -144,6 +144,31 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
   page.run('latestData.coverage.checked_routes = 0; renderAvailablePage(latestData)');
   assert.match(lastMessage(), /ещё не завершилась/);
   console.log('PASS all cities: partial coverage, confirmed no seats, startup, compact request');
+  const lastSuccessEpoch = Date.UTC(2026, 11, 12, 7) / 1000;
+  const populatedAllData = {monitored: true, coverage: {checked_routes: 2, total_routes: 4,
+    problem_routes: 2, last_successful_at: '12.12.2026 10:00 МСК', time_range: 'fixture'},
+    cities: [{code: 'test', city_name: 'Нижний Новгород', suspended: false, excursions: [{
+      name: 'Экскурсия с местами', description_url: '/description', target_audience: [], duration: '',
+      availability: {
+        group: {state: 'available', slots: [{date: '12.12.2026', time: '10:00', seats: 2}],
+          booking_url: '/booking', stale: false, last_success_epoch: lastSuccessEpoch},
+        individual: {state: 'error', slots: [], stale: false, last_attempt_epoch: lastSuccessEpoch + 3600,
+          last_success_epoch: null, last_success_at: '', error: 'Ошибка проверки'},
+      },
+    }]}]};
+  page.run(`renderAvailablePage(${JSON.stringify(populatedAllData)})`);
+  assert.match(page.elements.get('monitoring-note').textContent, /проблемных страниц записи — 2/);
+  const populatedRow = page.elements.get('rows').children[1];
+  const groupLastSuccess = populatedRow.children[1].children[0].children.at(-1).textContent;
+  const individualLastSuccess = populatedRow.children[2].children[0].children.at(-1).textContent;
+  assert.equal(groupLastSuccess, 'Последняя успешная проверка: 12.12.2026 10:00 МСК');
+  assert.equal(individualLastSuccess, 'Успешных проверок ещё не было');
+  const errorAfterSuccess = {state: 'error', slots: [], stale: false,
+    last_attempt_epoch: lastSuccessEpoch + 3600, last_success_epoch: lastSuccessEpoch,
+    last_success_at: '12.12.2026 10:00'};
+  const errorCellText = page.run(`availabilityCell(${JSON.stringify(errorAfterSuccess)}).children[0].children.at(-1).textContent`);
+  assert.equal(errorCellText, 'Последняя успешная проверка: 12.12.2026 10:00 МСК');
+  console.log('PASS coverage notice and per-type Moscow success timestamps');
   for (const [state, label] of [['pending', 'Ожидает проверки'], ['unknown', 'Ошибка проверки'],
       ['error', 'Ошибка проверки'], ['none', 'Мест нет'], ['no_route', 'Нет страницы записи'],
       ['unmonitored', 'Пока без мониторинга']]) {

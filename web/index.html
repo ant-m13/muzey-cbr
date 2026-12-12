@@ -103,6 +103,7 @@
     .badge.none { color: var(--red); background: var(--red-soft); }
     .badge.waiting, .badge.error { color: var(--amber); background: var(--amber-soft); }
     .slots { display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
+    .last-success { color: #64736a; font-size: 11px; line-height: 1.4; }
     .slot-link {
       display: inline-flex; width: 100%; min-height: 34px; align-items: center; justify-content: center;
       border: 1px solid var(--line); border-radius: 8px;
@@ -302,6 +303,22 @@
       return `${weekdays[date.getUTCDay()]}, ${dateText}`;
     }
 
+    function lastSuccessLabel(epoch) {
+      const timestamp = Number(epoch);
+      if (!Number.isFinite(timestamp) || timestamp <= 0) return "Успешных проверок ещё не было";
+      const parts = new Intl.DateTimeFormat("ru-RU", {
+        timeZone: "Europe/Moscow",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(new Date(timestamp * 1000));
+      const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+      return `Последняя успешная проверка: ${values.day}.${values.month}.${values.year} ${values.hour}:${values.minute} МСК`;
+    }
+
     function availabilityCell(result) {
       const cell = document.createElement("td");
       const status = document.createElement("div");
@@ -339,6 +356,10 @@
       } else {
         status.append(makeBadge("Ожидает проверки", "waiting"));
       }
+      const lastSuccess = document.createElement("span");
+      lastSuccess.className = "last-success";
+      lastSuccess.textContent = lastSuccessLabel(result.last_success_epoch);
+      status.append(lastSuccess);
       cell.append(status);
       return cell;
     }
@@ -354,6 +375,8 @@
       monitoringNote.hidden = false;
       monitoringNote.textContent = data.suspended
         ? "В этом филиале экскурсии временно не проводятся."
+        : availableView && data.coverage.problem_routes > 0
+          ? `Часть проверки не завершена: проблемных страниц записи — ${data.coverage.problem_routes}. Показанные места подтверждены последними успешными проверками.`
         : !availableView && !data.monitored
           ? "Для экскурсий этого города пока не опубликованы страницы записи."
           : "Во второй вторник месяца страницы записи обновляются чаще. Наличие мест может измениться до перехода к бронированию.";
