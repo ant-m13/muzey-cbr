@@ -978,15 +978,14 @@ def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
                 for slot in day["times"]:
                     if not isinstance(slot, dict) or "seats" not in slot:
                         return "unknown", [], "В сеансе отсутствует количество мест"
-                    try:
-                        seats = int(slot.get("seats") or 0)
-                    except (TypeError, ValueError):
+                    seats = slot["seats"]
+                    if isinstance(seats, bool) or not isinstance(seats, int) or seats < 0:
                         return "unknown", [], "Некорректное количество мест в расписании"
                     enabled_calendar = all(
                         level.get("disabledAll") is not True
                         for level in (month, week, day)
                     )
-                    if seats <= 0 or slot.get("disabledSeats") is True or not enabled_calendar:
+                    if seats == 0 or slot.get("disabledSeats") is True or not enabled_calendar:
                         continue
                     if "dateTS" not in slot or not isinstance(slot.get("time"), str):
                         return "unknown", [], "В доступном сеансе отсутствует дата или время"
