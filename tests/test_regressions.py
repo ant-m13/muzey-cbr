@@ -1220,6 +1220,14 @@ class ParsingTests(unittest.TestCase):
     def schedule(self, timestamp, session_time='14:00'):
         return [{'weeks': [{'days': [{'times': [{'dateTS': timestamp, 'time': session_time, 'seats': 3}]}]}]}]
 
+    def test_boolean_schedule_dates_are_unknown(self):
+        for timestamp in (True, False):
+            with self.subTest(timestamp=timestamp):
+                state, slots, detail = bot.parse_schedule(self.schedule(timestamp))
+                self.assertEqual(state, 'unknown')
+                self.assertEqual(slots, [])
+                self.assertIn('дата', detail.lower())
+
     def test_source_time_is_preserved_invalid_time_and_dedup(self):
         past = datetime(2020, 1, 1, tzinfo=bot.MOSCOW).timestamp()
         future = datetime(2099, 1, 1, tzinfo=bot.MOSCOW).timestamp()

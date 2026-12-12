@@ -1068,6 +1068,8 @@ def parse_schedule(schedule: object) -> tuple[str, list[dict], str]:
                         continue
                     if "dateTS" not in slot or not isinstance(slot.get("time"), str):
                         return "unknown", [], "В доступном сеансе отсутствует дата или время"
+                    if isinstance(slot["dateTS"], bool):
+                        return "unknown", [], "Некорректная дата сеанса в расписании"
                     try:
                         date = datetime.fromtimestamp(float(slot["dateTS"]), MOSCOW)
                     except (OSError, OverflowError, TypeError, ValueError):
