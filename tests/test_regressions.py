@@ -187,6 +187,61 @@ class PrivacyDataTests(DatabaseCase):
 
 
 class NotificationTests(DatabaseCase):
+    def test_claim_cancels_stale_backlog_in_bounded_batches_without_claiming_it(self):
+        now = time.time()
+        created_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec='seconds')
+        stale_count = storage.OUTBOX_VALIDATION_BATCH_SIZE * 2 + 5
+        storage.save_statuses(self.db, {
+            KEY: {'state': 'available', 'slots': [SLOT], 'availability_version': 'fresh-version',
+                  'checked_epoch': now},
+        })
+        with storage._connection(self.db) as connection, storage._transaction(connection):
+            for number in range(stale_count):
+                connection.execute(
+                    """INSERT INTO notification_outbox
+                        (event_id, chat_id, payload_json, created_at, status_key, kind, version, expires_at)
+                    VALUES (?, '1', ?, ?, 'stale|group', 'availability', 'old', ?)""",
+                    (f'stale-{number}', json.dumps({'method': 'sendMessage', 'chat_id': '1', 'message': 'old'}),
+                     created_at, now - 1),
+                )
+            cursor = connection.execute(
+                """INSERT INTO notification_outbox
+                    (event_id, chat_id, payload_json, created_at, status_key, kind, version, expires_at)
+                VALUES ('fresh-event', '1', ?, ?, ?, 'availability', 'fresh-version', ?)""",
+                (json.dumps({'method': 'sendMessage', 'chat_id': '1', 'message': 'fresh'}),
+                 created_at, KEY, now + storage.AVAILABILITY_TTL),
+            )
+            connection.execute(
+                """INSERT INTO notification_subscriptions(notification_id, excursion_key, mode)
+                VALUES (?, ?, 'group')""",
+                (cursor.lastrowid, A.rsplit('|', 1)[0]),
+            )
+            fresh_id = cursor.lastrowid
+
+        self.assertIsNone(storage.claim_notification(self.db, now))
+        self.assertEqual(
+            sum(row['state'] == 'cancelled' for row in self.rows()),
+            storage.OUTBOX_VALIDATION_BATCH_SIZE + 1,
+        )
+        self.assertIsNone(storage.claim_notification(self.db, now))
+        self.assertEqual(
+            sum(row['state'] == 'cancelled' for row in self.rows()),
+            storage.OUTBOX_VALIDATION_BATCH_SIZE * 2 + 2,
+        )
+        claimed = storage.claim_notification(self.db, now)
+        self.assertEqual(claimed['id'], fresh_id)
+        self.assertEqual(sum(row['state'] == 'cancelled' for row in self.rows()), stale_count)
+
+    def test_get_statuses_can_read_only_the_requested_keys(self):
+        first = {KEY: {'state': 'available', 'slots': [SLOT]}, 'other|group': {'state': 'none', 'slots': []}}
+        storage.save_statuses(self.db, first)
+
+        all_statuses = storage.get_statuses(self.db)
+        selected = storage.get_statuses(self.db, {KEY})
+
+        self.assertEqual(selected, {KEY: all_statuses[KEY]})
+        self.assertEqual(storage.get_statuses(self.db, set()), {})
+
     def test_401_pauses_entire_queue_then_recovers_and_cancels_expired(self):
         now = time.time()
         with patch.object(bot.time, 'time', return_value=now):

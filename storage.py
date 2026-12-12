@@ -18,6 +18,7 @@ AVAILABILITY_TTL = 30 * 60
 INCIDENT_TTL = 6 * 60 * 60
 AVAILABILITY_HISTORY_MAX_PAGE_SIZE = 100
 AVAILABILITY_HISTORY_MAX_OFFSET = 1_000_000
+OUTBOX_VALIDATION_BATCH_SIZE = 100
 OUTDATED_NOTIFICATION_STATUS_SQL = """NOT EXISTS (
     SELECT 1 FROM statuses
     WHERE notification_outbox.status_key || '' = excursion_key || '|' || mode
@@ -29,11 +30,8 @@ OUTDATED_NOTIFICATION_STATUS_SQL = """NOT EXISTS (
                 AND json_extract(payload_json, '$.incident_version') = notification_outbox.version
         END
 )"""
-OUTDATED_NOTIFICATION_CANCELLATION_SQL = f"""UPDATE notification_outbox
-    SET state = 'cancelled', lease_until = 0, awaiting_refresh = 0,
-        finished_at = ?, last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
-    WHERE state IN ('pending', 'processing') AND (
-        expires_at <= ? OR {OUTDATED_NOTIFICATION_STATUS_SQL}
+OUTDATED_NOTIFICATION_CANCELLATION_CONDITION_SQL = f"""state IN ('pending', 'processing') AND (
+        expires_at <= ? OR kind = 'admin_availability' OR {OUTDATED_NOTIFICATION_STATUS_SQL}
         OR (kind NOT IN ('admin_error', 'admin_availability', 'admin_channel_availability') AND NOT EXISTS (
             SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
             JOIN users USING (chat_id)
@@ -50,6 +48,16 @@ OUTDATED_NOTIFICATION_CANCELLATION_SQL = f"""UPDATE notification_outbox
                 AND subscriptions.chat_id = notification_outbox.chat_id
         ))
     )"""
+OUTDATED_NOTIFICATION_CANCELLATION_SQL = f"""UPDATE notification_outbox
+    SET state = 'cancelled', lease_until = 0, awaiting_refresh = 0,
+        finished_at = ?, last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
+    WHERE {OUTDATED_NOTIFICATION_CANCELLATION_CONDITION_SQL}"""
+OUTDATED_NOTIFICATION_CANCELLATION_BY_ID_SQL = f"""UPDATE notification_outbox
+    SET state = 'cancelled', lease_until = 0, awaiting_refresh = 0,
+        finished_at = ?, last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
+    WHERE id = ? AND {OUTDATED_NOTIFICATION_CANCELLATION_CONDITION_SQL}"""
+OUTBOX_VALIDATION_BATCH_SELECT_SQL = f"""SELECT id FROM notification_outbox
+    WHERE state IN ('pending', 'processing') AND id > ? ORDER BY id LIMIT {OUTBOX_VALIDATION_BATCH_SIZE}"""
 
 
 class DatabaseIntegrityError(RuntimeError):
@@ -994,11 +1002,23 @@ def toggle_subscription(database_path: Path, chat_id: str | int, selection: str)
     return {f"{row['excursion_key']}|{row['mode']}" for row in rows}
 
 
-def get_statuses(database_path: Path) -> dict:
+def get_statuses(database_path: Path, status_keys: set[str] | list[str] | tuple[str, ...] | None = None) -> dict:
     with _connection(database_path) as connection:
-        rows = connection.execute(
-            "SELECT excursion_key, mode, payload_json FROM statuses"
-        ).fetchall()
+        if status_keys is None:
+            rows = connection.execute(
+                "SELECT excursion_key, mode, payload_json FROM statuses"
+            ).fetchall()
+        else:
+            keys = sorted(set(status_keys))
+            rows = []
+            for offset in range(0, len(keys), 500):
+                batch = keys[offset:offset + 500]
+                placeholders = ', '.join('?' for _ in batch)
+                rows.extend(connection.execute(
+                    f"""SELECT excursion_key, mode, payload_json FROM statuses
+                    WHERE excursion_key || '|' || mode IN ({placeholders})""",
+                    batch,
+                ).fetchall())
     return {
         f"{row['excursion_key']}|{row['mode']}": json.loads(row["payload_json"])
         for row in rows
@@ -1299,48 +1319,101 @@ def get_availability_history(
     return result
 
 
+def _validate_notification_batch(connection: sqlite3.Connection, now: float) -> set[int]:
+    cursor_row = connection.execute(
+        "SELECT value FROM metadata WHERE key = 'notification_validation_cursor'"
+    ).fetchone()
+    try:
+        cursor_id = max(0, int(cursor_row['value'])) if cursor_row else 0
+    except (TypeError, ValueError):
+        cursor_id = 0
+    rows = connection.execute(OUTBOX_VALIDATION_BATCH_SELECT_SQL, (cursor_id,)).fetchall()
+    if not rows and cursor_id:
+        rows = connection.execute(OUTBOX_VALIDATION_BATCH_SELECT_SQL, (0,)).fetchall()
+        cursor_id = 0
+    if not rows:
+        return set()
+    notification_ids = [row['id'] for row in rows]
+    placeholders = ', '.join('?' for _ in notification_ids)
+    connection.execute(
+        f"""UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+            awaiting_refresh = 0, finished_at = ?,
+            last_error = 'Подписка отключена, событие устарело или истёк срок актуальности.'
+            WHERE id IN ({placeholders}) AND {OUTDATED_NOTIFICATION_CANCELLATION_CONDITION_SQL}""",
+        (
+            datetime.fromtimestamp(now, timezone.utc).isoformat(),
+            *notification_ids,
+            now,
+        ),
+    )
+    next_cursor = notification_ids[-1]
+    if next_cursor != cursor_id:
+        connection.execute(
+            """INSERT INTO metadata(key, value) VALUES ('notification_validation_cursor', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+            (str(next_cursor),),
+        )
+    return set(notification_ids)
+
+
 def claim_notification(database_path: Path, now: float, lease_seconds: int = 60) -> dict | None:
     with _connection(database_path) as connection, _transaction(connection):
-        connection.execute(
-            """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
-                awaiting_refresh = 0, finished_at = ?, last_error = 'Общая рассылка в личные чаты заменена каналом.'
-            WHERE kind = 'admin_availability' AND state IN ('pending', 'processing')""",
-            (datetime.fromtimestamp(now, timezone.utc).isoformat(),),
-        )
-        connection.execute(
-            OUTDATED_NOTIFICATION_CANCELLATION_SQL,
-            (datetime.fromtimestamp(now, timezone.utc).isoformat(), now),
-        )
-        row = connection.execute(
-            """SELECT notification_outbox.id, notification_outbox.chat_id,
-                notification_outbox.payload_json, notification_outbox.attempts,
-                notification_outbox.kind, notification_outbox.status_key, notification_outbox.version,
-                notification_outbox.expires_at
-            FROM notification_outbox
-            WHERE ((state = 'pending' AND available_at <= ?)
-                OR (state = 'processing' AND lease_until <= ?))
-                AND NOT EXISTS (SELECT 1 FROM chat_cooldowns
-                    WHERE chat_id = notification_outbox.chat_id AND until_epoch > ?)
-            ORDER BY id LIMIT 1""",
-            (now, now, now),
-        ).fetchone()
-        if row is None:
-            return None
-        connection.execute(
-            """UPDATE notification_outbox SET state = 'processing', attempts = attempts + 1,
-                lease_until = ? WHERE id = ?""",
-            (now + lease_seconds, row["id"]),
-        )
-        return {
-            "id": row["id"],
-            "chat_id": row["chat_id"],
-            "payload": json.loads(row["payload_json"]),
-            "attempts": row["attempts"] + 1,
-            "kind": row["kind"],
-            "status_key": row["status_key"],
-            "version": row["version"],
-            "expires_at": float(row["expires_at"]),
-        }
+        validated_ids = _validate_notification_batch(connection, now)
+        for _ in range(OUTBOX_VALIDATION_BATCH_SIZE):
+            row = connection.execute(
+                """SELECT notification_outbox.id, notification_outbox.chat_id,
+                    notification_outbox.payload_json, notification_outbox.attempts,
+                    notification_outbox.kind, notification_outbox.status_key, notification_outbox.version,
+                    notification_outbox.expires_at
+                FROM notification_outbox
+                WHERE ((state = 'pending' AND available_at <= ?)
+                    OR (state = 'processing' AND lease_until <= ?))
+                    AND NOT EXISTS (SELECT 1 FROM chat_cooldowns
+                        WHERE chat_id = notification_outbox.chat_id AND until_epoch > ?)
+                ORDER BY id LIMIT 1""",
+                (now, now, now),
+            ).fetchone()
+            if row is None:
+                return None
+            if row['id'] not in validated_ids:
+                connection.execute(
+                    OUTDATED_NOTIFICATION_CANCELLATION_BY_ID_SQL,
+                    (
+                        datetime.fromtimestamp(now, timezone.utc).isoformat(),
+                        row['id'],
+                        now,
+                    ),
+                )
+                if connection.execute('SELECT changes()').fetchone()[0]:
+                    next_candidate = connection.execute(
+                        """SELECT notification_outbox.id
+                        FROM notification_outbox
+                        WHERE ((state = 'pending' AND available_at <= ?)
+                            OR (state = 'processing' AND lease_until <= ?))
+                            AND NOT EXISTS (SELECT 1 FROM chat_cooldowns
+                                WHERE chat_id = notification_outbox.chat_id AND until_epoch > ?)
+                        ORDER BY id LIMIT 1""",
+                        (now, now, now),
+                    ).fetchone()
+                    if next_candidate is not None and next_candidate['id'] in validated_ids:
+                        continue
+                    return None
+            connection.execute(
+                """UPDATE notification_outbox SET state = 'processing', attempts = attempts + 1,
+                    lease_until = ? WHERE id = ?""",
+                (now + lease_seconds, row["id"]),
+            )
+            return {
+                "id": row["id"],
+                "chat_id": row["chat_id"],
+                "payload": json.loads(row["payload_json"]),
+                "attempts": row["attempts"] + 1,
+                "kind": row["kind"],
+                "status_key": row["status_key"],
+                "version": row["version"],
+                "expires_at": float(row["expires_at"]),
+            }
+        return None
 
 
 def defer_notification_until_refresh(

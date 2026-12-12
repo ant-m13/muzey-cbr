@@ -455,6 +455,15 @@ def selected_catalog_entries(subscriptions: set[str] | None) -> list[dict]:
     return sorted(entries.values(), key=lambda entry: index['entry_order'][entry['key']])
 
 
+def selected_status_keys(subscriptions: set[str]) -> set[str]:
+    status_keys = set()
+    for entry in selected_catalog_entries(subscriptions):
+        for mode, url in entry['reservation_urls'].items():
+            if subscription_key(entry['key'], mode) in subscriptions:
+                status_keys.add(site_status_key(url, mode))
+    return status_keys
+
+
 def selected_bot_urls() -> set[str]:
     subscriptions = storage.get_all_subscription_keys(DATABASE_FILE)
     return {
@@ -2642,7 +2651,7 @@ def _notification_ready_to_send(
         _cancel_notification_delivery(notification, 'Канал уведомлений отключён или изменился.')
         return False
     if kind in ('availability', 'admin_availability', 'admin_channel_availability'):
-        statuses = storage.get_statuses(DATABASE_FILE)
+        statuses = storage.get_statuses(DATABASE_FILE, {notification['status_key']})
         result = statuses.get(notification['status_key'], {})
         if str(result.get('availability_version', 'legacy')) != str(notification['version']):
             _cancel_notification_delivery(notification, 'Событие заменено более актуальным статусом.')
@@ -2674,7 +2683,11 @@ def _notification_ready_to_send(
             return False
         if selected != rendered_selections:
             layout = storage.get_user_status_layout(DATABASE_FILE, notification['chat_id']) or TELEGRAM_STATUS_LAYOUT
-            delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
+            delivery_statuses = storage.get_statuses(
+                DATABASE_FILE,
+                selected_status_keys(selected) | {notification['status_key']},
+            )
+            delivery_statuses[notification['status_key']] = {**result, **availability}
             message_html = status_table(delivery_statuses, selected, changed, layout)
             if kind == 'admin_channel_availability':
                 city_tags = dict.fromkeys(
@@ -2686,7 +2699,9 @@ def _notification_ready_to_send(
                 if tags:
                     message_html = f"{message_html}\n<hr/>\n<p>{tags}</p>"
             message['message'] = message_html
-            latest = storage.get_statuses(DATABASE_FILE).get(notification['status_key'], {})
+            latest = storage.get_statuses(DATABASE_FILE, {notification['status_key']}).get(
+                notification['status_key'], {}
+            )
             if str(latest.get('availability_version', 'legacy')) != str(notification['version']):
                 _cancel_notification_delivery(notification, 'Событие заменено более актуальным статусом.')
                 return False
@@ -2704,7 +2719,9 @@ def _notification_ready_to_send(
                 )
                 return False
     elif kind in ('user_error', 'admin_error'):
-        incident = storage.get_statuses(DATABASE_FILE).get(notification['status_key'], {})
+        incident = storage.get_statuses(DATABASE_FILE, {notification['status_key']}).get(
+            notification['status_key'], {}
+        )
         if incident.get('state') not in ('error', 'unknown') or not incident.get('incident_version') or \
                 str(incident['incident_version']) != str(notification['version']):
             _cancel_notification_delivery(notification, 'Сбой устранён или заменён другим событием.')
@@ -2770,7 +2787,7 @@ def deliver_one_notification() -> bool:
         recipient = str(notification['chat_id'])
         message['chat_id'] = recipient
         if notification['kind'] in ('availability', 'admin_availability', 'admin_channel_availability'):
-            statuses = storage.get_statuses(DATABASE_FILE)
+            statuses = storage.get_statuses(DATABASE_FILE, {notification['status_key']})
             result = statuses.get(notification['status_key'], {})
             if str(result.get('availability_version', 'legacy')) != str(notification['version']):
                 _persist_notification_state(
@@ -2826,7 +2843,11 @@ def deliver_one_notification() -> bool:
                         notification['id'], 'Подписка отключена.',
                     )
                     return True
-            delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
+            delivery_statuses = storage.get_statuses(
+                DATABASE_FILE,
+                selected_status_keys(selected) | {notification['status_key']},
+            )
+            delivery_statuses[notification['status_key']] = {**result, **availability}
             layout = storage.get_user_status_layout(DATABASE_FILE, notification['chat_id']) or TELEGRAM_STATUS_LAYOUT
             message_html = status_table(delivery_statuses, selected, changed, layout)
             if notification['kind'] == 'admin_channel_availability':
@@ -2841,7 +2862,9 @@ def deliver_one_notification() -> bool:
             message['message'] = message_html
             rendered_selections = set(selected)
         if notification['kind'] in ('user_error', 'admin_error'):
-            incident = storage.get_statuses(DATABASE_FILE).get(notification['status_key'], {})
+            incident = storage.get_statuses(DATABASE_FILE, {notification['status_key']}).get(
+                notification['status_key'], {}
+            )
             if incident.get('state') not in ('error', 'unknown') or not incident.get('incident_version') or \
                     str(incident['incident_version']) != str(notification['version']):
                 _persist_notification_state(

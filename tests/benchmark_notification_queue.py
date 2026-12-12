@@ -1,7 +1,7 @@
-"""Compare claim_notification from the audited commit with the indexed query.
+"""Compare full-queue claim validation with bounded candidate validation.
 
-Only temporary databases are created. The benchmark includes claiming and the
-SQLite commit, but excludes queue construction and row reset.
+Only temporary databases are created. It reports one-task claims, full queue
+drains, and status reads for a complete one-route recipient selection.
 """
 
 import json
@@ -21,6 +21,8 @@ import storage
 
 STATUS_COUNT = 368
 REPEATS = 9
+DRAIN_REPEATS = 1
+DRAIN_QUEUE_SIZES = (100, 250)
 FIXED_NOW = 1_800_000_000.0
 BENCHMARK_VERSION = 'queue-benchmark-v1'
 SLOT = {'date': '01.01.2099', 'time': '14:00', 'seats': 3}
@@ -168,11 +170,32 @@ def measure_one(claim, database_path: Path) -> float:
     return elapsed_ms
 
 
-def explain(database_path: Path, sql: str) -> list[str]:
+def drain_queue(claim, database_path: Path, expected_count: int) -> tuple[float, int]:
+    started = time.perf_counter()
+    processed = 0
+    while True:
+        notification = claim(database_path, FIXED_NOW)
+        if notification is None:
+            break
+        storage.finish_notification(database_path, notification['id'])
+        processed += 1
+        if processed > expected_count:
+            raise RuntimeError(f'Очередь {database_path.name} выдала больше ожидаемых задач.')
+    elapsed = time.perf_counter() - started
+    if processed != expected_count:
+        raise RuntimeError(
+            f'Очередь {database_path.name}: обработано {processed} из {expected_count} задач.'
+        )
+    return elapsed, processed
+
+
+def explain(database_path: Path, sql: str, parameters: tuple | None = None) -> list[str]:
+    if parameters is None:
+        parameters = (datetime.fromtimestamp(FIXED_NOW, timezone.utc).isoformat(), FIXED_NOW)
     with storage._connection(database_path) as connection:
         rows = connection.execute(
             'EXPLAIN QUERY PLAN ' + sql,
-            (datetime.fromtimestamp(FIXED_NOW, timezone.utc).isoformat(), FIXED_NOW),
+            parameters,
         ).fetchall()
     return [row['detail'] for row in rows]
 
@@ -191,16 +214,55 @@ def run() -> dict:
             'statuses': STATUS_COUNT,
             'route_status_key': routes[-1]['status_key'],
             'repeats': REPEATS,
+            'whole_queue_repeats': DRAIN_REPEATS,
+            'whole_queue_sizes': DRAIN_QUEUE_SIZES,
             'query_plans': {},
             'claim_median_ms': {},
+            'whole_queue_median_seconds': {},
+            'selected_status_read_median_ms': {},
         }
         plan_db = temp_root / 'plan.sqlite3'
         create_database(plan_db, routes, 100)
+        candidate_query = """SELECT notification_outbox.id
+            FROM notification_outbox
+            WHERE ((state = 'pending' AND available_at <= ?)
+                OR (state = 'processing' AND lease_until <= ?))
+                AND NOT EXISTS (SELECT 1 FROM chat_cooldowns
+                    WHERE chat_id = notification_outbox.chat_id AND until_epoch > ?)
+            ORDER BY id LIMIT 1"""
         report['query_plans'] = {
-            'before': explain(plan_db, BASELINE_CANCELLATION_SQL),
-            'after': explain(plan_db, storage.OUTDATED_NOTIFICATION_CANCELLATION_SQL),
+            'before_full_queue_validation': explain(plan_db, BASELINE_CANCELLATION_SQL),
+            'after_ready_candidate_lookup': explain(
+                plan_db,
+                candidate_query,
+                (FIXED_NOW, FIXED_NOW, FIXED_NOW),
+            ),
+            'after_single_candidate_validation': explain(
+                plan_db,
+                storage.OUTDATED_NOTIFICATION_CANCELLATION_BY_ID_SQL,
+                (datetime.fromtimestamp(FIXED_NOW, timezone.utc).isoformat(), 1, FIXED_NOW),
+            ),
         }
-        for queue_size in (100, 1000, 2500):
+        selected_status_keys = {routes[-1]['status_key']}
+        full_status_samples, selected_status_samples = [], []
+        for _ in range(REPEATS):
+            started = time.perf_counter()
+            all_statuses = storage.get_statuses(plan_db)
+            full_status_samples.append((time.perf_counter() - started) * 1000)
+            started = time.perf_counter()
+            selected_statuses = storage.get_statuses(plan_db, selected_status_keys)
+            selected_status_samples.append((time.perf_counter() - started) * 1000)
+            expected_statuses = {
+                key: all_statuses[key] for key in selected_status_keys if key in all_statuses
+            }
+            if selected_statuses != expected_statuses:
+                raise RuntimeError('Ограниченная выборка статусов отличается от полной подборки.')
+        report['selected_status_read_median_ms'] = {
+            'all': round(statistics.median(full_status_samples), 3),
+            'selection': round(statistics.median(selected_status_samples), 3),
+            'statuses_in_selection': len(selected_status_keys),
+        }
+        for queue_size in (100, 250, 1000, 2500):
             before_db = temp_root / f'before-{queue_size}.sqlite3'
             after_db = temp_root / f'after-{queue_size}.sqlite3'
             create_database(before_db, routes, queue_size)
@@ -217,6 +279,20 @@ def run() -> dict:
             report['claim_median_ms'][str(queue_size)] = {
                 'before': round(statistics.median(samples['before']), 3),
                 'after': round(statistics.median(samples['after']), 3),
+            }
+            if queue_size not in DRAIN_QUEUE_SIZES:
+                continue
+            drain_samples = {'before': [], 'after': []}
+            for repeat in range(DRAIN_REPEATS):
+                for variant in (('before', 'after') if repeat % 2 == 0 else ('after', 'before')):
+                    database_path = temp_root / f'drain-{variant}-{queue_size}-{repeat}.sqlite3'
+                    create_database(database_path, routes, queue_size)
+                    claim = claim_notification_before if variant == 'before' else storage.claim_notification
+                    elapsed, _ = drain_queue(claim, database_path, queue_size)
+                    drain_samples[variant].append(elapsed)
+            report['whole_queue_median_seconds'][str(queue_size)] = {
+                variant: round(statistics.median(values), 3)
+                for variant, values in drain_samples.items()
             }
     return report
 
