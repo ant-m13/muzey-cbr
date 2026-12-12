@@ -559,12 +559,30 @@
       else renderCityPage(data);
     }
 
+    function renderStatusPlaceholder(message) {
+      latestData = null;
+      latestDataKey = null;
+      checkedAt.textContent = "";
+      monitoringNote.hidden = true;
+      toplineLabel.textContent = "Музей Банка России · данные загружаются";
+      pageTitle.textContent = availableView ? "Экскурсии со свободными местами" : "Экскурсии";
+      citySelector.hidden = false;
+      citySelect.disabled = availableView;
+      availableLink.hidden = availableView;
+      cityViewLink.hidden = !availableView;
+      updateCityNavigation([], "", false);
+      rows.replaceChildren();
+      appendEmptyRow(message);
+    }
+
     let activeStatusController = null;
     let statusRequestId = 0;
     let statusRefreshTimer = null;
 
     async function loadStatus() {
       const requestId = ++statusRequestId;
+      const requestKey = currentDataKey();
+      if (latestDataKey !== requestKey) renderStatusPlaceholder("Загружаем данные…");
       activeStatusController?.abort();
       const controller = new AbortController();
       activeStatusController = controller;
@@ -587,6 +605,9 @@
       } catch (error) {
         if (requestId === statusRequestId && (timedOut || error.name !== "AbortError")) {
           errorBanner.classList.add("show");
+          if (latestDataKey !== requestKey) {
+            renderStatusPlaceholder("Данные не загружены. Нажмите «Обновить», чтобы повторить загрузку.");
+          }
         }
       } finally {
         window.clearTimeout(timeout);

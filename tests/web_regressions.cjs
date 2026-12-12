@@ -259,13 +259,18 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
     return response(cityPayload('city-a'));
   }, '?branch=city-a');
   const searchInput = guardedSearchPage.elements.get('search-input');
-  const renderedRowText = () => guardedSearchPage.elements.get('rows').children[0].children[0].children[0].textContent;
+  const renderedRowText = () => {
+    const cell = guardedSearchPage.elements.get('rows').children[0]?.children[0];
+    return cell?.textContent || cell?.children?.[0]?.textContent;
+  };
   await settle();
   guardedSearchPage.elements.get('city-select').value = 'city-b';
   guardedSearchPage.elements.get('city-select').listeners.change[0]();
   searchInput.value = 'неподходящий запрос';
   assert.doesNotThrow(() => searchInput.listeners.input[0]());
-  assert.equal(renderedRowText(), 'Маршрут city-a');
+  assert.equal(renderedRowText(), 'Загружаем данные…');
+  assert.equal(guardedSearchPage.elements.get('rows').children.some((row) =>
+    row.children[0].children?.some((child) => child.href)), false);
   searchInput.value = '';
   guardedSearchPage.updateLocation('/?branch=city-a');
   guardedSearchPage.emitWindow('popstate');
