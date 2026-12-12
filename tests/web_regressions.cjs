@@ -44,8 +44,8 @@ function surface(filename, fetch, search = '') {
 const settle = () => new Promise(setImmediate);
 const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
 const selections = (items) => items.map((key) => key + '|group');
-const data = (subscriptions, version = '1') => ({
-  ok: true, settings_version: version, subscriptions: selections(subscriptions),
+const data = (subscriptions, version = '1', statusLayout = '') => ({
+  ok: true, settings_version: version, status_layout: statusLayout, subscriptions: selections(subscriptions),
   cities: [{ code: 'test', name: 'Тест' }],
   excursions: ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({ key, city_code: 'test', name: key,
     modes: ['group'], target_audience: [], duration: '' })),
@@ -54,9 +54,9 @@ const data = (subscriptions, version = '1') => ({
 (async () => {
   const requests = [];
   let resolveReload;
-  const replies = [response(data(['a', 'b'])), response({ ok: false, error: 'conflict' }, 409),
+  const replies = [response(data(['a', 'b'], '1', 'vertical')), response({ ok: false, error: 'conflict' }, 409),
     response({ ok: false, error: 'temporarily unavailable' }, 503),
-    () => new Promise((resolve) => { resolveReload = resolve; }), response(data(['c', 'd', 'e', 'f'], '3'))];
+    () => new Promise((resolve) => { resolveReload = resolve; }), response(data(['c', 'd', 'e', 'f'], '3', 'table'))];
   const settings = surface('settings.html', async (_, request) => {
     requests.push(JSON.parse(request.body));
     assert.ok(replies.length, 'unexpected network call');
@@ -76,12 +76,18 @@ const data = (subscriptions, version = '1') => ({
   assert.equal(settings.elements.get('save-button').disabled, true);
   const pendingReload = settings.run('load()');
   settings.run("selected.delete('b|group'); selected.add('f|group')");
-  resolveReload(response(data(['a', 'b', 'd'], '2')));
+  const layoutControl = settings.elements.get('status-layout');
+  layoutControl.value = 'table';
+  layoutControl.listeners.change[0]();
+  resolveReload(response(data(['a', 'b', 'd'], '2', 'vertical')));
   await pendingReload;
   assert.deepEqual([...settings.run('selected')].sort(), selections(['c', 'd', 'e', 'f']));
   assert.deepEqual([...settings.run('originalSelected')].sort(), selections(['a', 'b', 'd']));
+  assert.equal(settings.run('statusLayout'), 'table');
+  assert.equal(layoutControl.value, 'table');
   await settings.run('save()');
   assert.equal(requests.at(-1).settings_version, '2');
+  assert.equal(requests.at(-1).status_layout, 'table');
   assert.equal(settings.confirmations.at(-1), false);
   settings.run("excursions.push({key:'paused', modes:[], paused_modes:['group']}); selected.add('paused|group')");
   assert.equal(settings.run("makeSwitch(excursions.at(-1), 'group', 'Группы').disabled"), false);

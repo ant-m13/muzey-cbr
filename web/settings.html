@@ -200,7 +200,6 @@
     let requestController = null;
     let conflictDraft = null;
     let conflictBase = null;
-    let conflictLayoutDraft = null;
     let conflictBaseLayout = null;
     let saveFeedbackTimer = 0;
 
@@ -427,7 +426,6 @@
         if (error.status === 409) {
           conflictDraft = new Set(selected);
           conflictBase = new Set(originalSelected);
-          conflictLayoutDraft = statusLayout;
           conflictBaseLayout = originalStatusLayout;
           saveButton.disabled = true;
           telegram?.MainButton?.disable();
@@ -455,7 +453,7 @@
       try {
         const result = await requestApi("load");
         const draft = conflictDraft !== null ? new Set(selected) : null;
-        const draftLayout = conflictLayoutDraft;
+        const draftLayout = statusLayout;
         const baseLayout = conflictBaseLayout;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
@@ -475,7 +473,6 @@
           if (draftLayout !== baseLayout) statusLayout = draftLayout;
           conflictDraft = null;
           conflictBase = null;
-          conflictLayoutDraft = null;
           conflictBaseLayout = null;
           statusLine.textContent = "Данные перечитаны. Ваши правки сохранены в черновике; проверьте результат перед сохранением.";
           statusLine.classList.remove("error");
