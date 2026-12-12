@@ -92,6 +92,16 @@ def initialize_database(
                     "INSERT INTO metadata VALUES ('schema_version', ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(target),)
                 )
+        connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS users_assign_profile_revision
+            AFTER INSERT ON users
+            WHEN NEW.settings_revision = 1
+            BEGIN
+                UPDATE users
+                SET settings_revision = (random() & 2305843009213693951) + 2305843009213693952
+                WHERE chat_id = NEW.chat_id;
+            END"""
+        )
         _recover_legacy_notifications(connection, notification_routes or {})
 
         imported = connection.execute(
