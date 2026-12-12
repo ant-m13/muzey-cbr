@@ -3022,6 +3022,7 @@ def handle_updates(state: dict, offset: int) -> int:
             try:
                 if storage.is_update_processed(DATABASE_FILE, update_id):
                     break
+                atomically_processed = False
                 try:
                     atomically_processed = handle_update(state, update, update_id)
                 except (OSError, urllib.error.URLError, json.JSONDecodeError, TelegramAPIError) as error:

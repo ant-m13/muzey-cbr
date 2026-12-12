@@ -927,6 +927,24 @@ class UpdateTests(DatabaseCase):
         return [{'update_id': update_id, 'message': {'chat': {'id': 1, 'type': 'private'}, 'text': command}}
                 for update_id, command in ((20, '/stop'), (21, '/start'))]
 
+    def test_telegram_400_and_403_do_not_stop_processing_update_batch(self):
+        updates = [
+            {'update_id': update_id, 'message': {'chat': {'id': 1, 'type': 'private'}, 'text': command}}
+            for update_id, command in ((10, '/privacy'), (11, '/start'), (12, '/privacy'), (13, '/start'))
+        ]
+        send_results = [
+            bot.TelegramAPIError('sendMessage', 400, 'bad request'),
+            None,
+            bot.TelegramAPIError('sendMessage', 403, 'forbidden'),
+            None,
+        ]
+        with patch.object(bot, 'telegram', return_value={'result': updates}), \
+                patch.object(bot, 'send_message', side_effect=send_results) as send, \
+                patch.object(bot, 'show_subscription_panel'):
+            self.assertEqual(bot.handle_updates({}, 10), 14)
+        self.assertEqual(send.call_count, 4)
+        self.assertTrue(all(storage.is_update_processed(self.db, update_id) for update_id in range(10, 14)))
+
     def test_sqlite_lock_before_command_and_after_subscription_change(self):
         for operation in ('is_update_processed', 'mark_update_processed'):
             with self.subTest(operation=operation):
