@@ -108,6 +108,30 @@ class DatabaseCase(unittest.TestCase):
         return payload
 
 
+class AdminSubscriptionStatisticsTests(DatabaseCase):
+    def test_admin_distinguishes_paused_selections_from_active_subscriptions(self):
+        storage.set_subscriptions(self.db, 1, set())
+        storage.set_subscriptions(self.db, 2, {B})
+        current_catalog = {
+            'updated_at': '2026-12-13T00:00:00+00:00',
+            'cities': [{'code': 'test', 'name': 'Тестовый город', 'excursion_count': 1, 'excursions': [
+                {'id': 'a', 'name': 'Первая', 'reservation_urls': {'group': URL}},
+            ]}],
+        }
+        with patch.object(bot, 'CATALOG', current_catalog):
+            admin_text = bot.admin_panel_text()
+            user_text = bot.subscription_panel_text({B}, False)
+
+        self.assertIn('Пользователей с действующими подписками: <b>0</b>', admin_text)
+        self.assertIn('Действующих подписок: <b>0</b>', admin_text)
+        self.assertIn('Приостановленных выборов: <b>1</b> · пользователей: <b>1</b>', admin_text)
+        self.assertIn('Городов с действующими подписками: <b>0</b>', admin_text)
+        self.assertIn('Действующих подписок пока нет.', admin_text)
+        self.assertNotIn('Подписок пока нет.', admin_text)
+        self.assertIn('Действующие подписки: нет', user_text)
+        self.assertIn('Приостановленные подписки:', user_text)
+
+
 class PrivacyDataTests(DatabaseCase):
     def test_delete_user_data_removes_profile_subscriptions_queue_and_cooldown(self):
         storage.set_subscriptions(self.db, 2, {A})

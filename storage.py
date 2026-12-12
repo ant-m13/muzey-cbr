@@ -624,22 +624,33 @@ def remap_subscription_keys(database_path: Path, key_mapping: dict[str, str]) ->
     return migrated
 
 
-def get_subscription_statistics(database_path: Path) -> dict:
+def get_subscription_statistics(database_path: Path, valid_subscriptions: set[str] | None = None) -> dict:
     with _connection(database_path) as connection, _read_transaction(connection):
-        totals = connection.execute(
-            "SELECT COUNT(DISTINCT chat_id) AS users, COUNT(*) AS subscriptions FROM subscriptions"
-        ).fetchone()
         rows = connection.execute(
-            """SELECT excursion_key, mode, COUNT(*) AS subscribers
-            FROM subscriptions GROUP BY excursion_key, mode"""
+            "SELECT chat_id, excursion_key, mode FROM subscriptions"
         ).fetchall()
+    active_users = set()
+    paused_users = set()
+    by_excursion_mode = {}
+    active_count = 0
+    paused_count = 0
+    for row in rows:
+        if valid_subscriptions is None or f"{row['excursion_key']}|{row['mode']}" in valid_subscriptions:
+            active_users.add(row['chat_id'])
+            active_count += 1
+            key = (row['excursion_key'], row['mode'])
+            by_excursion_mode[key] = by_excursion_mode.get(key, 0) + 1
+        else:
+            paused_users.add(row['chat_id'])
+            paused_count += 1
     return {
-        "active_users": totals["users"],
-        "subscription_count": totals["subscriptions"],
-        "by_excursion_mode": {
-            (row["excursion_key"], row["mode"]): row["subscribers"]
-            for row in rows
-        },
+        "active_users": len(active_users),
+        "subscription_count": active_count,
+        "paused_users": len(paused_users),
+        "paused_subscription_count": paused_count,
+        "selected_users": len({row['chat_id'] for row in rows}),
+        "saved_subscription_count": len(rows),
+        "by_excursion_mode": by_excursion_mode,
     }
 
 

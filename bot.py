@@ -812,7 +812,13 @@ def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
 
 
 def admin_panel_text() -> str:
-    stats = storage.get_subscription_statistics(DATABASE_FILE)
+    valid_subscriptions = {
+        subscription_key(entry['key'], mode)
+        for entry in catalog_excursion_entries()
+        if not entry['city_suspended']
+        for mode in entry['reservation_urls']
+    }
+    stats = storage.get_subscription_statistics(DATABASE_FILE, valid_subscriptions)
     scheduler = scheduler_snapshot()
     heartbeat_age = (
         max(0, int(time.time() - scheduler["heartbeat_epoch"]))
@@ -826,8 +832,11 @@ def admin_panel_text() -> str:
     )
     sections = [
         "<b>Статистика подписок</b>",
-        f"👤 Активных пользователей: <b>{stats['active_users']}</b>",
-        f"🔔 Выбранных подписок: <b>{stats['subscription_count']}</b>",
+        f"👤 Пользователей с действующими подписками: <b>{stats['active_users']}</b>",
+        f"🔔 Действующих подписок: <b>{stats['subscription_count']}</b>",
+        f"⏸ Приостановленных выборов: <b>{stats['paused_subscription_count']}</b> · "
+        f"пользователей: <b>{stats['paused_users']}</b>",
+        f"Всего пользователей с сохранённым выбором: <b>{stats['selected_users']}</b>",
         "Канал изменений доступности: <b>"
         f"{html.escape(TELEGRAM_ADMIN_CHANNEL_ID) if TELEGRAM_ADMIN_CHANNEL_ID else 'не настроен'}</b>",
         "<b>Планировщик проверок</b>",
@@ -855,14 +864,14 @@ def admin_panel_text() -> str:
         city["excursions"].add(entry["key"])
         city["group"] += group_count
         city["individual"] += individual_count
-    sections.append(f"🏙 Городов с подписками: <b>{len(by_city)}</b>")
+    sections.append(f"🏙 Городов с действующими подписками: <b>{len(by_city)}</b>")
     for city in sorted(by_city.values(), key=lambda item: item["name"].casefold()):
         sections.append(
             f"<b>{html.escape(city['name'])}</b> · экскурсий: {len(city['excursions'])}\n"
             f"👥 Группы: <b>{city['group']}</b> · 🧍 Индивидуально: <b>{city['individual']}</b>"
         )
     if not by_city:
-        sections.append("Подписок пока нет.")
+        sections.append("Действующих подписок пока нет.")
     return "\n\n".join(sections)
 
 
