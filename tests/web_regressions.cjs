@@ -274,30 +274,60 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
   assert.ok(changesPage.includes('@media (max-width: 620px)'));
   assert.ok(!changesPage.includes('id="city-filter"'));
   const changesRequests = [];
+  const session = (time, seats) => ({date: '01.02.2027', time, seats});
   const historyEvent = (eventId) => ({ event_id: eventId, detected_at: '2026-01-01T10:00:00Z',
     record_type: 'change', mode: 'group', previous_state: 'none', new_state: 'available',
     previous_slots: [], new_slots: [], associations: [{ city_name: 'Нижний Новгород',
       city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: '' }] });
-  const historyPayload = { events: [historyEvent('history-3'), historyEvent('history-2')],
-    offset: 0, next_offset: 2, has_more: true,
-    next_cursor: {detected_at: '2026-01-01T10:00:00Z', event_id: 'history-2'} };
+  const sessionEvents = [
+    {...historyEvent('history-6'), record_type: 'initial', previous_state: null,
+      previous_slots: null, new_slots: [session('10:00', 3)]},
+    {...historyEvent('history-5'), previous_state: 'available', new_state: 'available',
+      previous_slots: [session('10:00', 3), session('11:00', 2)], new_slots: [session('10:00', 3)]},
+    {...historyEvent('history-4'), previous_state: 'available', new_state: 'available',
+      previous_slots: [session('10:00', 2)], new_slots: [session('10:00', 4)]},
+    {...historyEvent('history-3'), previous_state: 'available', new_state: 'none',
+      previous_slots: [session('10:00', 3), session('11:00', 2)], new_slots: []},
+  ];
+  const historyPayload = { events: sessionEvents, offset: 0, next_offset: 4, has_more: true,
+    next_cursor: {detected_at: '2026-01-01T10:00:00Z', event_id: 'history-3'} };
   const changesApp = surface('changes.html', async (url) => {
     changesRequests.push(url);
     if (new URL(url, 'https://test.invalid').searchParams.has('cursor_event_id')) {
-      return response({events: [historyEvent('history-1')], offset: 0, next_offset: null,
+      return response({events: [historyEvent('history-2'), historyEvent('history-1')], offset: 0, next_offset: null,
         has_more: false, next_cursor: null});
     }
     return response(historyPayload);
   });
+  const nodeText = (node) => {
+    const values = [];
+    const visit = (item) => {
+      if (item.textContent) values.push(item.textContent);
+      for (const child of item.children || []) visit(child);
+    };
+    visit(node);
+    return values.join('\n');
+  };
   await settle();
   assert.equal(changesRequests.length, 1);
   assert.equal(new URL(changesRequests[0], 'https://test.invalid').searchParams.get('offset'), '0');
+  const firstCardText = nodeText(changesApp.elements.get('feed').children[0]);
+  const partialRemovalText = nodeText(changesApp.elements.get('feed').children[1]);
+  const seatChangeText = nodeText(changesApp.elements.get('feed').children[2]);
+  const fullClosureText = nodeText(changesApp.elements.get('feed').children[3]);
+  assert.ok(firstCardText.includes('Добавлен сеанс: 01.02.2027 · 10:00 · 3 места'));
+  assert.ok(partialRemovalText.includes('Сеанс исчез: 01.02.2027 · 11:00 · было 2 места'));
+  assert.ok(!partialRemovalText.includes('10:00'));
+  assert.ok(seatChangeText.includes('Число мест изменилось: 01.02.2027 · 10:00 · было 2 места · стало 4 места'));
+  assert.ok(fullClosureText.includes('Сеанс исчез: 01.02.2027 · 10:00 · было 3 места'));
+  assert.ok(fullClosureText.includes('Сеанс исчез: 01.02.2027 · 11:00 · было 2 места'));
+  console.log('PASS history cards: initial sessions, partial removals, seat counts and full closure');
   changesApp.elements.get('load-more').listeners.click[0]();
   await settle();
   const cursorRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
   assert.equal(cursorRequest.get('cursor_detected_at'), '2026-01-01T10:00:00Z');
-  assert.equal(cursorRequest.get('cursor_event_id'), 'history-2');
-  assert.equal(changesApp.elements.get('feed').children.length, 3);
+  assert.equal(cursorRequest.get('cursor_event_id'), 'history-3');
+  assert.equal(changesApp.elements.get('feed').children.length, 6);
   const cityTag = changesApp.elements.get('feed').children[0].children[1].children[0].children[0].children[0];
   assert.equal(cityTag.textContent, '#Нижний_Новгород');
   cityTag.listeners.click[0]();

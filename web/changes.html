@@ -158,10 +158,32 @@
       }
 
       function changedSlots(event) {
-        if (event.new_state !== 'available' || !Array.isArray(event.new_slots)) return [];
         const oldSlots = Array.isArray(event.previous_slots) ? event.previous_slots : [];
-        const oldSeatsByTime = new Map(oldSlots.map(slot => [`${slot.date}|${slot.time}`, slot.seats]));
-        return event.new_slots.filter(slot => oldSeatsByTime.get(`${slot.date}|${slot.time}`) !== slot.seats);
+        const newSlots = Array.isArray(event.new_slots) ? event.new_slots : [];
+        const keyFor = slot => `${slot.date}|${slot.time}`;
+        const oldByTime = new Map(oldSlots.map(slot => [keyFor(slot), slot]));
+        const newByTime = new Map(newSlots.map(slot => [keyFor(slot), slot]));
+        const changes = [];
+        for (const slot of newSlots) {
+          const previous = oldByTime.get(keyFor(slot));
+          if (!previous) {
+            changes.push({kind: 'added', slot});
+          } else if (previous.seats !== slot.seats) {
+            changes.push({kind: 'seats', slot, previousSeats: previous.seats});
+          }
+        }
+        for (const slot of oldSlots) {
+          if (!newByTime.has(keyFor(slot))) changes.push({kind: 'removed', slot});
+        }
+        return changes;
+      }
+
+      function slotChangeLabel(change) {
+        const slot = change.slot;
+        const session = `${slot.date} · ${slot.time}`;
+        if (change.kind === 'added') return `Добавлен сеанс: ${session} · ${seatLabel(slot.seats)}`;
+        if (change.kind === 'removed') return `Сеанс исчез: ${session} · было ${seatLabel(slot.seats)}`;
+        return `Число мест изменилось: ${session} · было ${seatLabel(change.previousSeats)} · стало ${seatLabel(slot.seats)}`;
       }
 
       function renderEvent(event) {
@@ -208,10 +230,10 @@
         const sessions = changedSlots(event);
         if (sessions.length) {
           const section = element('section', 'sessions');
-          section.append(element('h2', '', 'Новые или обновившиеся сеансы'));
+          section.append(element('h2', '', 'Изменения сеансов'));
           const list = element('ul', '');
-          for (const slot of sessions) {
-            list.append(element('li', '', `${slot.date} · ${slot.time} · ${seatLabel(slot.seats)}`));
+          for (const change of sessions) {
+            list.append(element('li', '', slotChangeLabel(change)));
           }
           section.append(list);
           body.append(section);
