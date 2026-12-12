@@ -153,6 +153,20 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
     ['active|individual', 'other|group', 'retired|group']);
   clickPreset('none');
   assert.deepEqual([...settings.run('selected')].sort(), ['other|group']);
+  settings.run(`cities = [{code: 'unavailable', name: 'Недоступные экскурсии'}, {code: 'test', name: 'Тест'}];
+    citySelect.replaceChildren(...cities.map((city) => {const option = document.createElement('option');
+      option.value = city.code; option.textContent = city.name; return option;}));
+    citySelect.value = 'unavailable';`);
+  let resolveSave;
+  replies.push(() => new Promise((resolve) => { resolveSave = resolve; }));
+  const pendingSave = settings.run('save()');
+  await settle();
+  settings.run("selected.add('active|group')");
+  resolveSave(response({...data(['other']), cities: [{code: 'test', name: 'Тест'}]}));
+  await pendingSave;
+  assert.deepEqual([...settings.run('selected')].sort(), ['active|group', 'other|group']);
+  assert.equal(settings.elements.get('city-select').value, 'test');
+  assert.deepEqual(settings.elements.get('city-select').children.map((option) => option.value), ['test']);
   console.log('PASS Mini App: edits after 409 and during reload, failed reload preserves draft, additions/removals merge, fresh revision, paused removal, native closing confirmation');
 
   const payload = { cities: [], monitored: true, checked_at: 'fixture',

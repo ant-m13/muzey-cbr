@@ -349,6 +349,18 @@
       updateSummary();
     }
 
+    function renderCityOptions(selectedCode) {
+      citySelect.replaceChildren(...cities.map((city) => {
+        const option = document.createElement("option");
+        option.value = city.code;
+        option.textContent = city.name;
+        return option;
+      }));
+      citySelect.value = cities.some((city) => city.code === selectedCode)
+        ? selectedCode
+        : cities[0]?.code || "";
+    }
+
     async function requestApi(action, extra = {}) {
       requestController?.abort();
       const controller = new AbortController();
@@ -398,9 +410,17 @@
         });
         const saved = new Set(result.subscriptions);
         const savedLayout = result.status_layout || "";
+        const currentCity = citySelect.value;
         const draftMatchesSubmission = sameSet(selected, submitted) && statusLayout === submittedLayout;
         settingsVersion = result.settings_version;
+        cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
+        const preferred = excursions.find((item) =>
+          selected.has(keyFor(item, "group")) || selected.has(keyFor(item, "individual"))
+        );
+        renderCityOptions(cities.some((city) => city.code === currentCity)
+          ? currentCity
+          : preferred?.city_code || "");
         originalSelected = new Set(saved);
         originalStatusLayout = savedLayout;
         statusLine.textContent = draftMatchesSubmission
@@ -480,14 +500,8 @@
           telegram?.MainButton?.enable();
         }
         statusLayoutSelect.value = statusLayout;
-        citySelect.replaceChildren(...cities.map((city) => {
-          const option = document.createElement("option");
-          option.value = city.code;
-          option.textContent = city.name;
-          return option;
-        }));
         const preferred = excursions.find((item) => selected.has(keyFor(item, "group")) || selected.has(keyFor(item, "individual")));
-        citySelect.value = preferred?.city_code || cities[0]?.code || "";
+        renderCityOptions(preferred?.city_code || "");
         controls.hidden = false;
         presets.hidden = false;
         summary.hidden = false;
