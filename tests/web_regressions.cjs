@@ -274,22 +274,38 @@ const data = (subscriptions, version = '1', statusLayout = '') => ({
   assert.ok(changesPage.includes('@media (max-width: 620px)'));
   assert.ok(!changesPage.includes('id="city-filter"'));
   const changesRequests = [];
-  const historyPayload = { events: [{ event_id: 'history-1', detected_at: '2026-01-01T10:00:00Z',
+  const historyEvent = (eventId) => ({ event_id: eventId, detected_at: '2026-01-01T10:00:00Z',
     record_type: 'change', mode: 'group', previous_state: 'none', new_state: 'available',
     previous_slots: [], new_slots: [], associations: [{ city_name: 'Нижний Новгород',
-      city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: '' }] }],
-    offset: 0, next_offset: 1, has_more: false };
+      city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: '' }] });
+  const historyPayload = { events: [historyEvent('history-3'), historyEvent('history-2')],
+    offset: 0, next_offset: 2, has_more: true,
+    next_cursor: {detected_at: '2026-01-01T10:00:00Z', event_id: 'history-2'} };
   const changesApp = surface('changes.html', async (url) => {
     changesRequests.push(url);
+    if (new URL(url, 'https://test.invalid').searchParams.has('cursor_event_id')) {
+      return response({events: [historyEvent('history-1')], offset: 0, next_offset: null,
+        has_more: false, next_cursor: null});
+    }
     return response(historyPayload);
   });
   await settle();
   assert.equal(changesRequests.length, 1);
+  assert.equal(new URL(changesRequests[0], 'https://test.invalid').searchParams.get('offset'), '0');
+  changesApp.elements.get('load-more').listeners.click[0]();
+  await settle();
+  const cursorRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(cursorRequest.get('cursor_detected_at'), '2026-01-01T10:00:00Z');
+  assert.equal(cursorRequest.get('cursor_event_id'), 'history-2');
+  assert.equal(changesApp.elements.get('feed').children.length, 3);
   const cityTag = changesApp.elements.get('feed').children[0].children[1].children[0].children[0].children[0];
   assert.equal(cityTag.textContent, '#Нижний_Новгород');
   cityTag.listeners.click[0]();
   await settle();
   assert.equal(changesApp.elements.get('search-filter').value, '#Нижний_Новгород');
-  assert.equal(new URL(changesRequests.at(-1), 'https://test.invalid').searchParams.get('q'), '#Нижний_Новгород');
-  console.log('PASS changes page: inline script, API, mobile layout, clickable city-tag filtering');
+  const filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.get('q'), '#Нижний_Новгород');
+  assert.equal(filteredRequest.get('offset'), '0');
+  assert.equal(filteredRequest.has('cursor_event_id'), false);
+  console.log('PASS changes page: inline script, cursor pagination, filter reset, API and mobile layout');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

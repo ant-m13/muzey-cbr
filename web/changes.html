@@ -117,6 +117,7 @@
       const moreButton = document.getElementById('load-more');
       const retryButton = document.getElementById('retry-load');
       let nextOffset = 0;
+      let nextCursor = null;
       let hasMore = false;
       let loading = false;
       let failedAppend = false;
@@ -185,6 +186,7 @@
             clearTimeout(debounceTimer);
             searchFilter.value = cityTag.textContent;
             nextOffset = 0;
+            nextCursor = null;
             hasMore = false;
             loadPage();
           });
@@ -229,7 +231,13 @@
         moreButton.disabled = true;
         errorNotice.classList.remove('show');
         emptyState.hidden = true;
-        const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(append ? nextOffset : 0) });
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+        if (append && nextCursor) {
+          params.set('cursor_detected_at', nextCursor.detected_at);
+          params.set('cursor_event_id', nextCursor.event_id);
+        } else {
+          params.set('offset', String(append ? nextOffset : 0));
+        }
         if (searchFilter.value.trim()) params.set('q', searchFilter.value.trim());
         try {
           const response = await fetch(`/api/changes?${params.toString()}`, {
@@ -241,6 +249,7 @@
           if (!append) feed.replaceChildren();
           for (const event of result.events) feed.append(renderEvent(event));
           nextOffset = result.next_offset ?? result.offset + result.events.length;
+          nextCursor = result.next_cursor ?? null;
           hasMore = result.has_more;
           moreButton.hidden = !hasMore;
           emptyState.hidden = feed.childElementCount > 0;
@@ -264,7 +273,12 @@
 
       searchFilter.addEventListener('input', () => {
         clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => { nextOffset = 0; hasMore = false; loadPage(); }, 250);
+        debounceTimer = setTimeout(() => {
+          nextOffset = 0;
+          nextCursor = null;
+          hasMore = false;
+          loadPage();
+        }, 250);
       });
       moreButton.addEventListener('click', () => loadPage(true));
       retryButton.addEventListener('click', () => loadPage(failedAppend));

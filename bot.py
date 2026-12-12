@@ -2122,12 +2122,17 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             try:
                 limit = int(query.get('limit', ['30'])[0])
                 offset = int(query.get('offset', ['0'])[0])
+                cursor_detected_at = query.get('cursor_detected_at', [''])[0]
+                cursor_event_id = query.get('cursor_event_id', [''])[0]
+                if bool(cursor_detected_at) != bool(cursor_event_id):
+                    raise ValueError('Курсор должен содержать время и идентификатор события.')
                 history = storage.get_availability_history(
                     DATABASE_FILE,
                     city=query.get('city', [''])[0],
                     query=query.get('q', [''])[0],
                     limit=limit,
                     offset=offset,
+                    cursor=(cursor_detected_at, cursor_event_id) if cursor_detected_at else None,
                 )
             except ValueError as error:
                 self._send_json(400, {'ok': False, 'error': str(error)})

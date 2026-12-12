@@ -10,6 +10,7 @@ import unittest
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlencode
 from unittest.mock import patch
 from urllib.request import urlopen
 
@@ -154,6 +155,36 @@ class AvailabilityHistoryTests(unittest.TestCase):
         self.assertEqual(len(self.history(query='вторая экскурсия')['events']), 4)
         self.assertEqual(self.history()['cities'][0]['city_tag'], '#Нижний_Новгород')
 
+    def test_cursor_pagination_ignores_newer_insertions_and_breaks_timestamp_ties(self):
+        def insert_history(event_id, detected_at):
+            with storage._connection(self.database) as connection, storage._transaction(connection):
+                connection.execute(
+                    """INSERT INTO availability_history
+                    (event_id, detected_at, status_key, mode, record_type, previous_state,
+                     previous_slots_json, new_state, new_slots_json, search_text)
+                    VALUES (?, ?, ?, 'group', 'initial', NULL, NULL, 'available', '[]', 'fixture')""",
+                    (event_id, detected_at, KEY),
+                )
+
+        same_time = '2026-01-01T10:00:00.000000+00:00'
+        insert_history('1', same_time)
+        insert_history('2', same_time)
+        insert_history('3', '2026-01-01T11:00:00.000000+00:00')
+        first_page = self.history(limit=2)
+        self.assertEqual([event['event_id'] for event in first_page['events']], ['3', '2'])
+        self.assertEqual(first_page['next_cursor'], {
+            'detected_at': same_time, 'event_id': '2',
+        })
+
+        insert_history('4', '2026-01-01T12:00:00.000000+00:00')
+        cursor = first_page['next_cursor']
+        next_page = self.history(limit=2, cursor=(cursor['detected_at'], cursor['event_id']))
+        self.assertEqual([event['event_id'] for event in next_page['events']], ['1'])
+        self.assertIsNone(next_page['next_cursor'])
+
+        legacy_page = self.history(limit=2, offset=2)
+        self.assertEqual([event['event_id'] for event in legacy_page['events']], ['2', '1'])
+
     def test_retention_removes_only_expired_history_and_keeps_statuses_and_pending_outbox(self):
         now = time.time()
         associations = bot.availability_history_associations(self.route)
@@ -227,6 +258,7 @@ class AvailabilityHistoryTests(unittest.TestCase):
 
     def test_changes_endpoint_and_public_page_are_served(self):
         self.scan({'state': 'available', 'slots': [SLOT]})
+        self.scan({'state': 'none', 'slots': []})
         server = ThreadingHTTPServer(('127.0.0.1', 0), bot.StatusRequestHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -238,7 +270,17 @@ class AvailabilityHistoryTests(unittest.TestCase):
         base_url = f'http://127.0.0.1:{server.server_port}'
         with urlopen(f'{base_url}/api/changes?q=%23%D0%9D%D0%B8%D0%B6%D0%BD%D0%B8%D0%B9_%D0%9D%D0%BE%D0%B2%D0%B3%D0%BE%D1%80%D0%BE%D0%B4') as response:
             payload = json.loads(response.read())
-        self.assertEqual(len(payload['events']), 1)
+        self.assertEqual(len(payload['events']), 2)
+        first_page = storage.get_availability_history(self.database, limit=1)
+        cursor_query = urlencode({
+            'limit': 1,
+            'cursor_detected_at': first_page['next_cursor']['detected_at'],
+            'cursor_event_id': first_page['next_cursor']['event_id'],
+        })
+        with urlopen(f'{base_url}/api/changes?{cursor_query}') as response:
+            next_page = json.loads(response.read())
+        self.assertEqual(len(next_page['events']), 1)
+        self.assertNotEqual(next_page['events'][0]['event_id'], first_page['events'][0]['event_id'])
         with urlopen(f'{base_url}/changes') as response:
             page = response.read().decode('utf-8')
         self.assertIn('История изменений', page)

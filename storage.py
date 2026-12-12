@@ -1125,6 +1125,7 @@ def get_availability_history(
     query: str = '',
     limit: int = 30,
     offset: int = 0,
+    cursor: tuple[str, str] | None = None,
 ) -> dict:
     if (
         isinstance(limit, bool)
@@ -1142,9 +1143,20 @@ def get_availability_history(
     query_value = str(query or '').strip().casefold()
     if len(city_value) > 160 or len(query_value) > 160:
         raise ValueError('Параметр фильтра не должен превышать 160 символов.')
+    if cursor is not None and (
+        not isinstance(cursor, tuple)
+        or len(cursor) != 2
+        or not all(isinstance(value, str) and value for value in cursor)
+        or len(cursor[0]) > 64
+        or len(cursor[1]) > 256
+    ):
+        raise ValueError('Некорректный курсор истории.')
 
     conditions = []
     parameters: list[str | int] = []
+    if cursor is not None:
+        conditions.append('(detected_at, event_id) < (?, ?)')
+        parameters.extend(cursor)
     if city_value:
         conditions.append(
             """EXISTS (
@@ -1159,14 +1171,16 @@ def get_availability_history(
         conditions.append('instr(availability_history.search_text, ?) > 0')
         parameters.append(query_value)
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ''
+    pagination_clause = 'LIMIT ?' if cursor is not None else 'LIMIT ? OFFSET ?'
+    pagination_parameters = (limit + 1,) if cursor is not None else (limit + 1, offset)
 
     with _connection(database_path) as connection, _read_transaction(connection):
         rows = connection.execute(
             f"""SELECT event_id, detected_at, status_key, mode, record_type, previous_state,
                 previous_slots_json, new_state, new_slots_json
             FROM availability_history {where_clause}
-            ORDER BY detected_at DESC, event_id DESC LIMIT ? OFFSET ?""",
-            (*parameters, limit + 1, offset),
+            ORDER BY detected_at DESC, event_id DESC {pagination_clause}""",
+            (*parameters, *pagination_parameters),
         ).fetchall()
         has_more = len(rows) > limit
         page_rows = rows[:limit]
@@ -1220,6 +1234,10 @@ def get_availability_history(
         'offset': offset,
         'has_more': has_more,
         'next_offset': offset + limit if has_more else None,
+        'next_cursor': {
+            'detected_at': page_rows[-1]['detected_at'],
+            'event_id': page_rows[-1]['event_id'],
+        } if has_more and page_rows else None,
     }
 
 
