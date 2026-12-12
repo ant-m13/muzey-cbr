@@ -242,7 +242,8 @@ class AvailabilityHistoryTests(unittest.TestCase):
         with urlopen(f'{base_url}/changes') as response:
             page = response.read().decode('utf-8')
         self.assertIn('История изменений', page)
-        self.assertIn('не подтверждает, что уведомление было отправлено', page)
+        self.assertIn('обнаруженные сайтом во время проверок', page)
+        self.assertNotIn('не подтверждает, что уведомление было отправлено', page)
 
     def test_invalid_retention_setting_uses_default_without_stopping_startup(self):
         for value in ('', '0', '-1', 'invalid'):

@@ -40,7 +40,6 @@
     .field input, .field select { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
     .field input:focus, .field select:focus { border-color: var(--green); outline: 2px solid #29292922; }
     a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #29292988; outline-offset: 2px; }
-    .note { margin: 0 0 16px; border-left: 4px solid var(--yellow); border-radius: 8px; padding: 10px 12px; background: #ffffff; color: #595959; font-size: 12px; line-height: 1.5; }
     .notice { display: none; margin: 0 0 14px; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; }
     .notice.show { display: block; }
     .notice.error { background: var(--red-soft); color: var(--red); }
@@ -104,7 +103,6 @@
         <input id="search-filter" type="search" maxlength="160" placeholder="#Нижний_Новгород" autocomplete="off">
       </label>
     </section>
-    <p class="note">Запись отражает изменение, обнаруженное сайтом. Она не подтверждает, что уведомление было отправлено или опубликовано в Telegram.</p>
     <div class="notice error" id="load-error" role="alert"><span id="error-message"></span><button class="retry" id="retry-load" type="button">Повторить</button></div>
     <p class="notice empty" id="empty-state" hidden>Подтверждённых изменений по выбранным фильтрам пока нет.</p>
     <section class="feed" id="feed" aria-live="polite" aria-label="Лента изменений"></section>
