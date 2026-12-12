@@ -2595,6 +2595,136 @@ def _clear_terminal_notification_health() -> None:
             set_storage_health(component=component)
 
 
+def _cancel_notification_delivery(notification: dict, reason: str) -> None:
+    _persist_notification_state(
+        notification['id'], storage.cancel_notification, DATABASE_FILE, notification['id'], reason
+    )
+
+
+def _defer_notification_for_refresh(notification: dict, route_url: str, reason: str) -> None:
+    if not route_url:
+        _cancel_notification_delivery(notification, 'Страница записи отсутствует в каталоге.')
+        return
+    now = time.time()
+    stale_after_seconds = max(120, 2 * route_refresh_interval(route_url, now))
+    result = _persist_notification_state(
+        notification['id'], storage.defer_notification_until_refresh, DATABASE_FILE,
+        notification['id'], reason, stale_after_seconds,
+    )
+    if result == 'awaiting_refresh':
+        _request_priority_site_check(route_url)
+
+
+def _notification_ready_to_send(
+    notification: dict,
+    recipient: str,
+    message: dict,
+    rendered_selections: set[str] | None,
+) -> bool:
+    guard = storage.get_notification_delivery_guard(DATABASE_FILE, notification['id'])
+    if guard is None or guard['state'] != 'processing':
+        return False
+    if guard['expires_at'] <= time.time():
+        _cancel_notification_delivery(notification, 'Срок актуальности уведомления истёк.')
+        return False
+    kind = notification['kind']
+    if kind == 'admin_channel_availability' and (
+        not TELEGRAM_ADMIN_CHANNEL_ID or recipient != str(TELEGRAM_ADMIN_CHANNEL_ID)
+    ):
+        _cancel_notification_delivery(notification, 'Канал уведомлений отключён или изменился.')
+        return False
+    if kind in ('availability', 'admin_availability', 'admin_channel_availability'):
+        statuses = storage.get_statuses(DATABASE_FILE)
+        result = statuses.get(notification['status_key'], {})
+        if str(result.get('availability_version', 'legacy')) != str(notification['version']):
+            _cancel_notification_delivery(notification, 'Событие заменено более актуальным статусом.')
+            return False
+        route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
+        route_url = route.get('url', '')
+        route_keys = set(route.get('subscription_keys', set()))
+        if not route_keys:
+            _cancel_notification_delivery(notification, 'Маршрут отсутствует в каталоге.')
+            return False
+        availability = result.get('last_availability') or result
+        view = route_status_view({**result, **availability}, route_url)
+        if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
+            _defer_notification_for_refresh(
+                notification, route_url, 'Ожидает свежего подтверждения доступности.'
+            )
+            return False
+        if kind == 'admin_channel_availability':
+            selected = route_keys
+        elif kind == 'admin_availability' and storage.get_admin_all_notifications(
+            DATABASE_FILE, notification['chat_id']
+        ):
+            selected = route_keys
+        else:
+            selected = storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
+        changed = route_keys & selected
+        if not selected or not changed:
+            _cancel_notification_delivery(notification, 'Подписка отключена или маршрут отсутствует в каталоге.')
+            return False
+        if selected != rendered_selections:
+            layout = storage.get_user_status_layout(DATABASE_FILE, notification['chat_id']) or TELEGRAM_STATUS_LAYOUT
+            delivery_statuses = {**statuses, notification['status_key']: {**result, **availability}}
+            message_html = status_table(delivery_statuses, selected, changed, layout)
+            if kind == 'admin_channel_availability':
+                city_tags = dict.fromkeys(
+                    city_hashtag(entry['city_name'])
+                    for entry in selected_catalog_entries(selected)
+                    if entry['city_name']
+                )
+                tags = ' '.join(tag for tag in city_tags if tag)
+                if tags:
+                    message_html = f"{message_html}\n<hr/>\n<p>{tags}</p>"
+            message['message'] = message_html
+            latest = storage.get_statuses(DATABASE_FILE).get(notification['status_key'], {})
+            if str(latest.get('availability_version', 'legacy')) != str(notification['version']):
+                _cancel_notification_delivery(notification, 'Событие заменено более актуальным статусом.')
+                return False
+            latest_selected = (
+                route_keys if kind == 'admin_channel_availability'
+                or (kind == 'admin_availability' and storage.get_admin_all_notifications(
+                    DATABASE_FILE, notification['chat_id']
+                ))
+                else storage.get_subscriptions(DATABASE_FILE, notification['chat_id'])
+            )
+            if latest_selected != selected:
+                _persist_notification_state(
+                    notification['id'], storage.defer_notification, DATABASE_FILE,
+                    notification['id'], 'Подборка изменилась во время формирования сообщения.', 1,
+                )
+                return False
+    elif kind in ('user_error', 'admin_error'):
+        incident = storage.get_statuses(DATABASE_FILE).get(notification['status_key'], {})
+        if incident.get('state') not in ('error', 'unknown') or not incident.get('incident_version') or \
+                str(incident['incident_version']) != str(notification['version']):
+            _cancel_notification_delivery(notification, 'Сбой устранён или заменён другим событием.')
+            return False
+        route = catalog_index(CATALOG)['by_status'].get(notification['status_key'], {})
+        route_keys = set(route.get('subscription_keys', set()))
+        if not route_keys:
+            _cancel_notification_delivery(notification, 'Маршрут отсутствует в каталоге.')
+            return False
+        if kind == 'admin_error' and recipient not in {str(admin_id) for admin_id in ADMIN_IDS}:
+            _cancel_notification_delivery(notification, 'Получатель больше не является администратором.')
+            return False
+        if kind == 'user_error' and not storage.user_error_notification_is_active(
+            DATABASE_FILE, notification['id'], recipient, route_keys
+        ):
+            _cancel_notification_delivery(
+                notification, 'Подписка на сбои маршрута отключена или отсутствует в каталоге.'
+            )
+            return False
+    guard = storage.get_notification_delivery_guard(DATABASE_FILE, notification['id'])
+    if guard is None or guard['state'] != 'processing':
+        return False
+    if guard['expires_at'] <= time.time():
+        _cancel_notification_delivery(notification, 'Срок актуальности уведомления истёк.')
+        return False
+    return True
+
+
 def deliver_one_notification() -> bool:
     global OUTBOX_HEARTBEAT, LAST_DELIVERY_EPOCH
     OUTBOX_HEARTBEAT = time.time()
@@ -2617,6 +2747,7 @@ def deliver_one_notification() -> bool:
     _clear_terminal_notification_health()
     if notification is None:
         return False
+    rendered_selections = None
     try:
         message = dict(notification['payload'])
         if notification['kind'] == 'admin_channel_availability' and (
@@ -2644,20 +2775,9 @@ def deliver_one_notification() -> bool:
             route_url = route.get('url', '')
             view = route_status_view({**result, **availability}, route_url)
             if availability.get('state') == 'available' and (view['stale'] or not view['slots']):
-                if not route_url:
-                    _persist_notification_state(
-                        notification['id'], storage.cancel_notification, DATABASE_FILE,
-                        notification['id'], 'Страница записи отсутствует в каталоге.',
-                    )
-                    return True
-                _persist_notification_state(
-                    notification['id'],
-                    storage.defer_notification_until_refresh,
-                    DATABASE_FILE,
-                    notification['id'],
-                    'Ожидает свежего подтверждения доступности.',
+                _defer_notification_for_refresh(
+                    notification, route_url, 'Ожидает свежего подтверждения доступности.'
                 )
-                _request_priority_site_check(route_url)
                 return True
             if notification['kind'] == 'admin_availability':
                 route_keys = set(route.get('subscription_keys', set()))
@@ -2711,6 +2831,7 @@ def deliver_one_notification() -> bool:
                 if tags:
                     message_html = f"{message_html}\n<hr/>\n<p>{tags}</p>"
             message['message'] = message_html
+            rendered_selections = set(selected)
         if notification['kind'] in ('user_error', 'admin_error'):
             incident = storage.get_statuses(DATABASE_FILE).get(notification['status_key'], {})
             if incident.get('state') not in ('error', 'unknown') or not incident.get('incident_version') or \
@@ -2736,6 +2857,8 @@ def deliver_one_notification() -> bool:
                     notification['id'], 'Подписка на оповещения о сбоях отключена.',
                 )
                 return True
+        if not _notification_ready_to_send(notification, recipient, message, rendered_selections):
+            return True
         if message['method'] == 'sendMessage':
             send_message(recipient, message['message'])
         else:
@@ -2796,6 +2919,22 @@ def schedule_due_routes(routes: list[dict], state: dict, watch_time: bool, selec
     ordinary_interval = configured_site_interval()
     _schedule_site_routes(ordinary, state, ordinary_interval, ordinary_interval, 1)
     _schedule_site_routes(fast, state, SITE_FAST_REFRESH_SECONDS, SITE_FAST_REFRESH_SECONDS, 0)
+
+
+def initialize_fast_route_schedule(routes: list[dict], now: datetime | None = None) -> None:
+    now = datetime.now(MOSCOW) if now is None else now
+    watch_time = is_watch_time(now)
+    selected_keys = storage.get_all_subscription_keys(DATABASE_FILE) if watch_time else set()
+    if watch_time and TELEGRAM_ADMIN_CHANNEL_ID:
+        selected_keys.update(
+            selection for route in routes for selection in route['subscription_keys']
+        )
+    fast_urls = {
+        route['url'] for route in routes if watch_time and route['subscription_keys'] & selected_keys
+    }
+    with SITE_CHECK_LOCK:
+        SITE_FAST_URLS.clear()
+        SITE_FAST_URLS.update(fast_urls)
 
 
 def _request_priority_site_check(url: str) -> None:
@@ -3095,6 +3234,7 @@ def main() -> None:
             "Настройте публичный адрес сайта и перезапустите бота.",
             flush=True,
         )
+    initialize_fast_route_schedule(catalog_booking_routes())
     OUTBOX_THREAD = threading.Thread(
         target=notification_outbox_loop,
         name="notification-outbox",

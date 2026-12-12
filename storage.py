@@ -723,23 +723,24 @@ def user_error_notification_is_active(
     database_path: Path,
     notification_id: int,
     chat_id: str | int,
+    active_selections: set[str] | None = None,
 ) -> bool:
     with _connection(database_path) as connection:
         row = connection.execute(
-            """SELECT 1 FROM notification_outbox AS notifications
+            """SELECT links.excursion_key, links.mode FROM notification_outbox AS notifications
             JOIN users ON users.chat_id = notifications.chat_id
+            JOIN notification_subscriptions AS links ON links.notification_id = notifications.id
+            JOIN subscriptions ON subscriptions.excursion_key = links.excursion_key
+                AND subscriptions.mode = links.mode AND subscriptions.chat_id = notifications.chat_id
             WHERE notifications.id = ? AND notifications.chat_id = ?
                 AND notifications.kind = 'user_error'
                 AND users.monitoring_error_notifications = 1
-                AND EXISTS (
-                    SELECT 1 FROM notification_subscriptions AS links
-                    JOIN subscriptions USING (excursion_key, mode)
-                    WHERE links.notification_id = notifications.id
-                        AND subscriptions.chat_id = notifications.chat_id
-                )""",
+            """,
             (notification_id, str(chat_id)),
-        ).fetchone()
-    return row is not None
+        ).fetchall()
+    if active_selections is None:
+        return bool(row)
+    return any(f"{item['excursion_key']}|{item['mode']}" in active_selections for item in row)
 
 
 def set_monitoring_error_notifications(
@@ -760,6 +761,13 @@ def set_monitoring_error_notifications(
             WHERE chat_id = ?""",
             (int(enabled), now, chat_key),
         )
+        if not enabled:
+            connection.execute(
+                """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                    awaiting_refresh = 0, finished_at = ?, last_error = 'Оповещения о сбоях отключены.'
+                    WHERE chat_id = ? AND kind = 'user_error' AND state IN ('pending', 'processing')""",
+                (now, chat_key),
+            )
     return enabled
 
 
@@ -827,6 +835,7 @@ def set_subscriptions(
                 "INSERT INTO subscriptions(chat_id, excursion_key, mode, created_at) VALUES (?, ?, ?, ?)",
                 [(chat_key, excursion_key, mode, now) for excursion_key, mode in sorted(parsed)],
             )
+            _cancel_orphaned_user_notifications(connection, chat_key)
             _wake_waiting_notification_refreshes(connection, chat_key)
         revision = str(connection.execute(
             "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
@@ -843,6 +852,23 @@ def _wake_waiting_notification_refreshes(connection: sqlite3.Connection, chat_ke
         """UPDATE notification_outbox SET available_at = ?, lease_until = 0, awaiting_refresh = 0
             WHERE chat_id = ? AND state = 'pending' AND awaiting_refresh = 1""",
         (time.time(), chat_key),
+    )
+
+
+def _cancel_orphaned_user_notifications(connection: sqlite3.Connection, chat_key: str) -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    connection.execute(
+        """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+            awaiting_refresh = 0, finished_at = ?, last_error = 'Подписка на изменившийся маршрут отключена.'
+            WHERE chat_id = ? AND kind IN ('availability', 'user_error')
+                AND state IN ('pending', 'processing')
+                AND NOT EXISTS (
+                    SELECT 1 FROM notification_subscriptions AS links
+                    JOIN subscriptions ON subscriptions.excursion_key = links.excursion_key
+                        AND subscriptions.mode = links.mode AND subscriptions.chat_id = notification_outbox.chat_id
+                    WHERE links.notification_id = notification_outbox.id
+                )""",
+        (now, chat_key),
     )
 
 
@@ -883,6 +909,7 @@ def process_user_update(
                     "WHERE chat_id = ?",
                     (now, chat_key),
                 )
+            _cancel_orphaned_user_notifications(connection, chat_key)
             _wake_waiting_notification_refreshes(connection, chat_key)
     return True
 
@@ -1256,7 +1283,8 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
         row = connection.execute(
             """SELECT notification_outbox.id, notification_outbox.chat_id,
                 notification_outbox.payload_json, notification_outbox.attempts,
-                notification_outbox.kind, notification_outbox.status_key, notification_outbox.version
+                notification_outbox.kind, notification_outbox.status_key, notification_outbox.version,
+                notification_outbox.expires_at
             FROM notification_outbox
             WHERE ((state = 'pending' AND available_at <= ?)
                 OR (state = 'processing' AND lease_until <= ?))
@@ -1280,18 +1308,96 @@ def claim_notification(database_path: Path, now: float, lease_seconds: int = 60)
             "kind": row["kind"],
             "status_key": row["status_key"],
             "version": row["version"],
+            "expires_at": float(row["expires_at"]),
         }
 
 
-def defer_notification_until_refresh(database_path: Path, notification_id: int, reason: str) -> None:
+def defer_notification_until_refresh(
+    database_path: Path,
+    notification_id: int,
+    reason: str,
+    stale_after_seconds: int,
+) -> str:
     now = time.time()
     with _connection(database_path) as connection, _transaction(connection):
+        notification = connection.execute(
+            """SELECT status_key, version, expires_at, state
+                FROM notification_outbox WHERE id = ?""",
+            (notification_id,),
+        ).fetchone()
+        if notification is None or notification["state"] != "processing":
+            return "cancelled"
+        if notification["expires_at"] <= now:
+            connection.execute(
+                """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                    awaiting_refresh = 0, finished_at = ?, last_error = 'Срок актуальности уведомления истёк.'
+                    WHERE id = ? AND state = 'processing'""",
+                (datetime.fromtimestamp(now, timezone.utc).isoformat(), notification_id),
+            )
+            return "cancelled"
+        excursion_key, separator, mode = str(notification["status_key"]).rpartition("|")
+        if not separator or not excursion_key or mode not in ("group", "individual"):
+            connection.execute(
+                """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                    awaiting_refresh = 0, finished_at = ?, last_error = 'Не удалось определить маршрут уведомления.'
+                    WHERE id = ? AND state = 'processing'""",
+                (datetime.fromtimestamp(now, timezone.utc).isoformat(), notification_id),
+            )
+            return "cancelled"
+        status = connection.execute(
+            """SELECT payload_json FROM statuses WHERE excursion_key = ? AND mode = ?""",
+            (excursion_key, mode),
+        ).fetchone()
+        try:
+            payload = json.loads(status["payload_json"]) if status else {}
+        except (json.JSONDecodeError, TypeError):
+            payload = {}
+        if str(payload.get("availability_version", "legacy")) != str(notification["version"]):
+            connection.execute(
+                """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                    awaiting_refresh = 0, finished_at = ?, last_error = 'Событие заменено более актуальным статусом.'
+                    WHERE id = ? AND state = 'processing'""",
+                (datetime.fromtimestamp(now, timezone.utc).isoformat(), notification_id),
+            )
+            return "cancelled"
+        availability = payload.get("last_availability") or payload
+        success_epoch = payload.get("last_success_epoch", payload.get("completed_epoch", payload.get("checked_epoch")))
+        try:
+            success_epoch = float(success_epoch)
+        except (TypeError, ValueError):
+            success_epoch = None
+        fresh = (
+            payload.get("state") in ("available", "none")
+            and isinstance(availability, dict)
+            and availability.get("state") in ("available", "none")
+            and (availability.get("state") == "none" or bool(availability.get("slots")))
+            and success_epoch is not None
+            and now - success_epoch <= stale_after_seconds
+        )
+        if fresh:
+            connection.execute(
+                """UPDATE notification_outbox SET state = 'pending', available_at = ?,
+                    lease_until = 0, awaiting_refresh = 0, last_error = ''
+                    WHERE id = ? AND state = 'processing' AND expires_at > ?""",
+                (now, notification_id, now),
+            )
+            return "ready"
         connection.execute(
             """UPDATE notification_outbox SET state = 'pending', available_at = expires_at,
                 lease_until = 0, awaiting_refresh = 1, last_error = ?
                 WHERE id = ? AND state = 'processing' AND expires_at > ?""",
             (reason[:1000], notification_id, now),
         )
+        return "awaiting_refresh"
+
+
+def get_notification_delivery_guard(database_path: Path, notification_id: int) -> dict | None:
+    with _connection(database_path) as connection:
+        row = connection.execute(
+            "SELECT state, expires_at FROM notification_outbox WHERE id = ?",
+            (notification_id,),
+        ).fetchone()
+    return {"state": row["state"], "expires_at": float(row["expires_at"])} if row else None
 
 
 def notification_refresh_status_keys(database_path: Path, now: float | None = None) -> set[str]:

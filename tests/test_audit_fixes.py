@@ -312,6 +312,14 @@ class SchedulerAuditTests(DatabaseCase):
     def routes(self, count):
         return [{**self.route, 'url': URL + f'?{i}', 'subscription_keys': {f'key:{i}|group'}} for i in range(count)]
 
+    def test_fast_schedule_is_initialized_before_outbox_delivery(self):
+        routes = [self.route]
+        watch_time = bot.second_tuesday(2026, 12).replace(hour=11)
+        with patch.object(bot, 'is_watch_time', return_value=True):
+            bot.initialize_fast_route_schedule(routes, watch_time)
+        self.assertEqual(bot.SITE_FAST_URLS, {URL})
+        self.assertEqual(bot.route_refresh_interval(URL, watch_time.timestamp()), bot.SITE_FAST_REFRESH_SECONDS)
+
     def test_mass_schedule_and_window_open_promote_last_route(self):
         for prequeue in (False, True):
             with self.subTest(prequeue=prequeue), patch.object(bot.time, 'monotonic', return_value=1000), patch.object(bot.time, 'time', return_value=1000):
@@ -383,6 +391,169 @@ class SchedulerAuditTests(DatabaseCase):
 
 
 class NotificationAuditTests(DatabaseCase):
+    def test_availability_change_during_render_cancels_stale_message(self):
+        self.enqueue()
+        original_render = bot.status_table
+        changed = False
+
+        def render_then_change(*args, **kwargs):
+            nonlocal changed
+            message = original_render(*args, **kwargs)
+            if not changed:
+                changed = True
+                self.scan({'state': 'none', 'slots': []})
+            return message
+
+        with patch.object(bot, 'status_table', side_effect=render_then_change), \
+                patch.object(bot, 'send_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        send.assert_not_called()
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+
+    def test_channel_change_during_render_cancels_without_redirect(self):
+        payload = {'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time()}
+        message = {'method': 'sendRichMessage', 'chat_id': '-old', 'message': ''}
+        original_channel = bot.TELEGRAM_ADMIN_CHANNEL_ID
+        with patch.object(bot, 'TELEGRAM_ADMIN_CHANNEL_ID', '-old'):
+            storage.save_status_and_enqueue(self.db, KEY, payload, 'channel-event', set(),
+                                            lambda *args: {}, admin_channel_messages={'-old': message})
+        original_render = bot.status_table
+
+        def render_then_change_channel(*args, **kwargs):
+            result = original_render(*args, **kwargs)
+            bot.TELEGRAM_ADMIN_CHANNEL_ID = '-new'
+            return result
+
+        try:
+            with patch.object(bot, 'status_table', side_effect=render_then_change_channel), \
+                    patch.object(bot, 'send_rich_message') as send:
+                self.assertTrue(bot.deliver_one_notification())
+            send.assert_not_called()
+            self.assertEqual(self.rows()[0]['state'], 'cancelled')
+        finally:
+            bot.TELEGRAM_ADMIN_CHANNEL_ID = original_channel
+
+    def test_subscription_change_during_render_rebuilds_personal_summary(self):
+        self.set_distinct_urls()
+        self.scan({'state': 'available', 'slots': [SLOT]})
+        original_render = bot.status_table
+        changed = False
+
+        def render_then_unsubscribe(*args, **kwargs):
+            nonlocal changed
+            message = original_render(*args, **kwargs)
+            if not changed:
+                changed = True
+                storage.set_subscriptions(self.db, 1, {A})
+            return message
+
+        with patch.object(bot, 'status_table', side_effect=render_then_unsubscribe), \
+                patch.object(bot, 'send_rich_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        self.assertEqual(send.call_count, 1)
+        self.assertIn('Первая', send.call_args.args[1])
+        self.assertNotIn('Вторая', send.call_args.args[1])
+
+    def test_retry_after_unsubscribe_cancels_old_event_before_resubscribe(self):
+        payload = {'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time()}
+
+        def message(chat, selections):
+            return {'method': 'sendRichMessage', 'chat_id': chat}
+
+        storage.save_status_and_enqueue(self.db, KEY, payload, 'retry-event', {A}, message)
+        notification_id = self.rows()[0]['id']
+        storage.retry_notification(self.db, notification_id, 1, '429', 500)
+        storage.set_subscriptions(self.db, 1, {B})
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+        storage.set_subscriptions(self.db, 1, {A})
+        with patch.object(bot, 'send_rich_message') as send:
+            self.assertFalse(bot.deliver_one_notification())
+        send.assert_not_called()
+
+    def test_successful_refresh_racing_with_defer_keeps_notification_ready(self):
+        self.enqueue()
+        bot.SITE_FAST_URLS.add(URL)
+        statuses = storage.get_statuses(self.db)
+        statuses[KEY]['last_success_epoch'] = time.time() - 125
+        statuses[KEY]['checked_epoch'] = time.time() - 125
+        storage.save_statuses(self.db, statuses)
+        original_defer = storage.defer_notification_until_refresh
+
+        def refresh_then_defer(*args, **kwargs):
+            self.scan({'state': 'available', 'slots': [SLOT]})
+            return original_defer(*args, **kwargs)
+
+        with patch.object(storage, 'defer_notification_until_refresh', side_effect=refresh_then_defer), \
+                patch.object(bot, '_request_priority_site_check') as request_check, \
+                patch.object(bot, 'send_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+            self.assertEqual(storage.notification_refresh_status_keys(self.db), set())
+            request_check.assert_not_called()
+            self.assertTrue(bot.deliver_one_notification())
+        send.assert_called_once()
+
+    def test_startup_fast_schedule_defers_a_125_second_snapshot(self):
+        self.enqueue()
+        statuses = storage.get_statuses(self.db)
+        statuses[KEY].update(
+            last_success_epoch=time.time() - 125,
+            checked_epoch=time.time() - 125,
+            completed_epoch=time.time() - 125,
+        )
+        storage.save_statuses(self.db, statuses)
+        with patch.object(bot, 'is_watch_time', return_value=True):
+            bot.initialize_fast_route_schedule([self.route])
+        with patch.object(bot, '_request_priority_site_check') as request_check, \
+                patch.object(bot, 'send_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        request_check.assert_called_once_with(URL)
+        send.assert_not_called()
+        self.assertEqual(self.rows()[0]['state'], 'pending')
+        self.assertEqual(storage.notification_refresh_status_keys(self.db), {KEY})
+
+    def test_error_notification_requires_route_in_current_catalog(self):
+        for kind in ('user_error', 'admin_error'):
+            with self.subTest(kind=kind):
+                if kind == 'user_error':
+                    storage.set_monitoring_error_notifications(self.db, 1, True)
+                    self.enqueue(state='error', event=None, error_event='error-event')
+                else:
+                    self.enqueue(state='error', event=None, error_event='error-event', admins={
+                        '99': {'method': 'sendMessage', 'chat_id': '99', 'message': 'Ошибка'},
+                    })
+                bot.CATALOG = {'updated_at': '2026-12-12', 'cities': [
+                    {'code': 'test', 'name': 'Тестовый город', 'excursion_count': 0, 'excursions': []},
+                ]}
+                admins = {'99'} if kind == 'admin_error' else set()
+                with patch.object(bot, 'ADMIN_IDS', admins), patch.object(bot, 'send_message') as send:
+                    self.assertTrue(bot.deliver_one_notification())
+                send.assert_not_called()
+                self.assertEqual(self.rows()[0]['state'], 'cancelled')
+
+    def test_user_error_requires_overlap_with_current_route_subscriptions(self):
+        storage.set_monitoring_error_notifications(self.db, 1, True)
+        payload = {'state': 'error', 'slots': [], 'detail': 'Временная ошибка'}
+        storage.save_status_and_enqueue(
+            self.db, KEY, payload, None, {A}, lambda *args: {}, error_event_id='error-event',
+            error_message_factory=lambda chat, selections: {
+                'method': 'sendMessage', 'chat_id': chat, 'message': 'Ошибка',
+            },
+        )
+        updated_catalog = copy.deepcopy(bot.CATALOG)
+        updated_catalog['cities'][0]['excursions'] = [updated_catalog['cities'][0]['excursions'][1]]
+        bot.CATALOG = updated_catalog
+        with patch.object(bot, 'send_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        send.assert_not_called()
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+
+    def test_disabling_error_notifications_cancels_pending_user_error(self):
+        storage.set_monitoring_error_notifications(self.db, 1, True)
+        self.enqueue(state='error', event=None, error_event='error-event')
+        self.assertEqual(self.rows()[0]['kind'], 'user_error')
+        storage.set_monitoring_error_notifications(self.db, 1, False)
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+
     def test_finish_failure_keeps_ready_unhealthy_until_expired_lease_is_recovered(self):
         self.enqueue()
         server = bot.BoundedHTTPServer(('127.0.0.1', 0), bot.StatusRequestHandler)
