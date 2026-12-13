@@ -58,7 +58,6 @@
     .city-tag:hover { border-color: #d4bd20; background: #fff4a8; }
     .excursion { color: var(--ink); font-weight: 700; text-decoration: none; }
     .excursion:hover { text-decoration: underline; text-underline-offset: 3px; }
-    .change { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.45; }
     .state { display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; border-radius: 999px; padding: 6px 10px; background: var(--green-soft); color: #063e32; font-size: 12px; font-weight: 700; }
     .state.none { background: var(--red-soft); color: var(--red); }
     .sessions { margin: 13px 0 0; border-top: 1px solid var(--line); padding-top: 11px; }
@@ -144,20 +143,13 @@
       }
 
       function stateLabel(value) {
-        return value === 'available' ? 'Есть свободные места' : 'Свободных мест нет';
+        return value === 'available' ? 'Есть места' : 'Мест нет';
       }
 
       function seatLabel(seats) {
         const category = new Intl.PluralRules('ru').select(seats);
         const word = { one: 'место', few: 'места', many: 'мест', other: 'мест' }[category];
         return `${seats} ${word}`;
-      }
-
-      function changeLabel(event) {
-        if (event.record_type === 'initial') return 'Первый подтверждённый результат: обнаружены свободные места.';
-        if (event.previous_state === 'none' && event.new_state === 'available') return 'Появились свободные места.';
-        if (event.previous_state === 'available' && event.new_state === 'none') return 'Свободные места закончились.';
-        return 'Изменился список доступных сеансов.';
       }
 
       function changedSlots(event) {
@@ -184,9 +176,9 @@
       function slotChangeLabel(change) {
         const slot = change.slot;
         const session = `${slot.date} · ${slot.time}`;
-        if (change.kind === 'added') return `Добавлен сеанс: ${session} · ${seatLabel(slot.seats)}`;
-        if (change.kind === 'removed') return `В расписании больше нет сеанса: ${session} · ранее было ${seatLabel(slot.seats)}`;
-        return `Число мест изменилось: ${session} · было ${seatLabel(change.previousSeats)} · стало ${seatLabel(slot.seats)}`;
+        if (change.kind === 'added') return `Новый сеанс · ${session} · ${seatLabel(slot.seats)}`;
+        if (change.kind === 'removed') return `Сеанса больше нет · ${session} · было ${seatLabel(slot.seats)}`;
+        return `${session} · мест: ${change.previousSeats} → ${slot.seats}`;
       }
 
       function renderSlotChange(change, bookingUrl) {
@@ -243,13 +235,13 @@
           }
           relations.append(relation);
         }
-        body.append(relations, element('p', 'change', changeLabel(event)));
+        body.append(relations);
         body.append(element('span', `state${event.new_state === 'none' ? ' none' : ''}`, stateLabel(event.new_state)));
 
         const sessions = changedSlots(event);
         if (sessions.length) {
           const section = element('section', 'sessions');
-          section.append(element('h2', '', 'Изменения сеансов'));
+          section.append(element('h2', '', 'Сеансы'));
           const list = element('ul', '');
           const bookingUrl = (event.associations || []).find(association => association.booking_url)?.booking_url;
           for (const change of sessions) {
