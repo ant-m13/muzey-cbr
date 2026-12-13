@@ -143,7 +143,7 @@
       }
 
       function stateLabel(value) {
-        return value === 'available' ? 'Есть места' : 'Мест нет';
+        return value === 'available' ? 'Есть доступные сеансы' : 'Доступных сеансов нет';
       }
 
       function seatLabel(seats) {
@@ -177,7 +177,7 @@
         const slot = change.slot;
         const session = `${slot.date} · ${slot.time}`;
         if (change.kind === 'added') return `Места появились · ${session} · сейчас ${seatLabel(slot.seats)}`;
-        if (change.kind === 'removed') return `Мест больше нет · ${session} · было ${seatLabel(slot.seats)}`;
+        if (change.kind === 'removed') return `Мест нет · ${session} · было ${seatLabel(slot.seats)}`;
         return `${session} · мест: ${change.previousSeats} → ${slot.seats}`;
       }
 
