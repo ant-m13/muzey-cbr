@@ -137,6 +137,15 @@
       </label>
       <p class="meta" id="layout-default"></p>
     </div>
+    <div class="layout-setting" id="notification-mode-setting" hidden>
+      <label class="field" for="availability-notification-mode">Режим личных уведомлений
+        <select id="availability-notification-mode">
+          <option value="all_changes">Все изменения</option>
+          <option value="increases_only">Только когда появляются места</option>
+        </select>
+      </label>
+      <p class="meta">Второй режим сообщает о новых сеансах и увеличении мест.</p>
+    </div>
     <div class="controls" id="controls" hidden>
       <label class="field" for="city-select">Город
         <select id="city-select"></select>
@@ -182,6 +191,8 @@
     const layoutSetting = document.getElementById("layout-setting");
     const statusLayoutSelect = document.getElementById("status-layout");
     const layoutDefault = document.getElementById("layout-default");
+    const notificationModeSetting = document.getElementById("notification-mode-setting");
+    const notificationModeSelect = document.getElementById("availability-notification-mode");
     const content = document.getElementById("content");
     const statusLine = document.getElementById("status");
     const savebar = document.getElementById("savebar");
@@ -196,11 +207,14 @@
     let originalSelected = new Set();
     let statusLayout = "";
     let originalStatusLayout = "";
+    let notificationMode = "all_changes";
+    let originalNotificationMode = "all_changes";
     let settingsVersion = "";
     let requestController = null;
     let conflictDraft = null;
     let conflictBase = null;
     let conflictBaseLayout = null;
+    let conflictBaseNotificationMode = null;
     let saveFeedbackTimer = 0;
 
     telegram?.ready();
@@ -219,7 +233,9 @@
     }
 
     function hasUnsavedChanges() {
-      return !sameSet(selected, originalSelected) || statusLayout !== originalStatusLayout;
+      return !sameSet(selected, originalSelected)
+        || statusLayout !== originalStatusLayout
+        || notificationMode !== originalNotificationMode;
     }
 
     function layoutName(layout) {
@@ -403,13 +419,16 @@
       try {
         const submitted = new Set(selected);
         const submittedLayout = statusLayout;
+        const submittedNotificationMode = notificationMode;
         const result = await requestApi("save", {
           subscriptions: [...submitted],
           status_layout: submittedLayout,
+          availability_notification_mode: submittedNotificationMode,
           settings_version: settingsVersion,
         });
         const saved = new Set(result.subscriptions);
         const savedLayout = result.status_layout || "";
+        const savedNotificationMode = result.availability_notification_mode || "all_changes";
         const currentCity = citySelect.value;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
@@ -436,10 +455,16 @@
           : preferred?.city_code || "");
         originalSelected = new Set(saved);
         originalStatusLayout = savedLayout;
+        originalNotificationMode = savedNotificationMode;
         if (statusLayout === submittedLayout) {
           statusLayout = savedLayout;
         }
-        const hasUnsavedChangesAfterSave = !sameSet(selected, saved) || statusLayout !== savedLayout;
+        if (notificationMode === submittedNotificationMode) {
+          notificationMode = savedNotificationMode;
+        }
+        const hasUnsavedChangesAfterSave = !sameSet(selected, saved)
+          || statusLayout !== savedLayout
+          || notificationMode !== savedNotificationMode;
         const saveMessage = hasUnsavedChangesAfterSave
           ? "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз."
           : "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц.";
@@ -448,6 +473,7 @@
           : saveMessage;
         showSaveFeedback(statusLine.textContent);
         statusLayoutSelect.value = statusLayout;
+        notificationModeSelect.value = notificationMode;
         statusLine.classList.remove("error");
         render();
         updateClosingConfirmation();
@@ -459,6 +485,7 @@
           conflictDraft = new Set(selected);
           conflictBase = new Set(originalSelected);
           conflictBaseLayout = originalStatusLayout;
+          conflictBaseNotificationMode = originalNotificationMode;
           saveButton.disabled = true;
           telegram?.MainButton?.disable();
           statusLine.textContent += " Нажмите «Перечитать настройки»: ваш черновик будет сохранён и совмещён с новыми настройками.";
@@ -486,7 +513,9 @@
         const result = await requestApi("load");
         const draft = conflictDraft !== null ? new Set(selected) : null;
         const draftLayout = statusLayout;
+        const draftNotificationMode = notificationMode;
         const baseLayout = conflictBaseLayout;
+        const baseNotificationMode = conflictBaseNotificationMode;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
@@ -494,8 +523,11 @@
         selected = new Set(originalSelected);
         statusLayout = result.status_layout || "";
         originalStatusLayout = statusLayout;
+        notificationMode = result.availability_notification_mode || "all_changes";
+        originalNotificationMode = notificationMode;
         layoutDefault.textContent = `При выборе «По умолчанию» бот отправляет сообщения в формате «${layoutName(result.default_status_layout || "vertical")}».`;
         layoutSetting.hidden = false;
+        notificationModeSetting.hidden = false;
         if (conflictDraft !== null) {
           for (const key of conflictBase) if (!draft.has(key)) selected.delete(key);
           const allowed = new Set(excursions.flatMap((item) => item.modes.map((mode) => keyFor(item, mode))));
@@ -503,15 +535,20 @@
             if (!conflictBase.has(key) && (allowed.has(key) || originalSelected.has(key))) selected.add(key);
           }
           if (draftLayout !== baseLayout) statusLayout = draftLayout;
+          if (draftNotificationMode !== baseNotificationMode) {
+            notificationMode = draftNotificationMode;
+          }
           conflictDraft = null;
           conflictBase = null;
           conflictBaseLayout = null;
+          conflictBaseNotificationMode = null;
           statusLine.textContent = "Данные перечитаны. Ваши правки сохранены в черновике; проверьте результат перед сохранением.";
           statusLine.classList.remove("error");
           saveButton.disabled = false;
           telegram?.MainButton?.enable();
         }
         statusLayoutSelect.value = statusLayout;
+        notificationModeSelect.value = notificationMode;
         const preferred = excursions.find((item) => selected.has(keyFor(item, "group")) || selected.has(keyFor(item, "individual")));
         renderCityOptions(preferred?.city_code || "");
         controls.hidden = false;
@@ -579,6 +616,13 @@
     });
     statusLayoutSelect.addEventListener("change", () => {
       statusLayout = statusLayoutSelect.value;
+      statusLine.textContent = "Есть несохранённые изменения.";
+      statusLine.classList.remove("error");
+      clearSaveFeedback();
+      updateClosingConfirmation();
+    });
+    notificationModeSelect.addEventListener("change", () => {
+      notificationMode = notificationModeSelect.value;
       statusLine.textContent = "Есть несохранённые изменения.";
       statusLine.classList.remove("error");
       clearSaveFeedback();

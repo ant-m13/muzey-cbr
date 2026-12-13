@@ -69,6 +69,7 @@ class DatabaseCase(unittest.TestCase):
         self.addCleanup(isolated_telegram_files.stop)
         for name, value in [('DATABASE_FILE', self.db), ('CATALOG', copy.deepcopy(CATALOG)),
                             ('TELEGRAM_DELIVERY', {'state': 'running', 'pause_until': 0.0, 'last_error': ''}),
+                            ('NOTIFICATION_DIGEST_SILENCE_SECONDS', 0),
                             ('ADMIN_IDS', set()), ('SITE_ROUTE_QUEUE', bot.RouteQueue()),
                             ('STORAGE_HEALTH', {'ok': True, 'last_error': '', 'errors': {}})]:
             mock = patch.object(bot, name, value)
@@ -304,7 +305,7 @@ class NotificationTests(DatabaseCase):
         self.scan({'state': 'error', 'detail': 'temporary failure'})
         with patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
-            self.assertIn('Есть места', send.call_args.args[1])
+            self.assertIn('Есть места · 3 места', send.call_args.args[1])
             self.assertIn('14:00', send.call_args.args[1])
         self.assertEqual(self.rows()[0]['state'], 'sent')
 
@@ -390,7 +391,7 @@ class NotificationTests(DatabaseCase):
         self.assertIsNone(storage.claim_notification(self.db, expiry + 1))
         self.assertEqual(self.rows()[0]['state'], 'cancelled')
 
-    def test_stale_availability_is_replaced_when_slots_change_or_disappear(self):
+    def test_stale_digest_refresh_merges_latest_slot_state(self):
         for result in ({'state': 'available', 'slots': [{**SLOT, 'seats': 2}]},
                        {'state': 'none', 'slots': []}):
             with self.subTest(result=result):
@@ -419,11 +420,14 @@ class NotificationTests(DatabaseCase):
                         with storage._connection(database) as connection:
                             rows = [dict(row) for row in connection.execute(
                                 'SELECT * FROM notification_outbox ORDER BY id')]
-                        self.assertEqual(rows[0]['state'], 'cancelled')
-                        self.assertEqual(rows[1]['state'], 'sent')
+                        self.assertEqual(len(rows), 1)
+                        self.assertEqual(rows[0]['state'], 'sent')
                         self.assertEqual(send.call_count, 1)
                         if result['state'] == 'none':
-                            self.assertNotIn('14:00', send.call_args.args[1])
+                            self.assertIn('14:00', send.call_args.args[1])
+                            self.assertIn('Закрыт', send.call_args.args[1])
+                        else:
+                            self.assertIn('3 → 2 (−1)', send.call_args.args[1])
 
     def test_admin_channel_recipient_is_revalidated_and_never_redirected(self):
         payload = {'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time()}
@@ -865,7 +869,7 @@ class NotificationTests(DatabaseCase):
 
     def test_miniapp_settings_load_and_save_return_one_settings_snapshot(self):
         storage.set_subscriptions(self.db, 1, {A}, status_layout='table')
-        original_get = storage.get_user_settings
+        original_get = storage.get_user_settings_snapshot
         read_snapshots = []
 
         def read_then_change_layout(database_path, chat_id):
@@ -875,7 +879,7 @@ class NotificationTests(DatabaseCase):
             return snapshot
 
         with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'), \
-                patch.object(storage, 'get_user_settings', side_effect=read_then_change_layout), \
+                patch.object(storage, 'get_user_settings_snapshot', side_effect=read_then_change_layout), \
                 patch.object(storage, 'get_user_status_layout', side_effect=AssertionError('separate layout read')):
             loaded = bot.process_miniapp_request({'action': 'load'})
         self.assertEqual(loaded['settings_version'], read_snapshots[0][1])
@@ -883,11 +887,11 @@ class NotificationTests(DatabaseCase):
 
         with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'):
             current = bot.process_miniapp_request({'action': 'load'})
-        original_save = storage.save_user_settings
+        original_save = storage.save_user_settings_snapshot
         save_snapshots = []
 
-        def save_then_change_layout(database_path, chat_id, selections, revision, layout, available):
-            snapshot = original_save(database_path, chat_id, selections, revision, layout, available)
+        def save_then_change_layout(database_path, chat_id, selections, revision, layout, mode, available):
+            snapshot = original_save(database_path, chat_id, selections, revision, layout, mode, available)
             save_snapshots.append(snapshot)
             storage.set_subscriptions(database_path, chat_id, selections, status_layout='vertical')
             return snapshot
@@ -895,9 +899,10 @@ class NotificationTests(DatabaseCase):
         request = {
             'action': 'save', 'settings_version': current['settings_version'],
             'subscriptions': [A], 'status_layout': 'table',
+            'availability_notification_mode': 'all_changes',
         }
         with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'), \
-                patch.object(storage, 'save_user_settings', side_effect=save_then_change_layout), \
+                patch.object(storage, 'save_user_settings_snapshot', side_effect=save_then_change_layout), \
                 patch.object(storage, 'get_user_status_layout', side_effect=AssertionError('separate layout read')):
             saved = bot.process_miniapp_request(request)
         self.assertEqual(saved['settings_version'], save_snapshots[0][1])
