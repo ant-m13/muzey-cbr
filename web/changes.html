@@ -65,6 +65,8 @@
     .sessions h2 { margin: 0 0 8px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
     .sessions ul { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
     .sessions li { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fffdf0; font-size: 12px; font-weight: 650; }
+    .session-link { color: inherit; text-decoration: none; }
+    .session-link:hover { text-decoration: underline; text-underline-offset: 3px; }
     .more-wrap { display: flex; justify-content: center; margin: 17px 0 0; }
     .more { min-height: 42px; border: 1px solid var(--line); border-radius: 999px; padding: 9px 18px; background: var(--paper); color: var(--green); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
     .more:hover { border-color: var(--green); background: #f8f8f8; }
@@ -187,6 +189,21 @@
         return `Число мест изменилось: ${session} · было ${seatLabel(change.previousSeats)} · стало ${seatLabel(slot.seats)}`;
       }
 
+      function renderSlotChange(change, bookingUrl) {
+        const label = slotChangeLabel(change);
+        const item = element('li');
+        if (change.kind === 'removed' || !bookingUrl) {
+          item.textContent = label;
+          return item;
+        }
+        const link = element('a', 'session-link', label);
+        link.href = bookingUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        item.append(link);
+        return item;
+      }
+
       function renderEvent(event) {
         const card = element('article', 'event');
         const head = element('header', 'event-head');
@@ -234,8 +251,9 @@
           const section = element('section', 'sessions');
           section.append(element('h2', '', 'Изменения сеансов'));
           const list = element('ul', '');
+          const bookingUrl = (event.associations || []).find(association => association.booking_url)?.booking_url;
           for (const change of sessions) {
-            list.append(element('li', '', slotChangeLabel(change)));
+            list.append(renderSlotChange(change, bookingUrl));
           }
           section.append(list);
           body.append(section);
