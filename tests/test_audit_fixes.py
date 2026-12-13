@@ -893,8 +893,8 @@ class NotificationAuditTests(DatabaseCase):
                 message = send.call_args.args[1]
                 self.assertIn('Первая', message)
                 self.assertNotIn('Вторая', message)
-                self.assertIn('Впервые обнаружено: 3', message)
-                self.assertEqual(message.count('Впервые обнаружено:'), 1)
+                self.assertIn('Впервые обнаружено · 3 места', message)
+                self.assertEqual(message.count('Впервые обнаружено ·'), 1)
             self.assertEqual(renderer.call_count, 2)
 
     def test_subscription_changes_before_delivery(self):
@@ -929,7 +929,7 @@ class NotificationAuditTests(DatabaseCase):
             self.assertTrue(bot.deliver_one_notification())
             self.assertFalse(bot.deliver_one_notification())
         send.assert_called_once()
-        self.assertIn('Мест нет', send.call_args.args[1])
+        self.assertIn('Сеанс отсутствует в расписании', send.call_args.args[1])
         rows = self.rows()
         self.assertEqual([row['state'] for row in rows], ['cancelled', 'sent'])
         self.assertTrue(rows[1]['sent_at'])
@@ -1073,7 +1073,7 @@ class ApiAuditTests(DatabaseCase):
             bot.deliver_one_notification()
         digest = send.call_args.args[1]
         self.assertIn('Действующая', digest)
-        self.assertIn('Есть места', digest)
+        self.assertIn('Новый сеанс · 3 места', digest)
         self.assertIn(URL + '?b', digest)
         self.assertNotIn('Приостановленная', digest)
     def test_single_request_uses_one_clock_and_preserves_source_slot(self):

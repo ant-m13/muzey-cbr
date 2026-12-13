@@ -176,8 +176,8 @@
       function slotChangeLabel(change) {
         const slot = change.slot;
         const session = `${slot.date} · ${slot.time}`;
-        if (change.kind === 'added') return `Новый сеанс · ${session} · ${seatLabel(slot.seats)}`;
-        if (change.kind === 'removed') return `Сеанса больше нет · ${session} · было ${seatLabel(slot.seats)}`;
+        if (change.kind === 'added') return `Места появились · ${session} · сейчас ${seatLabel(slot.seats)}`;
+        if (change.kind === 'removed') return `Мест больше нет · ${session} · было ${seatLabel(slot.seats)}`;
         return `${session} · мест: ${change.previousSeats} → ${slot.seats}`;
       }
 

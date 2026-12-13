@@ -305,7 +305,7 @@ class NotificationTests(DatabaseCase):
         self.scan({'state': 'error', 'detail': 'temporary failure'})
         with patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
-            self.assertIn('Есть места · 3 места', send.call_args.args[1])
+            self.assertIn('Впервые обнаружено · 3 места', send.call_args.args[1])
             self.assertIn('14:00', send.call_args.args[1])
         self.assertEqual(self.rows()[0]['state'], 'sent')
 
@@ -425,9 +425,9 @@ class NotificationTests(DatabaseCase):
                         self.assertEqual(send.call_count, 1)
                         if result['state'] == 'none':
                             self.assertIn('14:00', send.call_args.args[1])
-                            self.assertIn('Закрыт', send.call_args.args[1])
+                            self.assertIn('Сеанс отсутствует в расписании', send.call_args.args[1])
                         else:
-                            self.assertIn('3 → 2 (−1)', send.call_args.args[1])
+                            self.assertIn('Мест стало меньше: 3 → 2', send.call_args.args[1])
 
     def test_admin_channel_recipient_is_revalidated_and_never_redirected(self):
         payload = {'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time()}
