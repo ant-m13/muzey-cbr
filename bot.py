@@ -2865,7 +2865,9 @@ def _notification_ready_to_send(notification: dict, recipient: str, message: dic
                 )
                 tags = ' '.join(tag for tag in city_tags if tag)
                 if tags:
-                    message_html = f"{message_html}\n<hr/>\n<p>{tags}</p>"
+                    if not message_html.endswith("<hr/>"):
+                        message_html = f"{message_html}\n<hr/>"
+                    message_html = f"{message_html}\n<p>{tags}</p>"
             message['message'] = message_html
 
             latest_selected, latest_layout, latest_admin_all = _availability_notification_context(
