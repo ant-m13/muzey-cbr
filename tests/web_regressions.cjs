@@ -7,7 +7,7 @@ const path = require('node:path');
 function element(tag = 'div') {
   const classes = new Set();
   return {
-    tagName: tag, children: [], dataset: {}, value: '', hidden: false,
+    tagName: tag, children: [], dataset: {}, value: '', checked: false, hidden: false,
     textContent: '', selectedOptions: [], classList: {
       add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, contains(name) { return classes.has(name); },
     },
@@ -86,9 +86,17 @@ function surface(filename, fetch, search = '', options = {}) {
 const settle = () => new Promise(setImmediate);
 const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
 const selections = (items) => items.map((key) => key + '|group');
-const data = (subscriptions, version = '1', statusLayout = '', notificationMode = 'all_changes') => ({
+const data = (
+  subscriptions,
+  version = '1',
+  statusLayout = '',
+  notificationMode = 'all_changes',
+  notifyOnClosed = true,
+) => ({
   ok: true, settings_version: version, status_layout: statusLayout,
-  availability_notification_mode: notificationMode, subscriptions: selections(subscriptions),
+  availability_notification_mode: notificationMode,
+  notify_on_closed_availability: notifyOnClosed,
+  subscriptions: selections(subscriptions),
   cities: [{ code: 'test', name: 'Тест' }],
   excursions: ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({ key, city_code: 'test', name: key,
     modes: ['group'], target_audience: [], duration: '' })),
@@ -100,7 +108,7 @@ const data = (subscriptions, version = '1', statusLayout = '', notificationMode 
   const replies = [response(data(['a', 'b'], '1', 'vertical')), response({ ok: false, error: 'conflict' }, 409),
     response({ ok: false, error: 'temporarily unavailable' }, 503),
     () => new Promise((resolve) => { resolveReload = resolve; }),
-    response(data(['c', 'd', 'e', 'f'], '3', 'table', 'increases_only'))];
+    response(data(['c', 'd', 'e', 'f'], '3', 'table', 'increases_only', false))];
   const settings = surface('settings.html', async (_, request) => {
     requests.push(JSON.parse(request.body));
     assert.ok(replies.length, 'unexpected network call');
@@ -108,7 +116,11 @@ const data = (subscriptions, version = '1', statusLayout = '', notificationMode 
     return typeof reply === 'function' ? reply() : reply;
   });
   await settle();
+  const closedNotificationControl = settings.elements.get('notify-on-closed-availability');
+  assert.equal(closedNotificationControl.checked, true);
   settings.run("selected.delete('a|group'); selected.add('c|group'); updateClosingConfirmation();");
+  closedNotificationControl.checked = false;
+  closedNotificationControl.listeners.change[0]();
   assert.equal(settings.confirmations.at(-1), true);
   await settings.run('save()');
   assert.equal(settings.elements.get('save-button').disabled, true);
@@ -129,6 +141,8 @@ const data = (subscriptions, version = '1', statusLayout = '', notificationMode 
   assert.deepEqual([...settings.run('originalSelected')].sort(), selections(['a', 'b', 'd']));
   assert.equal(settings.run('statusLayout'), 'table');
   assert.equal(layoutControl.value, 'table');
+  assert.equal(settings.run('notifyOnClosed'), false);
+  assert.equal(closedNotificationControl.checked, false);
   const notificationModeControl = settings.elements.get('availability-notification-mode');
   assert.equal(notificationModeControl.value, 'all_changes');
   notificationModeControl.value = 'increases_only';
@@ -138,7 +152,9 @@ const data = (subscriptions, version = '1', statusLayout = '', notificationMode 
   assert.equal(requests.at(-1).settings_version, '2');
   assert.equal(requests.at(-1).status_layout, 'table');
   assert.equal(requests.at(-1).availability_notification_mode, 'increases_only');
+  assert.equal(requests.at(-1).notify_on_closed_availability, false);
   assert.equal(notificationModeControl.value, 'increases_only');
+  assert.equal(closedNotificationControl.checked, false);
   assert.equal(settings.confirmations.at(-1), false);
   settings.run("excursions.push({key:'paused', modes:[], paused_modes:['group']}); selected.add('paused|group')");
   assert.equal(settings.run("makeSwitch(excursions.at(-1), 'group', 'Группы').disabled"), false);

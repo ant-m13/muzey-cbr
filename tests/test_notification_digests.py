@@ -77,7 +77,15 @@ class AvailabilityDigestTests(unittest.TestCase):
     def route(self, status_key=KEY_A):
         return self.routes[status_key]
 
-    def set_user(self, chat_id, selections, mode='all_changes', layout='', database=None):
+    def set_user(
+        self,
+        chat_id,
+        selections,
+        mode='all_changes',
+        layout='',
+        database=None,
+        notify_on_closed=True,
+    ):
         database = database or self.db
         storage.ensure_user(database, chat_id)
         storage.set_subscriptions(
@@ -86,6 +94,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             set(selections),
             status_layout=layout,
             notification_mode=mode,
+            notify_on_closed_availability=notify_on_closed,
         )
 
     def save_route(self, route, slots, event_id=None, *, channel=True, database=None, clock=None):
@@ -279,14 +288,27 @@ class AvailabilityDigestTests(unittest.TestCase):
     def test_all_changes_is_default_and_only_when_places_filter_uses_final_state(self):
         route = self.route()
 
-        def case(name, baseline, final, notification_mode='increases_only', channel_mode='all_changes'):
+        def case(
+            name,
+            baseline,
+            final,
+            notification_mode='increases_only',
+            channel_mode='all_changes',
+            notify_on_closed=True,
+        ):
             database = self.new_database(name)
             with patch.object(bot, 'DATABASE_FILE', database), \
                     patch.object(bot, 'TELEGRAM_CHANNEL_AVAILABILITY_MODE', channel_mode):
                 if baseline is not None:
                     with patch.object(bot, 'TELEGRAM_ADMIN_CHANNEL_ID', ''):
                         self.save_route(route, baseline, f'{name}-baseline', channel=False, database=database)
-                self.set_user('1', route['subscription_keys'], notification_mode, database=database)
+                self.set_user(
+                    '1',
+                    route['subscription_keys'],
+                    notification_mode,
+                    database=database,
+                    notify_on_closed=notify_on_closed,
+                )
                 self.save_route(route, final, f'{name}-change', database=database)
                 user_pages = self.build('1', database)
                 channel_pages = self.build('-100123', database)
@@ -294,6 +316,7 @@ class AvailabilityDigestTests(unittest.TestCase):
 
         default = storage.get_user_settings_snapshot(self.db, 1)[3]
         self.assertEqual(default, 'all_changes')
+        self.assertTrue(storage.get_user_settings_snapshot(self.db, 1)[4])
 
         decrease, channel_decrease, decrease_history = case(
             'decrease', [SLOT], [{**SLOT, 'seats': 5}], 'increases_only', 'all_changes'
@@ -318,7 +341,18 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertIn('Новый сеанс: 3 места', ''.join(new_session))
 
         closed, _, _ = case('closed', [SLOT], [], 'increases_only')
-        self.assertEqual(closed, [])
+        self.assertIn('Закрыт (сеанс отсутствует в текущем расписании)', ''.join(closed))
+
+        closed_disabled, closed_disabled_channel, _ = case(
+            'closed-disabled', [SLOT], [], 'increases_only', notify_on_closed=False
+        )
+        self.assertEqual(closed_disabled, [])
+        self.assertIn('Закрыт (сеанс отсутствует в текущем расписании)', ''.join(closed_disabled_channel))
+
+        all_changes_closed_disabled, _, _ = case(
+            'all-changes-closed-disabled', [SLOT], [], 'all_changes', notify_on_closed=False
+        )
+        self.assertEqual(all_changes_closed_disabled, [])
 
         first, _, _ = case('first-seen', None, [SLOT], 'increases_only')
         first_text = ''.join(first)
@@ -334,7 +368,7 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.set_user('1', route['subscription_keys'], 'all_changes', 'table')
         self.save_route(route, [{**SLOT, 'seats': 5}], 'decrease')
         self.assertIn('<table', ''.join(self.build('1')))
-        selections, revision, _, _ = storage.get_user_settings_snapshot(self.db, '1')
+        selections, revision, _, _, _ = storage.get_user_settings_snapshot(self.db, '1')
         storage.save_user_settings_snapshot(
             self.db,
             '1',
@@ -352,20 +386,45 @@ class AvailabilityDigestTests(unittest.TestCase):
             result = loaded({'action': 'load'})
         self.assertEqual(result['availability_notification_mode'], 'increases_only')
         self.assertEqual(result['status_layout'], 'vertical')
+        self.assertTrue(result['notify_on_closed_availability'])
+        with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'):
+            saved = loaded({
+                'action': 'save',
+                'subscriptions': result['subscriptions'],
+                'settings_version': result['settings_version'],
+                'status_layout': result['status_layout'],
+                'availability_notification_mode': result['availability_notification_mode'],
+                'notify_on_closed_availability': False,
+            })
+        self.assertFalse(saved['notify_on_closed_availability'])
+        self.assertFalse(storage.get_user_settings_snapshot(self.db, '1')[4])
 
-    def test_settings_revision_covers_mode_and_migration_defaults_existing_users(self):
+    def test_settings_revision_covers_preferences_and_migration_defaults_existing_users(self):
         route = self.route()
         storage.ensure_user(self.db, '1')
         original = storage.get_user_settings_snapshot(self.db, '1')
         self.assertEqual(original[3], 'all_changes')
+        self.assertTrue(original[4])
         saved = storage.save_user_settings_snapshot(
             self.db, '1', set(route['subscription_keys']), original[1], 'table', 'increases_only',
             set(route['subscription_keys']),
         )
         self.assertNotEqual(saved[1], original[1])
+        closed_disabled = storage.save_user_settings_snapshot(
+            self.db,
+            '1',
+            set(route['subscription_keys']),
+            saved[1],
+            'table',
+            'increases_only',
+            set(route['subscription_keys']),
+            False,
+        )
+        self.assertNotEqual(closed_disabled[1], saved[1])
+        self.assertFalse(closed_disabled[4])
         with self.assertRaises(storage.SettingsConflictError):
             storage.save_user_settings_snapshot(
-                self.db, '1', set(route['subscription_keys']), original[1], 'table', 'all_changes',
+                self.db, '1', set(route['subscription_keys']), saved[1], 'table', 'all_changes',
                 set(route['subscription_keys']),
             )
 
@@ -380,6 +439,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             connection.execute("UPDATE metadata SET value = '8' WHERE key = 'schema_version'")
         storage.initialize_database(legacy, self.root / 'schema-eight.json', [])
         self.assertEqual(storage.get_user_settings_snapshot(legacy, 'legacy-user')[3], 'all_changes')
+        self.assertTrue(storage.get_user_settings_snapshot(legacy, 'legacy-user')[4])
 
     def test_expiry_stale_version_unsubscribe_and_retry_are_safe(self):
         route = self.route()

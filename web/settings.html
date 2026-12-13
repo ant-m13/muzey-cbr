@@ -83,6 +83,8 @@
     .layout-setting .meta { margin: 6px 0 0; }
     .controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 11px; margin: 15px 0 12px; }
     .field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+    .toggle-field { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; font-weight: 700; }
+    .toggle-field input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
     select, input[type="search"] { width: 100%; min-width: 0; height: 43px; border: 1px solid var(--line); border-radius: 11px; padding: 0 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; }
     select:focus, input[type="search"]:focus { border-color: var(--green); outline: 2px solid #0a594622; }
     .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: 12px 0 14px; }
@@ -146,6 +148,13 @@
       </label>
       <p class="meta">Второй режим сообщает о новых сеансах и увеличении мест.</p>
     </div>
+    <div class="layout-setting" id="closed-notification-setting" hidden>
+      <label class="toggle-field" for="notify-on-closed-availability">
+        <input id="notify-on-closed-availability" type="checkbox">
+        Сообщать, когда места заканчиваются
+      </label>
+      <p class="meta">Включено по умолчанию. Уведомлять, если ранее доступный сеанс закрылся.</p>
+    </div>
     <div class="controls" id="controls" hidden>
       <label class="field" for="city-select">Город
         <select id="city-select"></select>
@@ -193,6 +202,8 @@
     const layoutDefault = document.getElementById("layout-default");
     const notificationModeSetting = document.getElementById("notification-mode-setting");
     const notificationModeSelect = document.getElementById("availability-notification-mode");
+    const closedNotificationSetting = document.getElementById("closed-notification-setting");
+    const closedNotificationCheckbox = document.getElementById("notify-on-closed-availability");
     const content = document.getElementById("content");
     const statusLine = document.getElementById("status");
     const savebar = document.getElementById("savebar");
@@ -209,12 +220,15 @@
     let originalStatusLayout = "";
     let notificationMode = "all_changes";
     let originalNotificationMode = "all_changes";
+    let notifyOnClosed = true;
+    let originalNotifyOnClosed = true;
     let settingsVersion = "";
     let requestController = null;
     let conflictDraft = null;
     let conflictBase = null;
     let conflictBaseLayout = null;
     let conflictBaseNotificationMode = null;
+    let conflictBaseNotifyOnClosed = null;
     let saveFeedbackTimer = 0;
 
     telegram?.ready();
@@ -235,7 +249,8 @@
     function hasUnsavedChanges() {
       return !sameSet(selected, originalSelected)
         || statusLayout !== originalStatusLayout
-        || notificationMode !== originalNotificationMode;
+        || notificationMode !== originalNotificationMode
+        || notifyOnClosed !== originalNotifyOnClosed;
     }
 
     function layoutName(layout) {
@@ -420,15 +435,18 @@
         const submitted = new Set(selected);
         const submittedLayout = statusLayout;
         const submittedNotificationMode = notificationMode;
+        const submittedNotifyOnClosed = notifyOnClosed;
         const result = await requestApi("save", {
           subscriptions: [...submitted],
           status_layout: submittedLayout,
           availability_notification_mode: submittedNotificationMode,
+          notify_on_closed_availability: submittedNotifyOnClosed,
           settings_version: settingsVersion,
         });
         const saved = new Set(result.subscriptions);
         const savedLayout = result.status_layout || "";
         const savedNotificationMode = result.availability_notification_mode || "all_changes";
+        const savedNotifyOnClosed = result.notify_on_closed_availability !== false;
         const currentCity = citySelect.value;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
@@ -456,15 +474,20 @@
         originalSelected = new Set(saved);
         originalStatusLayout = savedLayout;
         originalNotificationMode = savedNotificationMode;
+        originalNotifyOnClosed = savedNotifyOnClosed;
         if (statusLayout === submittedLayout) {
           statusLayout = savedLayout;
         }
         if (notificationMode === submittedNotificationMode) {
           notificationMode = savedNotificationMode;
         }
+        if (notifyOnClosed === submittedNotifyOnClosed) {
+          notifyOnClosed = savedNotifyOnClosed;
+        }
         const hasUnsavedChangesAfterSave = !sameSet(selected, saved)
           || statusLayout !== savedLayout
-          || notificationMode !== savedNotificationMode;
+          || notificationMode !== savedNotificationMode
+          || notifyOnClosed !== savedNotifyOnClosed;
         const saveMessage = hasUnsavedChangesAfterSave
           ? "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз."
           : "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц.";
@@ -474,6 +497,7 @@
         showSaveFeedback(statusLine.textContent);
         statusLayoutSelect.value = statusLayout;
         notificationModeSelect.value = notificationMode;
+        closedNotificationCheckbox.checked = notifyOnClosed;
         statusLine.classList.remove("error");
         render();
         updateClosingConfirmation();
@@ -486,6 +510,7 @@
           conflictBase = new Set(originalSelected);
           conflictBaseLayout = originalStatusLayout;
           conflictBaseNotificationMode = originalNotificationMode;
+          conflictBaseNotifyOnClosed = originalNotifyOnClosed;
           saveButton.disabled = true;
           telegram?.MainButton?.disable();
           statusLine.textContent += " Нажмите «Перечитать настройки»: ваш черновик будет сохранён и совмещён с новыми настройками.";
@@ -514,8 +539,10 @@
         const draft = conflictDraft !== null ? new Set(selected) : null;
         const draftLayout = statusLayout;
         const draftNotificationMode = notificationMode;
+        const draftNotifyOnClosed = notifyOnClosed;
         const baseLayout = conflictBaseLayout;
         const baseNotificationMode = conflictBaseNotificationMode;
+        const baseNotifyOnClosed = conflictBaseNotifyOnClosed;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
@@ -525,9 +552,12 @@
         originalStatusLayout = statusLayout;
         notificationMode = result.availability_notification_mode || "all_changes";
         originalNotificationMode = notificationMode;
+        notifyOnClosed = result.notify_on_closed_availability !== false;
+        originalNotifyOnClosed = notifyOnClosed;
         layoutDefault.textContent = `При выборе «По умолчанию» бот отправляет сообщения в формате «${layoutName(result.default_status_layout || "vertical")}».`;
         layoutSetting.hidden = false;
         notificationModeSetting.hidden = false;
+        closedNotificationSetting.hidden = false;
         if (conflictDraft !== null) {
           for (const key of conflictBase) if (!draft.has(key)) selected.delete(key);
           const allowed = new Set(excursions.flatMap((item) => item.modes.map((mode) => keyFor(item, mode))));
@@ -538,10 +568,14 @@
           if (draftNotificationMode !== baseNotificationMode) {
             notificationMode = draftNotificationMode;
           }
+          if (draftNotifyOnClosed !== baseNotifyOnClosed) {
+            notifyOnClosed = draftNotifyOnClosed;
+          }
           conflictDraft = null;
           conflictBase = null;
           conflictBaseLayout = null;
           conflictBaseNotificationMode = null;
+          conflictBaseNotifyOnClosed = null;
           statusLine.textContent = "Данные перечитаны. Ваши правки сохранены в черновике; проверьте результат перед сохранением.";
           statusLine.classList.remove("error");
           saveButton.disabled = false;
@@ -549,6 +583,7 @@
         }
         statusLayoutSelect.value = statusLayout;
         notificationModeSelect.value = notificationMode;
+        closedNotificationCheckbox.checked = notifyOnClosed;
         const preferred = excursions.find((item) => selected.has(keyFor(item, "group")) || selected.has(keyFor(item, "individual")));
         renderCityOptions(preferred?.city_code || "");
         controls.hidden = false;
@@ -623,6 +658,13 @@
     });
     notificationModeSelect.addEventListener("change", () => {
       notificationMode = notificationModeSelect.value;
+      statusLine.textContent = "Есть несохранённые изменения.";
+      statusLine.classList.remove("error");
+      clearSaveFeedback();
+      updateClosingConfirmation();
+    });
+    closedNotificationCheckbox.addEventListener("change", () => {
+      notifyOnClosed = closedNotificationCheckbox.checked;
       statusLine.textContent = "Есть несохранённые изменения.";
       statusLine.classList.remove("error");
       clearSaveFeedback();

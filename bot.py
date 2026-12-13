@@ -871,6 +871,7 @@ def subscription_panel_text(
     subscriptions: set[str],
     monitoring_errors_enabled: bool = False,
     availability_notification_mode: str = "all_changes",
+    notify_on_closed_availability: bool = True,
 ) -> str:
     entries = catalog_excursion_entries()
     subscriptions = set(subscriptions)
@@ -938,9 +939,11 @@ def subscription_panel_text(
         if availability_notification_mode == "increases_only"
         else "Все изменения"
     )
+    closed_notification_label = "включены" if notify_on_closed_availability else "выключены"
     return (
         f"<b>Настройки уведомлений</b>\n{summary}\n"
         f"Режим личных уведомлений: <b>{availability_mode_label}</b>\n"
+        f"Уведомления о закрытии сеансов: <b>{closed_notification_label}</b>\n"
         f"Оповещения о сбоях мониторинга: <b>{error_notifications}</b>\n\n{instructions}"
         "\n\nДанные и конфиденциальность: /privacy. Удалить данные бота: /delete_me."
     )
@@ -948,13 +951,16 @@ def subscription_panel_text(
 
 def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
     monitoring_errors_enabled = storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
-    _, _, _, availability_notification_mode = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
+    _, _, _, availability_notification_mode, notify_on_closed = storage.get_user_settings_snapshot(
+        DATABASE_FILE, chat_id
+    )
     send_message(
         chat_id,
         subscription_panel_text(
             subscriptions,
             monitoring_errors_enabled,
             availability_notification_mode,
+            notify_on_closed,
         ),
         parse_mode="HTML",
         reply_markup=subscription_keyboard(subscriptions, monitoring_errors_enabled),
@@ -1128,7 +1134,9 @@ def start_admin_database_backup(chat_id: str) -> bool:
 
 def edit_subscription_panel(chat_id: int, message_id: int, subscriptions: set[str]) -> None:
     monitoring_errors_enabled = storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
-    _, _, _, availability_notification_mode = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
+    _, _, _, availability_notification_mode, notify_on_closed = storage.get_user_settings_snapshot(
+        DATABASE_FILE, chat_id
+    )
     telegram("editMessageText", {
         "chat_id": chat_id,
         "message_id": message_id,
@@ -1136,6 +1144,7 @@ def edit_subscription_panel(chat_id: int, message_id: int, subscriptions: set[st
             subscriptions,
             monitoring_errors_enabled,
             availability_notification_mode,
+            notify_on_closed,
         ),
         "parse_mode": "HTML",
         "reply_markup": subscription_keyboard(subscriptions, monitoring_errors_enabled),
@@ -2009,6 +2018,7 @@ def miniapp_catalog_payload(
     settings_version: str = '',
     status_layout: str | None = None,
     notification_mode: str | None = None,
+    notify_on_closed_availability: bool | None = None,
 ) -> dict:
     entries = catalog_excursion_entries()
     if all_subscriptions is None:
@@ -2017,17 +2027,28 @@ def miniapp_catalog_payload(
             settings_version,
             status_layout,
             notification_mode,
+            notify_on_closed_availability,
         ) = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
-    elif status_layout is None or notification_mode is None:
-        _, current_version, current_layout, current_mode = storage.get_user_settings_snapshot(
-            DATABASE_FILE, chat_id
-        )
+    elif (
+        status_layout is None
+        or notification_mode is None
+        or notify_on_closed_availability is None
+    ):
+        (
+            _,
+            current_version,
+            current_layout,
+            current_mode,
+            current_notify_on_closed,
+        ) = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
         if not settings_version:
             settings_version = current_version
         if status_layout is None:
             status_layout = current_layout
         if notification_mode is None:
             notification_mode = current_mode
+        if notify_on_closed_availability is None:
+            notify_on_closed_availability = current_notify_on_closed
     selectable_entries = [entry for entry in entries if not entry["city_suspended"]]
     cities_by_code = {}
     excursions = []
@@ -2075,6 +2096,7 @@ def miniapp_catalog_payload(
         "settings_version": settings_version,
         "status_layout": status_layout,
         "availability_notification_mode": notification_mode or "all_changes",
+        "notify_on_closed_availability": bool(notify_on_closed_availability),
         "default_status_layout": TELEGRAM_STATUS_LAYOUT,
     }
 
@@ -2097,9 +2119,13 @@ def process_miniapp_request(request_data: dict) -> dict:
         if not isinstance(selection, str):
             raise ValueError("Некорректная подписка.")
         selected.add(selection)
-    _, _, current_layout, current_notification_mode = storage.get_user_settings_snapshot(
-        DATABASE_FILE, chat_id
-    )
+    (
+        _,
+        _,
+        current_layout,
+        current_notification_mode,
+        current_notify_on_closed,
+    ) = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
     available = {
         subscription_key(entry["key"], mode)
         for entry in catalog_excursion_entries()
@@ -2120,7 +2146,18 @@ def process_miniapp_request(request_data: dict) -> dict:
         "increases_only",
     ):
         raise ValueError("Некорректный режим уведомлений.")
-    saved, updated_version, saved_layout, saved_notification_mode = storage.save_user_settings_snapshot(
+    notify_on_closed = request_data.get(
+        "notify_on_closed_availability", current_notify_on_closed
+    )
+    if not isinstance(notify_on_closed, bool):
+        raise ValueError("Некорректная настройка уведомлений о закрытии сеансов.")
+    (
+        saved,
+        updated_version,
+        saved_layout,
+        saved_notification_mode,
+        saved_notify_on_closed,
+    ) = storage.save_user_settings_snapshot(
         DATABASE_FILE,
         chat_id,
         selected,
@@ -2128,6 +2165,7 @@ def process_miniapp_request(request_data: dict) -> dict:
         status_layout,
         notification_mode,
         available,
+        notify_on_closed,
     )
     return {
         "ok": True,
@@ -2137,6 +2175,7 @@ def process_miniapp_request(request_data: dict) -> dict:
             updated_version,
             saved_layout,
             saved_notification_mode,
+            saved_notify_on_closed,
         ),
     }
 
@@ -3134,10 +3173,15 @@ def _build_availability_digest_pages(notification: dict, recipient: str) -> list
         selected = set()
         layout = 'vertical'
         notification_mode = TELEGRAM_CHANNEL_AVAILABILITY_MODE
+        notify_on_closed = False
     else:
-        selected, _, layout, notification_mode = storage.get_user_settings_snapshot(
-            DATABASE_FILE, recipient
-        )
+        (
+            selected,
+            _,
+            layout,
+            notification_mode,
+            notify_on_closed,
+        ) = storage.get_user_settings_snapshot(DATABASE_FILE, recipient)
         layout = layout or TELEGRAM_STATUS_LAYOUT
 
     grouped_events: dict[str, list[dict]] = {}
@@ -3201,7 +3245,12 @@ def _build_availability_digest_pages(notification: dict, recipient: str) -> list
                     elif change['kind'] == 'unchanged':
                         change['kind'] = 'first_seen'
         if notification_mode == 'increases_only':
-            changes = [change for change in changes if change['kind'] in ('first_seen', 'new', 'increased')]
+            allowed_kinds = {'first_seen', 'new', 'increased'}
+            if not is_channel and notify_on_closed:
+                allowed_kinds.add('closed')
+            changes = [change for change in changes if change['kind'] in allowed_kinds]
+        elif not is_channel and not notify_on_closed:
+            changes = [change for change in changes if change['kind'] != 'closed']
         if not changes:
             continue
 
@@ -3305,7 +3354,7 @@ def _request_stale_digest_routes(notification: dict, recipient: str) -> bool:
             return False
         selected = None
     else:
-        selected, _, _, _ = storage.get_user_settings_snapshot(DATABASE_FILE, recipient)
+        selected, _, _, _, _ = storage.get_user_settings_snapshot(DATABASE_FILE, recipient)
     grouped = {}
     for event in digest['events']:
         if event['expires_at'] > time.time():

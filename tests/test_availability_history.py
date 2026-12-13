@@ -273,7 +273,7 @@ class AvailabilityHistoryTests(unittest.TestCase):
         storage.initialize_database(old_restored, self.root / 'missing.json', [])
         storage.initialize_database(self.database, self.root / 'missing.json', [])
         with storage._connection(old_restored) as connection:
-            self.assertEqual(connection.execute("SELECT value FROM metadata WHERE key = 'schema_version'").fetchone()[0], '9')
+            self.assertEqual(connection.execute("SELECT value FROM metadata WHERE key = 'schema_version'").fetchone()[0], '10')
             self.assertIsNotNone(connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'availability_history'").fetchone())
 
         self.scan({'state': 'available', 'slots': [SLOT]})

@@ -890,8 +890,26 @@ class NotificationTests(DatabaseCase):
         original_save = storage.save_user_settings_snapshot
         save_snapshots = []
 
-        def save_then_change_layout(database_path, chat_id, selections, revision, layout, mode, available):
-            snapshot = original_save(database_path, chat_id, selections, revision, layout, mode, available)
+        def save_then_change_layout(
+            database_path,
+            chat_id,
+            selections,
+            revision,
+            layout,
+            mode,
+            available,
+            notify_on_closed,
+        ):
+            snapshot = original_save(
+                database_path,
+                chat_id,
+                selections,
+                revision,
+                layout,
+                mode,
+                available,
+                notify_on_closed,
+            )
             save_snapshots.append(snapshot)
             storage.set_subscriptions(database_path, chat_id, selections, status_layout='vertical')
             return snapshot

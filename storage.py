@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 AVAILABILITY_TTL = 30 * 60
 INCIDENT_TTL = 6 * 60 * 60
 AVAILABILITY_HISTORY_MAX_PAGE_SIZE = 100
@@ -396,6 +396,13 @@ def _migrate(connection: sqlite3.Connection, version: int) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS notification_outbox_digest "
             "ON notification_outbox(digest_id) WHERE digest_id != ''"
         )
+    elif version == 10:
+        _add_column(
+            connection,
+            "users",
+            "notify_on_closed_availability",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (notify_on_closed_availability IN (0, 1))",
+        )
 
 
 def _availability_snapshot(payload: dict | None) -> dict | None:
@@ -618,10 +625,14 @@ def get_subscriptions(database_path: Path, chat_id: str | int) -> set[str]:
     return {f"{row['excursion_key']}|{row['mode']}" for row in rows}
 
 
-def get_user_settings_snapshot(database_path: Path, chat_id: str | int) -> tuple[set[str], str, str, str]:
+def get_user_settings_snapshot(
+    database_path: Path,
+    chat_id: str | int,
+) -> tuple[set[str], str, str, str, bool]:
     with _connection(database_path) as connection, _read_transaction(connection):
         row = connection.execute(
-            "SELECT settings_revision, status_layout, availability_notification_mode "
+            "SELECT settings_revision, status_layout, availability_notification_mode, "
+            "notify_on_closed_availability "
             "FROM users WHERE chat_id = ?",
             (str(chat_id),),
         ).fetchone()
@@ -631,16 +642,18 @@ def get_user_settings_snapshot(database_path: Path, chat_id: str | int) -> tuple
     version = str(row["settings_revision"]) if row else ""
     layout = str(row["status_layout"]) if row else ""
     notification_mode = str(row["availability_notification_mode"]) if row else "all_changes"
+    notify_on_closed = bool(row["notify_on_closed_availability"]) if row else True
     return (
         {f"{item['excursion_key']}|{item['mode']}" for item in selections},
         version,
         layout,
         notification_mode,
+        notify_on_closed,
     )
 
 
 def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str], str, str]:
-    selections, version, layout, _ = get_user_settings_snapshot(database_path, chat_id)
+    selections, version, layout, _, _ = get_user_settings_snapshot(database_path, chat_id)
     return selections, version, layout
 
 
@@ -882,8 +895,15 @@ def set_subscriptions(
     return_settings: bool = False,
     available_selections: set[str] | None = None,
     notification_mode: str | None = None,
+    notify_on_closed_availability: bool | None = None,
     return_settings_snapshot: bool = False,
-) -> set[str] | tuple[set[str], str] | tuple[set[str], str, str] | tuple[set[str], str, str, str]:
+) -> (
+    set[str]
+    | tuple[set[str], str]
+    | tuple[set[str], str, str]
+    | tuple[set[str], str, str, str]
+    | tuple[set[str], str, str, str, bool]
+):
     chat_key = str(chat_id)
     now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     parsed = set()
@@ -896,6 +916,10 @@ def set_subscriptions(
         raise ValueError(f"Invalid status layout: {status_layout}")
     if notification_mode is not None and notification_mode not in ("all_changes", "increases_only"):
         raise ValueError(f"Invalid availability notification mode: {notification_mode}")
+    if notify_on_closed_availability is not None and not isinstance(
+        notify_on_closed_availability, bool
+    ):
+        raise ValueError("Invalid closed availability notification preference.")
     available = None
     if available_selections is not None:
         available = set()
@@ -911,7 +935,8 @@ def set_subscriptions(
             (chat_key, now, now),
         )
         current = connection.execute(
-            "SELECT settings_revision, status_layout, availability_notification_mode "
+            "SELECT settings_revision, status_layout, availability_notification_mode, "
+            "notify_on_closed_availability "
             "FROM users WHERE chat_id = ?",
             (chat_key,),
         ).fetchone()
@@ -931,11 +956,26 @@ def set_subscriptions(
             notification_mode is not None
             and current["availability_notification_mode"] != notification_mode
         )
-        if current_selections == parsed and not layout_changed and not notification_mode_changed:
+        notify_on_closed_changed = (
+            notify_on_closed_availability is not None
+            and bool(current["notify_on_closed_availability"]) != notify_on_closed_availability
+        )
+        if (
+            current_selections == parsed
+            and not layout_changed
+            and not notification_mode_changed
+            and not notify_on_closed_changed
+        ):
             saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
             saved_mode = str(current["availability_notification_mode"])
             if return_settings_snapshot:
-                return saved, str(current_revision), str(current["status_layout"]), saved_mode
+                return (
+                    saved,
+                    str(current_revision),
+                    str(current["status_layout"]),
+                    saved_mode,
+                    bool(current["notify_on_closed_availability"]),
+                )
             if return_settings:
                 return saved, str(current_revision), str(current["status_layout"])
             return (saved, str(current_revision)) if return_revision else saved
@@ -947,6 +987,9 @@ def set_subscriptions(
         if notification_mode is not None:
             assignments.append("availability_notification_mode = ?")
             values.append(notification_mode)
+        if notify_on_closed_availability is not None:
+            assignments.append("notify_on_closed_availability = ?")
+            values.append(int(notify_on_closed_availability))
         values.append(chat_key)
         connection.execute(
             f"UPDATE users SET {', '.join(assignments)} WHERE chat_id = ?",
@@ -967,9 +1010,14 @@ def set_subscriptions(
         saved_mode = notification_mode if notification_mode is not None else str(
             current["availability_notification_mode"]
         )
+        saved_notify_on_closed = (
+            notify_on_closed_availability
+            if notify_on_closed_availability is not None
+            else bool(current["notify_on_closed_availability"])
+        )
     saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
     if return_settings_snapshot:
-        return saved, revision, saved_layout, saved_mode
+        return saved, revision, saved_layout, saved_mode, saved_notify_on_closed
     if return_settings:
         return saved, revision, saved_layout
     return (saved, revision) if return_revision else saved
@@ -1080,7 +1128,8 @@ def save_user_settings_snapshot(
     status_layout: str,
     notification_mode: str,
     available_selections: set[str] | None = None,
-) -> tuple[set[str], str, str, str]:
+    notify_on_closed_availability: bool | None = None,
+) -> tuple[set[str], str, str, str, bool]:
     return set_subscriptions(
         database_path,
         chat_id,
@@ -1089,6 +1138,7 @@ def save_user_settings_snapshot(
         status_layout=status_layout,
         available_selections=available_selections,
         notification_mode=notification_mode,
+        notify_on_closed_availability=notify_on_closed_availability,
         return_settings_snapshot=True,
     )
 
@@ -2248,7 +2298,7 @@ def _validate_restore_source(path: Path) -> None:
         with _connection(probe) as connection:
             connection.execute(
                 'SELECT settings_revision, monitoring_error_notifications, status_layout, '
-                'availability_notification_mode FROM users LIMIT 0'
+                'availability_notification_mode, notify_on_closed_availability FROM users LIMIT 0'
             )
             connection.execute(
                 'SELECT kind, version, expires_at, finished_at, awaiting_refresh, digest_id '
