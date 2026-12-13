@@ -498,29 +498,28 @@ class NotificationAuditTests(DatabaseCase):
         finally:
             bot.TELEGRAM_ADMIN_CHANNEL_ID = original_channel
 
-    def test_subscription_change_during_render_rebuilds_personal_summary(self):
+    def test_unsubscribe_during_render_prevents_stale_personal_digest(self):
         self.set_distinct_urls()
         self.scan({'state': 'available', 'slots': [SLOT]})
-        original_render = bot.status_table
+        original_render = bot._build_availability_digest_pages
         changed = False
 
-        def render_then_unsubscribe(*args, **kwargs):
+        def render_then_unsubscribe(notification, recipient):
             nonlocal changed
-            message = original_render(*args, **kwargs)
+            message = original_render(notification, recipient)
             if not changed:
                 changed = True
-                storage.set_subscriptions(self.db, 1, {A})
+                storage.set_subscriptions(self.db, 1, {B})
             return message
 
-        with patch.object(bot, 'status_table', side_effect=render_then_unsubscribe) as renderer, \
+        with patch.object(bot, '_build_availability_digest_pages', side_effect=render_then_unsubscribe) as renderer, \
                 patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
-        self.assertEqual(send.call_count, 1)
-        self.assertIn('Первая', send.call_args.args[1])
-        self.assertNotIn('Вторая', send.call_args.args[1])
+        send.assert_not_called()
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
         self.assertEqual(renderer.call_count, 2)
 
-    def test_closed_route_in_personal_summary_is_rebuilt_before_send(self):
+    def test_closed_unrelated_route_is_not_added_to_changed_route_digest(self):
         self.set_distinct_urls()
         b_route = bot.catalog_booking_routes()[1]
         b_slot = {'date': '01.01.2099', 'time': '15:00', 'seats': 9}
@@ -528,28 +527,14 @@ class NotificationAuditTests(DatabaseCase):
             b_route['status_key']: {'state': 'available', 'slots': [b_slot], 'checked_epoch': time.time()}
         })
         self.scan({'state': 'available', 'slots': [SLOT]})
-        original_render = bot.status_table
-        changed = False
-
-        def render_then_close_route(*args, **kwargs):
-            nonlocal changed
-            message = original_render(*args, **kwargs)
-            if not changed:
-                changed = True
-                storage.save_statuses(self.db, {
-                    b_route['status_key']: {'state': 'none', 'slots': [], 'checked_epoch': time.time()}
-                })
-            return message
-
-        with patch.object(bot, 'status_table', side_effect=render_then_close_route) as renderer, \
-                patch.object(bot, 'send_rich_message') as send:
+        with patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
         send.assert_called_once()
-        self.assertIn('Мест нет', send.call_args.args[1])
+        self.assertIn('Первая', send.call_args.args[1])
+        self.assertNotIn('Вторая', send.call_args.args[1])
         self.assertNotIn('15:00', send.call_args.args[1])
-        self.assertEqual(renderer.call_count, 2)
 
-    def test_stale_route_in_personal_summary_defers_without_extending_expiry(self):
+    def test_stale_unrelated_route_does_not_block_digest_for_fresh_changed_route(self):
         self.set_distinct_urls()
         b_route = bot.catalog_booking_routes()[1]
         storage.save_statuses(self.db, {
@@ -563,35 +548,46 @@ class NotificationAuditTests(DatabaseCase):
         with patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
 
-        send.assert_not_called()
+        send.assert_called_once()
+        self.assertIn('Первая', send.call_args.args[1])
+        self.assertNotIn('15:00', send.call_args.args[1])
         row = self.rows()[0]
-        self.assertEqual(row['state'], 'pending')
-        self.assertEqual(row['awaiting_refresh'], 0)
+        self.assertEqual(row['state'], 'sent')
         self.assertEqual(row['expires_at'], expires_at)
-        self.assertIn(b_route['url'], bot.SITE_PRIORITY_REQUESTS)
 
     def test_layout_change_during_render_rebuilds_latest_format(self):
         storage.set_subscriptions(self.db, 1, {A, B}, status_layout='table')
         self.scan({'state': 'available', 'slots': [SLOT]})
-        original_render = bot.status_table
-        layouts = []
+        original_render = bot._build_availability_digest_pages
+        render_count = 0
         changed = False
 
-        def render_then_change_layout(statuses, subscriptions, changed_subscriptions, layout):
-            nonlocal changed
-            layouts.append(layout)
-            message = original_render(statuses, subscriptions, changed_subscriptions, layout)
+        def render_then_change_layout(notification, recipient):
+            nonlocal changed, render_count
+            pages = original_render(notification, recipient)
+            render_count += 1
             if not changed:
                 changed = True
                 storage.set_subscriptions(self.db, 1, {A, B}, status_layout='vertical')
-            return message
+            return pages
 
-        with patch.object(bot, 'status_table', side_effect=render_then_change_layout), \
+        with patch.object(bot, '_build_availability_digest_pages', side_effect=render_then_change_layout), \
                 patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
 
+        send.assert_not_called()
+        self.assertEqual(render_count, 2)
+        self.assertEqual(self.rows()[0]['state'], 'pending')
+        with storage._connection(self.db) as connection:
+            connection.execute(
+                'UPDATE notification_outbox SET available_at = ? WHERE state = ?',
+                (time.time() - 1, 'pending'),
+            )
+        with patch.object(bot, 'send_rich_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
         send.assert_called_once()
-        self.assertEqual(layouts, ['table', 'vertical'])
+        self.assertIn('<h3>', send.call_args.args[1])
+        self.assertNotIn('<table', send.call_args.args[1])
 
     def test_repeated_summary_changes_defer_with_original_expiry(self):
         self.set_distinct_urls()
@@ -602,22 +598,25 @@ class NotificationAuditTests(DatabaseCase):
         })
         self.scan({'state': 'available', 'slots': [SLOT]})
         expires_at = self.rows()[0]['expires_at']
-        original_render = bot.status_table
+        original_render = bot._build_availability_digest_pages
         render_count = 0
 
-        def render_then_change_route(*args, **kwargs):
+        def render_then_change_route(notification, recipient):
             nonlocal render_count
-            message = original_render(*args, **kwargs)
+            message = original_render(notification, recipient)
             render_count += 1
-            changed_slot = {**b_slot, 'time': '16:00' if render_count == 1 else '15:00'}
-            storage.save_statuses(self.db, {
-                b_route['status_key']: {
-                    'state': 'available', 'slots': [changed_slot], 'checked_epoch': time.time(),
-                }
-            })
+            if render_count == 1:
+                changed_slot = {**SLOT, 'seats': 6}
+                storage.save_statuses(self.db, {
+                    self.route['status_key']: {
+                        'state': 'available', 'slots': [changed_slot],
+                        'last_availability': {'state': 'available', 'slots': [changed_slot]},
+                        'checked_epoch': time.time(), 'last_success_epoch': time.time(),
+                    }
+                })
             return message
 
-        with patch.object(bot, 'status_table', side_effect=render_then_change_route) as renderer, \
+        with patch.object(bot, '_build_availability_digest_pages', side_effect=render_then_change_route) as renderer, \
                 patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
 
@@ -868,7 +867,7 @@ class NotificationAuditTests(DatabaseCase):
     def test_real_outbox_full_summary_and_renderer_outside_transaction(self):
         self.set_distinct_urls()
         original_transaction = storage._transaction
-        original_render = bot.status_table
+        original_render = bot._build_availability_digest_pages
         active = []
         from contextlib import contextmanager
         @contextmanager
@@ -879,10 +878,11 @@ class NotificationAuditTests(DatabaseCase):
                     yield connection
                 finally:
                     active.pop()
-        def render(*args, **kwargs):
+        def render(notification, recipient):
             self.assertFalse(active, 'HTML renderer inside write transaction')
-            return original_render(*args, **kwargs)
-        with patch.object(storage, '_transaction', transaction), patch.object(bot, 'status_table', side_effect=render) as renderer:
+            return original_render(notification, recipient)
+        with patch.object(storage, '_transaction', transaction), patch.object(
+                bot, '_build_availability_digest_pages', side_effect=render) as renderer:
             self.scan({'state': 'available', 'slots': [SLOT]})
             renderer.assert_not_called()
             with patch.object(bot, 'send_rich_message') as send:
@@ -892,10 +892,10 @@ class NotificationAuditTests(DatabaseCase):
                 self.assertEqual(send.call_args.args[0], '1')
                 message = send.call_args.args[1]
                 self.assertIn('Первая', message)
-                self.assertIn('Вторая', message)
-                self.assertIn('Мест нет', message)
-                self.assertEqual(message.count('Изменилось:'), 1)
-            self.assertEqual(renderer.call_count, 1)
+                self.assertNotIn('Вторая', message)
+                self.assertIn('Впервые обнаружено: 3', message)
+                self.assertEqual(message.count('Впервые обнаружено:'), 1)
+            self.assertEqual(renderer.call_count, 2)
 
     def test_subscription_changes_before_delivery(self):
         self.set_distinct_urls()
@@ -904,7 +904,8 @@ class NotificationAuditTests(DatabaseCase):
         storage.set_subscriptions(self.db, 1, {A, B})
         with patch.object(bot, 'send_rich_message') as send:
             bot.deliver_one_notification()
-            self.assertIn('Вторая', send.call_args.args[1])
+            self.assertIn('Первая', send.call_args.args[1])
+            self.assertNotIn('Вторая', send.call_args.args[1])
         self.scan({'state': 'available', 'slots': [{**SLOT, 'seats': 4}]})
         storage.set_subscriptions(self.db, 1, {B})
         with patch.object(bot, 'send_rich_message') as send:
@@ -1046,7 +1047,7 @@ class ApiAuditTests(DatabaseCase):
                 self.assertEqual(view['stale'], expected)
                 self.assertEqual(view['state'], result['state'])
 
-    def test_suspended_branch_is_retained_in_status_and_notification_without_booking_link(self):
+    def test_suspended_branch_stays_in_status_but_digest_lists_only_changed_route(self):
         bot.CATALOG = {'updated_at': '2026-12-09T00:00:00+00:00', 'cities': [
             {'code': 'paused', 'name': 'Приостановлен', 'suspended': True, 'excursion_count': 1,
              'excursions': [{'id': 'a', 'name': 'Приостановленная', 'reservation_urls': {'group': URL}}]},
@@ -1070,9 +1071,11 @@ class ApiAuditTests(DatabaseCase):
             self.assertNotIn(URL, send.call_args.args[1])
             self.scan({'state': 'available', 'slots': [SLOT]})
             bot.deliver_one_notification()
-        self.assertIn('Временно не проводится', send.call_args.args[1])
-        self.assertIn('Есть места', send.call_args.args[1])
-        self.assertIn(URL + '?b', send.call_args.args[1])
+        digest = send.call_args.args[1]
+        self.assertIn('Действующая', digest)
+        self.assertIn('Есть места', digest)
+        self.assertIn(URL + '?b', digest)
+        self.assertNotIn('Приостановленная', digest)
     def test_single_request_uses_one_clock_and_preserves_source_slot(self):
         start = bot.datetime(2099, 1, 1, 14, tzinfo=bot.MOSCOW).timestamp()
         storage.save_statuses(self.db, {KEY: {'state': 'available', 'slots': [SLOT], 'checked_epoch': start - 60}})

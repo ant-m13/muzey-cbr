@@ -73,6 +73,34 @@ def _positive_days(name: str, default: int) -> int:
     return default
 
 
+def _positive_seconds_fallback(name: str, default: int) -> int:
+    value = os.environ.get(name, str(default)).strip()
+    try:
+        seconds = int(value)
+    except ValueError:
+        seconds = 0
+    if 1 <= seconds <= 86_400:
+        return seconds
+    print(
+        f"Предупреждение: {name} должен содержать целое число от 1 до 86400 секунд; "
+        f"используется значение по умолчанию {default}.",
+        flush=True,
+    )
+    return default
+
+
+def _channel_availability_mode(name: str, default: str = "all_changes") -> str:
+    value = os.environ.get(name, default).strip().lower()
+    if value in {"all_changes", "increases_only"}:
+        return value
+    print(
+        f"Предупреждение: {name} должен быть all_changes или increases_only; "
+        f"используется значение по умолчанию {default}.",
+        flush=True,
+    )
+    return default
+
+
 SITE_REFRESH_SECONDS = _schedule_seconds("SITE_REFRESH_SECONDS", 15 * 60)
 SITE_FAST_REFRESH_SECONDS = _schedule_seconds("SITE_FAST_REFRESH_SECONDS", 60)
 POLL_SECONDS = SITE_FAST_REFRESH_SECONDS
@@ -80,6 +108,20 @@ SITE_NIGHT_REFRESH_SECONDS = _schedule_seconds("SITE_NIGHT_REFRESH_SECONDS", 0, 
 SITE_NIGHT_START = _schedule_time("SITE_NIGHT_START", "00:00")
 SITE_NIGHT_END = _schedule_time("SITE_NIGHT_END", "08:00")
 AVAILABILITY_HISTORY_DAYS = _positive_days("AVAILABILITY_HISTORY_DAYS", 30)
+NOTIFICATION_DIGEST_SILENCE_SECONDS = _positive_seconds_fallback(
+    "NOTIFICATION_DIGEST_SILENCE_SECONDS", 60
+)
+NOTIFICATION_DIGEST_MAX_SECONDS = _positive_seconds_fallback("NOTIFICATION_DIGEST_MAX_SECONDS", 300)
+if NOTIFICATION_DIGEST_SILENCE_SECONDS > NOTIFICATION_DIGEST_MAX_SECONDS:
+    print(
+        "Предупреждение: NOTIFICATION_DIGEST_SILENCE_SECONDS превышает "
+        "NOTIFICATION_DIGEST_MAX_SECONDS; время тишины сокращено до предельного окна.",
+        flush=True,
+    )
+    NOTIFICATION_DIGEST_SILENCE_SECONDS = NOTIFICATION_DIGEST_MAX_SECONDS
+TELEGRAM_CHANNEL_AVAILABILITY_MODE = _channel_availability_mode(
+    "TELEGRAM_CHANNEL_AVAILABILITY_MODE"
+)
 if SITE_NIGHT_START == SITE_NIGHT_END:
     raise ValueError("SITE_NIGHT_START и SITE_NIGHT_END должны отличаться.")
 
@@ -105,6 +147,8 @@ TELEGRAM_STATUS_LAYOUT = os.environ.get("TELEGRAM_STATUS_LAYOUT", "vertical").st
 if TELEGRAM_STATUS_LAYOUT not in {"table", "vertical"}:
     raise ValueError("TELEGRAM_STATUS_LAYOUT должен быть равен table или vertical.")
 TELEGRAM_MAX_DOCUMENT_BYTES = 50_000_000
+TELEGRAM_RICH_MESSAGE_MAX_BYTES = 30_000
+TELEGRAM_RICH_MESSAGE_MAX_BLOCKS = 500
 
 # Used only to migrate existing Nizhny Novgorod subscription keys.
 EXCURSIONS = {
@@ -699,14 +743,31 @@ def send_rich_message(
     chat_id: int | str,
     message_html: str,
     reply_markup: dict | None = None,
-) -> None:
+) -> dict:
     data = {
         "chat_id": chat_id,
         "rich_message": {"html": message_html},
     }
     if reply_markup:
         data["reply_markup"] = reply_markup
-    telegram("sendRichMessage", data)
+    return telegram("sendRichMessage", data)
+
+
+def digest_pagination_keyboard(digest_id: str, page_index: int, page_count: int) -> dict | None:
+    if page_count <= 1:
+        return None
+    buttons = []
+    if page_index > 0:
+        buttons.append({
+            "text": "Назад",
+            "callback_data": f"digest:{digest_id}:{page_index - 1}",
+        })
+    if page_index + 1 < page_count:
+        buttons.append({
+            "text": "Дальше",
+            "callback_data": f"digest:{digest_id}:{page_index + 1}",
+        })
+    return {"inline_keyboard": [buttons]} if buttons else None
 
 
 def command_keyboard(chat_id: int | str) -> dict:
@@ -806,7 +867,11 @@ def subscription_keyboard(subscriptions: set[str], monitoring_errors_enabled: bo
     return {"inline_keyboard": rows}
 
 
-def subscription_panel_text(subscriptions: set[str], monitoring_errors_enabled: bool = False) -> str:
+def subscription_panel_text(
+    subscriptions: set[str],
+    monitoring_errors_enabled: bool = False,
+    availability_notification_mode: str = "all_changes",
+) -> str:
     entries = catalog_excursion_entries()
     subscriptions = set(subscriptions)
     valid_subscriptions = {
@@ -868,8 +933,14 @@ def subscription_panel_text(subscriptions: set[str], monitoring_errors_enabled: 
         else "Настройка мини-приложения появится после задания STATUS_WEB_URL."
     )
     error_notifications = "включены" if monitoring_errors_enabled else "выключены"
+    availability_mode_label = (
+        "Только когда появляются места"
+        if availability_notification_mode == "increases_only"
+        else "Все изменения"
+    )
     return (
         f"<b>Настройки уведомлений</b>\n{summary}\n"
+        f"Режим личных уведомлений: <b>{availability_mode_label}</b>\n"
         f"Оповещения о сбоях мониторинга: <b>{error_notifications}</b>\n\n{instructions}"
         "\n\nДанные и конфиденциальность: /privacy. Удалить данные бота: /delete_me."
     )
@@ -877,9 +948,14 @@ def subscription_panel_text(subscriptions: set[str], monitoring_errors_enabled: 
 
 def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
     monitoring_errors_enabled = storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
+    _, _, _, availability_notification_mode = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
     send_message(
         chat_id,
-        subscription_panel_text(subscriptions, monitoring_errors_enabled),
+        subscription_panel_text(
+            subscriptions,
+            monitoring_errors_enabled,
+            availability_notification_mode,
+        ),
         parse_mode="HTML",
         reply_markup=subscription_keyboard(subscriptions, monitoring_errors_enabled),
     )
@@ -1052,10 +1128,15 @@ def start_admin_database_backup(chat_id: str) -> bool:
 
 def edit_subscription_panel(chat_id: int, message_id: int, subscriptions: set[str]) -> None:
     monitoring_errors_enabled = storage.get_monitoring_error_notifications(DATABASE_FILE, chat_id)
+    _, _, _, availability_notification_mode = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
     telegram("editMessageText", {
         "chat_id": chat_id,
         "message_id": message_id,
-        "text": subscription_panel_text(subscriptions, monitoring_errors_enabled),
+        "text": subscription_panel_text(
+            subscriptions,
+            monitoring_errors_enabled,
+            availability_notification_mode,
+        ),
         "parse_mode": "HTML",
         "reply_markup": subscription_keyboard(subscriptions, monitoring_errors_enabled),
     })
@@ -1069,6 +1150,54 @@ def handle_callback(state: dict, callback: dict, update_id: int | None = None) -
         return
 
     data = callback.get("data", "")
+    if data.startswith("digest:"):
+        requester_id = str(callback.get('from', {}).get('id', ''))
+        message_id = message.get('message_id')
+        parts = data.split(':')
+        if (
+            len(parts) != 3
+            or requester_id != chat_id
+            or isinstance(message_id, bool)
+            or not isinstance(message_id, int)
+        ):
+            telegram('answerCallbackQuery', {
+                'callback_query_id': callback['id'],
+                'text': 'Навигация доступна только получателю уведомления.',
+            })
+            return
+        digest_id = parts[1]
+        try:
+            requested_page = int(parts[2])
+        except ValueError:
+            requested_page = -1
+        digest_page = storage.get_notification_digest_page(
+            DATABASE_FILE, digest_id, chat_id, message_id
+        )
+        if digest_page is None or not 0 <= requested_page < len(digest_page['pages']):
+            telegram('answerCallbackQuery', {
+                'callback_query_id': callback['id'],
+                'text': 'Страницы этого уведомления недоступны.',
+            })
+            return
+        if not storage.set_notification_digest_page(
+            DATABASE_FILE, digest_id, chat_id, message_id, requested_page
+        ):
+            telegram('answerCallbackQuery', {
+                'callback_query_id': callback['id'],
+                'text': 'Не удалось открыть страницу уведомления.',
+            })
+            return
+        telegram('answerCallbackQuery', {'callback_query_id': callback['id']})
+        telegram('editMessageText', {
+            'chat_id': chat_id,
+            'message_id': message_id,
+            'rich_message': {'html': digest_page['pages'][requested_page]},
+            'reply_markup': digest_pagination_keyboard(
+                digest_id, requested_page, len(digest_page['pages'])
+            ) or {'inline_keyboard': []},
+        })
+        return
+
     if data in ("admin:refresh", "admin:backup", "admin:all_on", "admin:all_off"):
         requester_id = str(callback.get("from", {}).get("id", ""))
         if requester_id not in ADMIN_IDS or chat_id != requester_id:
@@ -1879,14 +2008,26 @@ def miniapp_catalog_payload(
     all_subscriptions: set[str] | None = None,
     settings_version: str = '',
     status_layout: str | None = None,
+    notification_mode: str | None = None,
 ) -> dict:
     entries = catalog_excursion_entries()
     if all_subscriptions is None:
-        all_subscriptions, settings_version, status_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
-    elif status_layout is None:
-        _, current_version, status_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
+        (
+            all_subscriptions,
+            settings_version,
+            status_layout,
+            notification_mode,
+        ) = storage.get_user_settings_snapshot(DATABASE_FILE, chat_id)
+    elif status_layout is None or notification_mode is None:
+        _, current_version, current_layout, current_mode = storage.get_user_settings_snapshot(
+            DATABASE_FILE, chat_id
+        )
         if not settings_version:
             settings_version = current_version
+        if status_layout is None:
+            status_layout = current_layout
+        if notification_mode is None:
+            notification_mode = current_mode
     selectable_entries = [entry for entry in entries if not entry["city_suspended"]]
     cities_by_code = {}
     excursions = []
@@ -1933,6 +2074,7 @@ def miniapp_catalog_payload(
         "subscriptions": sorted(subscriptions),
         "settings_version": settings_version,
         "status_layout": status_layout,
+        "availability_notification_mode": notification_mode or "all_changes",
         "default_status_layout": TELEGRAM_STATUS_LAYOUT,
     }
 
@@ -1955,7 +2097,9 @@ def process_miniapp_request(request_data: dict) -> dict:
         if not isinstance(selection, str):
             raise ValueError("Некорректная подписка.")
         selected.add(selection)
-    _, _, current_layout = storage.get_user_settings(DATABASE_FILE, chat_id)
+    _, _, current_layout, current_notification_mode = storage.get_user_settings_snapshot(
+        DATABASE_FILE, chat_id
+    )
     available = {
         subscription_key(entry["key"], mode)
         for entry in catalog_excursion_entries()
@@ -1968,10 +2112,33 @@ def process_miniapp_request(request_data: dict) -> dict:
     status_layout = request_data.get("status_layout", current_layout)
     if not isinstance(status_layout, str) or status_layout not in ("", "table", "vertical"):
         raise ValueError("Некорректный формат сообщений бота.")
-    saved, updated_version, saved_layout = storage.save_user_settings(
-        DATABASE_FILE, chat_id, selected, version, status_layout, available
+    notification_mode = request_data.get(
+        "availability_notification_mode", current_notification_mode
     )
-    return {"ok": True, **miniapp_catalog_payload(chat_id, saved, updated_version, saved_layout)}
+    if not isinstance(notification_mode, str) or notification_mode not in (
+        "all_changes",
+        "increases_only",
+    ):
+        raise ValueError("Некорректный режим уведомлений.")
+    saved, updated_version, saved_layout, saved_notification_mode = storage.save_user_settings_snapshot(
+        DATABASE_FILE,
+        chat_id,
+        selected,
+        version,
+        status_layout,
+        notification_mode,
+        available,
+    )
+    return {
+        "ok": True,
+        **miniapp_catalog_payload(
+            chat_id,
+            saved,
+            updated_version,
+            saved_layout,
+            saved_notification_mode,
+        ),
+    }
 
 
 def web_status_payload(city_code: str | None = None) -> dict:
@@ -2580,6 +2747,10 @@ def _check_site_route(
                     admin_messages=admin_messages,
                     admin_channel_messages=admin_channel_messages,
                     history_associations=availability_history_associations(route) if event_id else None,
+                    digest_window=(
+                        NOTIFICATION_DIGEST_SILENCE_SECONDS,
+                        NOTIFICATION_DIGEST_MAX_SECONDS,
+                    ),
                 )
             except Exception as error:
                 set_storage_health(error, route['status_key'])
@@ -2768,6 +2939,329 @@ def _availability_notification_context(
     return selected, layout or TELEGRAM_STATUS_LAYOUT, admin_all
 
 
+def _session_slots_by_key(slots: list[dict] | None) -> dict[tuple[str, str], int]:
+    result = {}
+    for slot in slots or []:
+        if not isinstance(slot, dict):
+            continue
+        date_text = str(slot.get('date') or '')
+        time_text = str(slot.get('time') or '')
+        seats = slot.get('seats')
+        if not date_text or not time_text or isinstance(seats, bool):
+            continue
+        try:
+            count = int(seats)
+        except (TypeError, ValueError):
+            continue
+        if count > 0:
+            result[(date_text, time_text)] = count
+    return result
+
+
+def availability_seat_changes(previous: dict | None, current: dict) -> list[dict]:
+    """Compare seats by the session's date and time, including first sightings and closures."""
+    previous_slots = _session_slots_by_key(previous.get('slots') if previous else None)
+    current_slots = _session_slots_by_key(current.get('slots'))
+    first_observation = previous is None
+    changes = []
+    for date_text, time_text in sorted(set(previous_slots) | set(current_slots)):
+        old_count = previous_slots.get((date_text, time_text))
+        new_count = current_slots.get((date_text, time_text))
+        if first_observation:
+            kind = 'first_seen'
+        elif old_count is None:
+            kind = 'new'
+        elif new_count is None:
+            kind = 'closed'
+        elif new_count > old_count:
+            kind = 'increased'
+        elif new_count < old_count:
+            kind = 'decreased'
+        else:
+            kind = 'unchanged'
+        changes.append({
+            'date': date_text,
+            'time': time_text,
+            'previous_seats': old_count,
+            'current_seats': new_count,
+            'kind': kind,
+        })
+    return changes
+
+
+def _digest_change_label(change: dict) -> str:
+    previous = change['previous_seats']
+    current = change['current_seats']
+    kind = change['kind']
+    if kind == 'first_seen':
+        observed = change.get('observed_seats')
+        if observed is not None and observed != current:
+            return (
+                f"Сейчас {current} {seat_word(current)}; "
+                f"при первом наблюдении было {observed}"
+            )
+        return f"Впервые обнаружено: {current} {seat_word(current)}"
+    if kind == 'new':
+        return f"Новый сеанс: {current} {seat_word(current)}"
+    if kind == 'closed':
+        return 'Закрыт (сеанс отсутствует в текущем расписании)'
+    if kind == 'increased':
+        return f"{previous} → {current} (+{current - previous})"
+    if kind == 'decreased':
+        return f"{previous} → {current} (−{previous - current})"
+    return f"{previous} → {current} (итог без изменения)"
+
+
+def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> list[str]:
+    units = []
+    for record in records:
+        change = record['change']
+        booking_url = html.escape(record['booking_url'], quote=True)
+        description_url = html.escape(record['description_url'], quote=True)
+        excursion_name = html.escape(record['excursion_name'])
+        city_name = html.escape(record['city_name'])
+        mode_label = 'Группы' if record['mode'] == 'group' else 'Индивидуально'
+        title = (
+            f'<a href="{description_url}">{excursion_name}</a>'
+            if description_url else excursion_name
+        )
+        session_label = html.escape(weekday_date_label(change['date'])) + ' · ' + html.escape(change['time'])
+        seat_text = (
+            f"{change['current_seats']} {seat_word(change['current_seats'])}"
+            if change['current_seats'] is not None else 'нет мест'
+        )
+        booking_link = f'<a href="{booking_url}">{session_label}</a>' if booking_url else session_label
+        current_status = (
+            f"Есть места · {seat_text}"
+            if change['current_seats'] is not None
+            else 'Мест нет'
+        )
+        detail = (
+            f"<b>Сейчас:</b> {current_status} · <b>Изменение:</b> "
+            f"{html.escape(_digest_change_label(change))}"
+        )
+        sequence = record['event_count']
+        sequence_note = (
+            f"За окно зафиксировано {sequence} "
+            f"{('изменение' if sequence == 1 else 'изменения' if 2 <= sequence <= 4 else 'изменений')}; "
+            "ниже показаны начало и итог, это не полный журнал."
+        )
+        if is_channel:
+            units.append(
+                f"<p><b>{city_name} · {title}</b> · {mode_label}<br>"
+                f"{booking_link} · {detail}<br><i>{sequence_note}</i></p>"
+            )
+        elif layout == 'table':
+            units.append(
+                '<table bordered striped compact>'
+                f'<tr><th colspan="4">{city_name} · {title} · {mode_label}</th></tr>'
+                '<tr><th>Сеанс</th><th>Доступно сейчас</th><th>Изменение</th><th>Запись</th></tr>'
+                f'<tr><td>{session_label}</td><td>{seat_text}</td>'
+                f'<td>{html.escape(_digest_change_label(change))}</td>'
+                f'<td>{f"<a href=\"{booking_url}\">Открыть</a>" if booking_url else '—'}</td></tr>'
+                f'<tr><td colspan="4"><i>{sequence_note}</i></td></tr>'
+                '</table>'
+            )
+        else:
+            units.append(
+                f"<h3>{city_name}</h3><p><b>{title}</b> · {mode_label}</p>"
+                f"<p>{booking_link}<br>{detail}</p><p><i>{sequence_note}</i></p>"
+            )
+    return units
+
+
+def _rich_message_block_count(message_html: str) -> int:
+    return len(re.findall(
+        r'<(?:h[1-6]|p|table|tr|th|td|ul|ol|li|blockquote|pre|details|summary)\b',
+        message_html,
+        re.IGNORECASE,
+    ))
+
+
+def _compose_digest_pages(units: list[str], is_channel: bool, layout: str) -> list[str]:
+    if not units:
+        return []
+
+    def compose(part: list[str], index: int, total: int) -> str:
+        label = 'часть' if is_channel else 'страница'
+        heading = f"<h2>Изменения доступности · {label} {index} из {total}</h2>"
+        body = ''.join(part)
+        if not is_channel and layout == 'table':
+            body = f'<p>Изменившиеся сеансы</p>{body}'
+        return heading + body
+
+    pages_units: list[list[str]] = []
+    current: list[str] = []
+    for unit in units:
+        candidate = current + [unit]
+        candidate_html = compose(candidate, 999, 999)
+        if len(candidate_html.encode('utf-8')) > TELEGRAM_RICH_MESSAGE_MAX_BYTES or \
+                _rich_message_block_count(candidate_html) > TELEGRAM_RICH_MESSAGE_MAX_BLOCKS - 20:
+            if not current:
+                raise ValueError('Одна запись превышает безопасный размер сообщения sendRichMessage.')
+            pages_units.append(current)
+            current = [unit]
+            single_html = compose(current, 999, 999)
+            if len(single_html.encode('utf-8')) > TELEGRAM_RICH_MESSAGE_MAX_BYTES or \
+                    _rich_message_block_count(single_html) > TELEGRAM_RICH_MESSAGE_MAX_BLOCKS - 20:
+                raise ValueError('Одна запись превышает безопасный размер сообщения sendRichMessage.')
+        else:
+            current = candidate
+    if current:
+        pages_units.append(current)
+    pages = [compose(part, index, len(pages_units)) for index, part in enumerate(pages_units, 1)]
+    if any(
+        len(page.encode('utf-8')) > TELEGRAM_RICH_MESSAGE_MAX_BYTES
+        or _rich_message_block_count(page) >= TELEGRAM_RICH_MESSAGE_MAX_BLOCKS
+        for page in pages
+    ):
+        raise ValueError('Дайджест превышает проверенный предел метода sendRichMessage.')
+    return pages
+
+
+def _build_availability_digest_pages(notification: dict, recipient: str) -> list[str]:
+    digest_id = notification.get('digest_id') or ''
+    digest = storage.get_notification_digest(DATABASE_FILE, digest_id)
+    if digest is None or digest['chat_id'] != recipient:
+        return []
+    is_channel = digest['is_channel']
+    if is_channel and (
+        not TELEGRAM_ADMIN_CHANNEL_ID or recipient != str(TELEGRAM_ADMIN_CHANNEL_ID)
+    ):
+        return []
+
+    if is_channel:
+        selected = set()
+        layout = 'vertical'
+        notification_mode = TELEGRAM_CHANNEL_AVAILABILITY_MODE
+    else:
+        selected, _, layout, notification_mode = storage.get_user_settings_snapshot(
+            DATABASE_FILE, recipient
+        )
+        layout = layout or TELEGRAM_STATUS_LAYOUT
+
+    grouped_events: dict[str, list[dict]] = {}
+    for event in digest['events']:
+        if event['expires_at'] <= time.time():
+            continue
+        grouped_events.setdefault(event['status_key'], []).append(event)
+    if not grouped_events:
+        return []
+
+    status_keys = set(grouped_events)
+    statuses = storage.get_statuses(DATABASE_FILE, status_keys)
+    route_index = catalog_index(CATALOG)['by_status']
+    records = []
+    for status_key, events in grouped_events.items():
+        route = route_index.get(status_key, {})
+        route_keys = set(route.get('subscription_keys', set()))
+        route_url = route.get('url', '')
+        if not route_keys or not route_url:
+            continue
+        result = statuses.get(status_key, {})
+        latest_event = events[-1]
+        if str(result.get('availability_version', 'legacy')) != str(latest_event['version']):
+            continue
+        stale = _stale_availability_route(statuses, {status_key}, status_key)
+        if stale:
+            continue
+        current_snapshot = result.get('last_availability') or result
+        if not isinstance(current_snapshot, dict) or current_snapshot.get('state') not in ('available', 'none'):
+            continue
+        current_snapshot = {
+            'state': current_snapshot.get('state'),
+            'slots': current_snapshot.get('slots', []),
+        }
+        if current_snapshot != {'state': latest_event['new_state'], 'slots': latest_event['new_slots']}:
+            continue
+
+        previous_snapshot = None
+        first_event = events[0]
+        first_observation = first_event['record_type'] == 'initial'
+        if first_event['previous_state'] is not None:
+            previous_snapshot = {
+                'state': first_event['previous_state'],
+                'slots': first_event['previous_slots'] or [],
+            }
+        comparison_snapshot = previous_snapshot
+        if first_observation:
+            comparison_snapshot = {
+                'state': first_event['new_state'],
+                'slots': first_event['new_slots'],
+            }
+        changes = availability_seat_changes(comparison_snapshot, current_snapshot)
+        if first_observation:
+            observed_slots = _session_slots_by_key(comparison_snapshot['slots'])
+            for change in changes:
+                session_key = (change['date'], change['time'])
+                if session_key in observed_slots:
+                    change['observed_seats'] = observed_slots[session_key]
+                    if notification_mode == 'increases_only' and change['current_seats'] is not None:
+                        change['kind'] = 'first_seen'
+                    elif change['kind'] == 'unchanged':
+                        change['kind'] = 'first_seen'
+        if notification_mode == 'increases_only':
+            changes = [change for change in changes if change['kind'] in ('first_seen', 'new', 'increased')]
+        if not changes:
+            continue
+
+        allowed_selections = set(route_keys) if is_channel else selected & route_keys
+        event_selections = set().union(*(event['selections'] for event in events)) & allowed_selections
+        if not is_channel:
+            event_selections &= selected
+        if not event_selections and not is_channel:
+            continue
+        for change in changes:
+            for event in events:
+                for association in event['associations']:
+                    association_selection = f"{association['excursion_key']}|{status_key.rsplit('|', 1)[1]}"
+                    if association_selection not in event_selections:
+                        continue
+                    records.append({
+                        'city_code': association['city_code'],
+                        'city_name': association['city_name'],
+                        'excursion_name': association['excursion_name'],
+                        'description_url': association['description_url'],
+                        'booking_url': association['booking_url'] or route_url,
+                        'mode': status_key.rsplit('|', 1)[1],
+                        'change': change,
+                        'event_count': len(events),
+                    })
+                    break
+                else:
+                    continue
+                break
+
+    if not records:
+        return []
+    unique_records = {}
+    for record in records:
+        key = (
+            record['city_code'], record['excursion_name'], record['mode'],
+            record['change']['date'], record['change']['time'], record['change']['kind'],
+        )
+        unique_records[key] = record
+    ordered_records = sorted(
+        unique_records.values(),
+        key=lambda item: (
+            item['city_name'].casefold(),
+            item['excursion_name'].casefold(),
+            item['mode'],
+            item['change']['date'],
+            item['change']['time'],
+        ),
+    )
+    units = _digest_item_units(ordered_records, layout, is_channel)
+    if is_channel:
+        city_tags = dict.fromkeys(
+            city_hashtag(record['city_name']) for record in ordered_records if record['city_name']
+        )
+        tags = ' '.join(tag for tag in city_tags if tag)
+        if tags:
+            units.append(f'<p>{html.escape(tags)}</p>')
+    return _compose_digest_pages(units, is_channel, layout)
+
+
 def _stale_availability_route(
     statuses: dict,
     status_keys: set[str],
@@ -2802,6 +3296,40 @@ def _defer_stale_summary_route(notification: dict, stale_route: tuple[str, str])
         _request_priority_site_check(route_url)
 
 
+def _request_stale_digest_routes(notification: dict, recipient: str) -> bool:
+    digest = storage.get_notification_digest(DATABASE_FILE, notification.get('digest_id', ''))
+    if digest is None:
+        return False
+    if digest['is_channel']:
+        if not TELEGRAM_ADMIN_CHANNEL_ID or recipient != str(TELEGRAM_ADMIN_CHANNEL_ID):
+            return False
+        selected = None
+    else:
+        selected, _, _, _ = storage.get_user_settings_snapshot(DATABASE_FILE, recipient)
+    grouped = {}
+    for event in digest['events']:
+        if event['expires_at'] > time.time():
+            grouped.setdefault(event['status_key'], []).append(event)
+    stale_found = False
+    statuses = storage.get_statuses(DATABASE_FILE, set(grouped))
+    for status_key, events in grouped.items():
+        route = catalog_index(CATALOG)['by_status'].get(status_key, {})
+        if not route.get('url'):
+            continue
+        if selected is not None and not any(event['selections'] & selected for event in events):
+            continue
+        latest = events[-1]
+        result = statuses.get(status_key, {})
+        if str(result.get('availability_version', 'legacy')) != str(latest['version']):
+            continue
+        stale = _stale_availability_route(statuses, {status_key}, status_key)
+        if stale:
+            stale_found = True
+            if stale[1]:
+                _request_priority_site_check(stale[1])
+    return stale_found
+
+
 def _notification_ready_to_send(notification: dict, recipient: str, message: dict) -> bool:
     guard = storage.get_notification_delivery_guard(DATABASE_FILE, notification['id'])
     if guard is None or guard['state'] != 'processing':
@@ -2816,6 +3344,59 @@ def _notification_ready_to_send(notification: dict, recipient: str, message: dic
     ):
         _cancel_notification_delivery(notification, 'Канал уведомлений отключён или изменился.')
         return False
+
+    if kind == 'availability_digest':
+        digest = storage.get_notification_digest(DATABASE_FILE, notification.get('digest_id', ''))
+        if digest is None or digest['state'] != 'processing' or digest['chat_id'] != recipient:
+            _cancel_notification_delivery(notification, 'Окно дайджеста больше недоступно.')
+            return False
+        if digest['is_channel'] and (
+            not TELEGRAM_ADMIN_CHANNEL_ID or recipient != str(TELEGRAM_ADMIN_CHANNEL_ID)
+        ):
+            _cancel_notification_delivery(notification, 'Канал уведомлений отключён или изменился.')
+            return False
+        pages = _build_availability_digest_pages(notification, recipient)
+        if not pages:
+            if _request_stale_digest_routes(notification, recipient):
+                _persist_notification_state(
+                    notification['id'], storage.defer_notification_digest_until_refresh,
+                    DATABASE_FILE, notification['id'],
+                    'Дайджест ждёт свежего подтверждения доступности.',
+                )
+                return False
+            _cancel_notification_delivery(notification, 'В дайджесте не осталось актуальных событий.')
+            return False
+        verified_pages = _build_availability_digest_pages(notification, recipient)
+        if pages != verified_pages:
+            _persist_notification_state(
+                notification['id'], storage.defer_notification, DATABASE_FILE,
+                notification['id'], 'Настройки или статусы изменились при формировании дайджеста.', 1,
+            )
+            return False
+        digest = storage.get_notification_digest(DATABASE_FILE, notification['digest_id'])
+        if digest is None:
+            _cancel_notification_delivery(notification, 'Окно дайджеста больше недоступно.')
+            return False
+        if digest['delivered_parts'] and pages != digest['pages']:
+            _cancel_notification_delivery(
+                notification,
+                'Состояние событий изменилось после отправки части дайджеста.',
+            )
+            return False
+        if digest['telegram_message_id'] is None and not digest['delivered_parts']:
+            storage.save_notification_digest_rendered_pages(
+                DATABASE_FILE, notification['digest_id'], pages
+            )
+            digest = storage.get_notification_digest(DATABASE_FILE, notification['digest_id'])
+        message['_digest_pages'] = digest['pages'] or pages
+        message['message'] = message['_digest_pages'][0]
+        guard = storage.get_notification_delivery_guard(DATABASE_FILE, notification['id'])
+        if guard is None or guard['state'] != 'processing':
+            return False
+        if guard['expires_at'] <= time.time():
+            _cancel_notification_delivery(notification, 'Срок актуальности уведомления истёк.')
+            return False
+        return True
 
     if kind in ('availability', 'admin_availability', 'admin_channel_availability'):
         status_key = notification['status_key']
@@ -2989,6 +3570,19 @@ def deliver_one_notification() -> bool:
             return True
         recipient = str(notification['chat_id'])
         message['chat_id'] = recipient
+        if notification['kind'] == 'availability_digest':
+            digest = storage.get_notification_digest(DATABASE_FILE, notification.get('digest_id', ''))
+            if digest is None:
+                _cancel_notification_delivery(notification, 'Окно дайджеста больше недоступно.')
+                return True
+            if not digest['is_channel'] and digest['telegram_message_id'] is not None:
+                _persist_notification_state(
+                    notification['id'], storage.finish_notification,
+                    DATABASE_FILE, notification['id'],
+                )
+                LAST_DELIVERY_EPOCH = time.time()
+                OUTBOX_HEARTBEAT = time.time()
+                return True
         if notification['kind'] in ('user_error', 'admin_error'):
             incident = storage.get_statuses(DATABASE_FILE, {notification['status_key']}).get(
                 notification['status_key'], {}
@@ -3011,7 +3605,44 @@ def deliver_one_notification() -> bool:
             return True
         if notification['attempts'] > 1:
             ROUTE_PERFORMANCE.increment(metric_mode, 'telegram_retries')
-        if message['method'] == 'sendMessage':
+        if notification['kind'] == 'availability_digest':
+            pages = message['_digest_pages']
+            digest = storage.get_notification_digest(DATABASE_FILE, notification['digest_id'])
+            if digest is None:
+                _cancel_notification_delivery(notification, 'Окно дайджеста больше недоступно.')
+                return True
+            if digest['is_channel']:
+                for page_index in range(digest['delivered_parts'], len(pages)):
+                    send_rich_message(recipient, pages[page_index])
+                    storage.mark_notification_digest_part_delivered(
+                        DATABASE_FILE, notification['digest_id'], page_index + 1
+                    )
+            else:
+                page_count = len(pages)
+                reply_markup = digest_pagination_keyboard(
+                    notification['digest_id'], 0, page_count
+                )
+                response = (
+                    send_rich_message(recipient, pages[0], reply_markup)
+                    if reply_markup
+                    else send_rich_message(recipient, pages[0])
+                )
+                result = response.get('result', {}) if isinstance(response, dict) else {}
+                message_id = result.get('message_id') if isinstance(result, dict) else None
+                if isinstance(message_id, bool) or not isinstance(message_id, int):
+                    if len(pages) > 1:
+                        raise TelegramTransportError(
+                            'sendRichMessage', 'ответ не содержит message_id для навигации дайджеста'
+                        )
+                elif not storage.save_notification_digest_pages(
+                    DATABASE_FILE,
+                    notification['digest_id'],
+                    recipient,
+                    message_id,
+                    pages,
+                ):
+                    raise sqlite3.OperationalError('не удалось сохранить состояние страниц дайджеста')
+        elif message['method'] == 'sendMessage':
             send_message(recipient, message['message'])
         else:
             send_rich_message(recipient, message['message'])

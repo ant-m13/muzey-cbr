@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 AVAILABILITY_TTL = 30 * 60
 INCIDENT_TTL = 6 * 60 * 60
 AVAILABILITY_HISTORY_MAX_PAGE_SIZE = 100
@@ -31,8 +31,11 @@ OUTDATED_NOTIFICATION_STATUS_SQL = """NOT EXISTS (
         END
 )"""
 OUTDATED_NOTIFICATION_CANCELLATION_CONDITION_SQL = f"""state IN ('pending', 'processing') AND (
-        expires_at <= ? OR kind = 'admin_availability' OR {OUTDATED_NOTIFICATION_STATUS_SQL}
-        OR (kind NOT IN ('admin_error', 'admin_availability', 'admin_channel_availability') AND NOT EXISTS (
+        (expires_at <= ? AND kind != 'availability_digest') OR kind = 'admin_availability'
+        OR (kind != 'availability_digest' AND {OUTDATED_NOTIFICATION_STATUS_SQL})
+        OR (kind != 'availability_digest'
+            AND kind NOT IN ('admin_error', 'admin_availability', 'admin_channel_availability')
+            AND NOT EXISTS (
             SELECT 1 FROM notification_subscriptions links JOIN subscriptions USING (excursion_key, mode)
             JOIN users USING (chat_id)
             WHERE links.notification_id = notification_outbox.id
@@ -332,6 +335,67 @@ def _migrate(connection: sqlite3.Connection, version: int) -> None:
             "awaiting_refresh",
             "INTEGER NOT NULL DEFAULT 0 CHECK (awaiting_refresh IN (0, 1))",
         )
+    elif version == 9:
+        _add_column(
+            connection,
+            "users",
+            "availability_notification_mode",
+            "TEXT NOT NULL DEFAULT 'all_changes' CHECK (availability_notification_mode IN ('all_changes', 'increases_only'))",
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS notification_digests (
+                digest_id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                is_channel INTEGER NOT NULL CHECK (is_channel IN (0, 1)),
+                first_event_epoch REAL NOT NULL,
+                last_event_epoch REAL NOT NULL,
+                due_at REAL NOT NULL,
+                state TEXT NOT NULL CHECK (state IN ('collecting', 'queued', 'processing', 'sent', 'cancelled', 'failed')),
+                created_at TEXT NOT NULL,
+                finished_at TEXT NOT NULL DEFAULT '',
+                telegram_message_id INTEGER,
+                current_page INTEGER NOT NULL DEFAULT 0,
+                pages_json TEXT NOT NULL DEFAULT '[]',
+                delivered_parts INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS notification_digests_collecting_recipient "
+            "ON notification_digests(chat_id) WHERE state = 'collecting'"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS notification_digests_terminal ON notification_digests(state, finished_at)"
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS notification_digest_events (
+                digest_id TEXT NOT NULL REFERENCES notification_digests(digest_id) ON DELETE CASCADE,
+                event_id TEXT NOT NULL,
+                recipient_id TEXT NOT NULL,
+                status_key TEXT NOT NULL,
+                version TEXT NOT NULL,
+                detected_epoch REAL NOT NULL,
+                expires_at REAL NOT NULL,
+                previous_state TEXT CHECK (previous_state IS NULL OR previous_state IN ('available', 'none')),
+                previous_slots_json TEXT,
+                new_state TEXT NOT NULL CHECK (new_state IN ('available', 'none')),
+                new_slots_json TEXT NOT NULL,
+                selections_json TEXT NOT NULL,
+                PRIMARY KEY (digest_id, event_id)
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS notification_digest_events_order "
+            "ON notification_digest_events(digest_id, detected_epoch, event_id)"
+        )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS notification_digest_events_recipient_event "
+            "ON notification_digest_events(recipient_id, event_id)"
+        )
+        _add_column(connection, "notification_outbox", "digest_id", "TEXT NOT NULL DEFAULT ''")
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS notification_outbox_digest "
+            "ON notification_outbox(digest_id) WHERE digest_id != ''"
+        )
 
 
 def _availability_snapshot(payload: dict | None) -> dict | None:
@@ -554,17 +618,30 @@ def get_subscriptions(database_path: Path, chat_id: str | int) -> set[str]:
     return {f"{row['excursion_key']}|{row['mode']}" for row in rows}
 
 
-def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str], str, str]:
+def get_user_settings_snapshot(database_path: Path, chat_id: str | int) -> tuple[set[str], str, str, str]:
     with _connection(database_path) as connection, _read_transaction(connection):
         row = connection.execute(
-            "SELECT settings_revision, status_layout FROM users WHERE chat_id = ?", (str(chat_id),)
+            "SELECT settings_revision, status_layout, availability_notification_mode "
+            "FROM users WHERE chat_id = ?",
+            (str(chat_id),),
         ).fetchone()
         selections = connection.execute(
             "SELECT excursion_key, mode FROM subscriptions WHERE chat_id = ?", (str(chat_id),)
         ).fetchall()
     version = str(row["settings_revision"]) if row else ""
     layout = str(row["status_layout"]) if row else ""
-    return {f"{item['excursion_key']}|{item['mode']}" for item in selections}, version, layout
+    notification_mode = str(row["availability_notification_mode"]) if row else "all_changes"
+    return (
+        {f"{item['excursion_key']}|{item['mode']}" for item in selections},
+        version,
+        layout,
+        notification_mode,
+    )
+
+
+def get_user_settings(database_path: Path, chat_id: str | int) -> tuple[set[str], str, str]:
+    selections, version, layout, _ = get_user_settings_snapshot(database_path, chat_id)
+    return selections, version, layout
 
 
 def get_user_status_layout(database_path: Path, chat_id: str | int) -> str:
@@ -676,6 +753,7 @@ def delete_user_data(database_path: Path, chat_id: str | int) -> bool:
     chat_key = str(chat_id)
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute("DELETE FROM notification_outbox WHERE chat_id = ?", (chat_key,))
+        connection.execute("DELETE FROM notification_digests WHERE chat_id = ?", (chat_key,))
         connection.execute("DELETE FROM chat_cooldowns WHERE chat_id = ?", (chat_key,))
         connection.execute("DELETE FROM admin_notification_preferences WHERE chat_id = ?", (chat_key,))
         deleted = connection.execute("DELETE FROM users WHERE chat_id = ?", (chat_key,)).rowcount
@@ -803,7 +881,9 @@ def set_subscriptions(
     status_layout: str | None = None,
     return_settings: bool = False,
     available_selections: set[str] | None = None,
-) -> set[str] | tuple[set[str], str] | tuple[set[str], str, str]:
+    notification_mode: str | None = None,
+    return_settings_snapshot: bool = False,
+) -> set[str] | tuple[set[str], str] | tuple[set[str], str, str] | tuple[set[str], str, str, str]:
     chat_key = str(chat_id)
     now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     parsed = set()
@@ -814,6 +894,8 @@ def set_subscriptions(
         parsed.add((excursion_key, mode))
     if status_layout is not None and status_layout not in ("", "table", "vertical"):
         raise ValueError(f"Invalid status layout: {status_layout}")
+    if notification_mode is not None and notification_mode not in ("all_changes", "increases_only"):
+        raise ValueError(f"Invalid availability notification mode: {notification_mode}")
     available = None
     if available_selections is not None:
         available = set()
@@ -829,7 +911,9 @@ def set_subscriptions(
             (chat_key, now, now),
         )
         current = connection.execute(
-            "SELECT settings_revision, status_layout FROM users WHERE chat_id = ?", (chat_key,)
+            "SELECT settings_revision, status_layout, availability_notification_mode "
+            "FROM users WHERE chat_id = ?",
+            (chat_key,),
         ).fetchone()
         current_revision = current["settings_revision"]
         if expected_updated_at is not None and str(current_revision) != expected_updated_at:
@@ -843,22 +927,31 @@ def set_subscriptions(
         if available is not None and not parsed.issubset(available | current_selections):
             raise ValueError("В списке есть экскурсия или тип записи, которых нет в каталоге.")
         layout_changed = status_layout is not None and current["status_layout"] != status_layout
-        if current_selections == parsed and not layout_changed:
+        notification_mode_changed = (
+            notification_mode is not None
+            and current["availability_notification_mode"] != notification_mode
+        )
+        if current_selections == parsed and not layout_changed and not notification_mode_changed:
             saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
+            saved_mode = str(current["availability_notification_mode"])
+            if return_settings_snapshot:
+                return saved, str(current_revision), str(current["status_layout"]), saved_mode
             if return_settings:
                 return saved, str(current_revision), str(current["status_layout"])
             return (saved, str(current_revision)) if return_revision else saved
-        if status_layout is None:
-            connection.execute(
-                "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1 WHERE chat_id = ?",
-                (now, chat_key),
-            )
-        else:
-            connection.execute(
-                "UPDATE users SET updated_at = ?, settings_revision = settings_revision + 1, status_layout = ? "
-                "WHERE chat_id = ?",
-                (now, status_layout, chat_key),
-            )
+        assignments = ["updated_at = ?", "settings_revision = settings_revision + 1"]
+        values: list[str] = [now]
+        if status_layout is not None:
+            assignments.append("status_layout = ?")
+            values.append(status_layout)
+        if notification_mode is not None:
+            assignments.append("availability_notification_mode = ?")
+            values.append(notification_mode)
+        values.append(chat_key)
+        connection.execute(
+            f"UPDATE users SET {', '.join(assignments)} WHERE chat_id = ?",
+            values,
+        )
         if current_selections != parsed:
             connection.execute("DELETE FROM subscriptions WHERE chat_id = ?", (chat_key,))
             connection.executemany(
@@ -871,7 +964,12 @@ def set_subscriptions(
             "SELECT settings_revision FROM users WHERE chat_id = ?", (chat_key,)
         ).fetchone()["settings_revision"])
         saved_layout = status_layout if status_layout is not None else str(current["status_layout"])
+        saved_mode = notification_mode if notification_mode is not None else str(
+            current["availability_notification_mode"]
+        )
     saved = {f"{excursion_key}|{mode}" for excursion_key, mode in parsed}
+    if return_settings_snapshot:
+        return saved, revision, saved_layout, saved_mode
     if return_settings:
         return saved, revision, saved_layout
     return (saved, revision) if return_revision else saved
@@ -890,7 +988,7 @@ def _cancel_orphaned_user_notifications(connection: sqlite3.Connection, chat_key
     connection.execute(
         """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
             awaiting_refresh = 0, finished_at = ?, last_error = 'Подписка на изменившийся маршрут отключена.'
-            WHERE chat_id = ? AND kind IN ('availability', 'user_error')
+            WHERE chat_id = ? AND kind IN ('availability', 'availability_digest', 'user_error')
                 AND state IN ('pending', 'processing')
                 AND NOT EXISTS (
                     SELECT 1 FROM notification_subscriptions AS links
@@ -898,6 +996,15 @@ def _cancel_orphaned_user_notifications(connection: sqlite3.Connection, chat_key
                         AND subscriptions.mode = links.mode AND subscriptions.chat_id = notification_outbox.chat_id
                     WHERE links.notification_id = notification_outbox.id
                 )""",
+        (now, chat_key),
+    )
+    connection.execute(
+        """UPDATE notification_digests SET state = 'cancelled', finished_at = ?
+            WHERE digest_id IN (
+                SELECT digest_id FROM notification_outbox
+                WHERE chat_id = ? AND kind = 'availability_digest' AND state = 'cancelled'
+                    AND digest_id != ''
+            ) AND state IN ('collecting', 'queued', 'processing')""",
         (now, chat_key),
     )
 
@@ -922,6 +1029,7 @@ def process_user_update(
             return False
         if action == "delete":
             connection.execute("DELETE FROM notification_outbox WHERE chat_id = ?", (chat_key,))
+            connection.execute("DELETE FROM notification_digests WHERE chat_id = ?", (chat_key,))
             connection.execute("DELETE FROM chat_cooldowns WHERE chat_id = ?", (chat_key,))
             connection.execute("DELETE FROM admin_notification_preferences WHERE chat_id = ?", (chat_key,))
             connection.execute("DELETE FROM users WHERE chat_id = ?", (chat_key,))
@@ -962,6 +1070,27 @@ def save_user_settings(
         available_selections=available_selections,
     )
     return result
+
+
+def save_user_settings_snapshot(
+    database_path: Path,
+    chat_id: str | int,
+    selections: set[str],
+    expected_revision: str,
+    status_layout: str,
+    notification_mode: str,
+    available_selections: set[str] | None = None,
+) -> tuple[set[str], str, str, str]:
+    return set_subscriptions(
+        database_path,
+        chat_id,
+        selections,
+        expected_revision,
+        status_layout=status_layout,
+        available_selections=available_selections,
+        notification_mode=notification_mode,
+        return_settings_snapshot=True,
+    )
 
 
 def toggle_subscription(database_path: Path, chat_id: str | int, selection: str) -> set[str]:
@@ -1048,6 +1177,145 @@ def save_statuses(database_path: Path, statuses: dict) -> None:
             )
 
 
+def _enqueue_availability_digest(
+    connection: sqlite3.Connection,
+    chat_id: str,
+    is_channel: bool,
+    event_id: str,
+    status_key: str,
+    version: str,
+    detected_epoch: float,
+    previous: dict | None,
+    current: dict,
+    selections: set[str],
+    silence_seconds: int,
+    max_window_seconds: int,
+) -> None:
+    now = time.time()
+    duplicate = connection.execute(
+        "SELECT 1 FROM notification_digest_events WHERE recipient_id = ? AND event_id = ?",
+        (chat_id, event_id),
+    ).fetchone()
+    if duplicate:
+        return
+    digest = connection.execute(
+        """SELECT digest_id, first_event_epoch, due_at FROM notification_digests
+            WHERE chat_id = ? AND state = 'collecting'""",
+        (chat_id,),
+    ).fetchone()
+    if digest and (
+        now >= float(digest['due_at'])
+        or now >= float(digest['first_event_epoch']) + max_window_seconds
+    ):
+        connection.execute(
+            "UPDATE notification_digests SET state = 'queued' WHERE digest_id = ? AND state = 'collecting'",
+            (digest['digest_id'],),
+        )
+        digest = None
+
+    if digest is None:
+        digest = connection.execute(
+            """SELECT notification_digests.digest_id, notification_digests.first_event_epoch,
+                notification_digests.due_at FROM notification_digests
+                JOIN notification_outbox USING (digest_id)
+                WHERE notification_digests.chat_id = ? AND notification_digests.state = 'processing'
+                    AND notification_outbox.kind = 'availability_digest'
+                    AND notification_outbox.state = 'pending'
+                    AND notification_outbox.awaiting_refresh = 1
+                    AND ? < notification_digests.first_event_epoch + ?
+                ORDER BY notification_digests.first_event_epoch DESC LIMIT 1""",
+            (chat_id, now, max_window_seconds),
+        ).fetchone()
+
+    if digest is None:
+        digest_id = uuid.uuid4().hex
+        due_at = now + min(silence_seconds, max_window_seconds)
+        connection.execute(
+            """INSERT INTO notification_digests
+                (digest_id, chat_id, is_channel, first_event_epoch, last_event_epoch, due_at, state, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'collecting', ?)""",
+            (
+                digest_id,
+                chat_id,
+                int(is_channel),
+                now,
+                now,
+                due_at,
+                datetime.now(timezone.utc).isoformat(timespec='microseconds'),
+            ),
+        )
+        payload = {'method': 'sendRichMessage', 'chat_id': chat_id}
+        cursor = connection.execute(
+            """INSERT INTO notification_outbox
+                (event_id, chat_id, payload_json, created_at, kind, expires_at, digest_id, available_at)
+                VALUES (?, ?, ?, ?, 'availability_digest', ?, ?, ?)""",
+            (
+                f'digest:{digest_id}',
+                chat_id,
+                json.dumps(payload, ensure_ascii=False),
+                datetime.now(timezone.utc).isoformat(timespec='microseconds'),
+                now + AVAILABILITY_TTL,
+                digest_id,
+                due_at,
+            ),
+        )
+        notification_id = cursor.lastrowid
+    else:
+        digest_id = str(digest['digest_id'])
+        notification_id = connection.execute(
+            "SELECT id FROM notification_outbox WHERE digest_id = ?",
+            (digest_id,),
+        ).fetchone()['id']
+        due_at = min(
+            now + silence_seconds,
+            float(digest['first_event_epoch']) + max_window_seconds,
+        )
+
+    inserted = connection.execute(
+        """INSERT OR IGNORE INTO notification_digest_events
+            (digest_id, event_id, recipient_id, status_key, version, detected_epoch, expires_at,
+             previous_state, previous_slots_json, new_state, new_slots_json, selections_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            digest_id,
+            event_id,
+            chat_id,
+            status_key,
+            version,
+            detected_epoch,
+            now + AVAILABILITY_TTL,
+            previous.get('state') if previous else None,
+            json.dumps(previous['slots'], ensure_ascii=False) if previous else None,
+            current['state'],
+            json.dumps(current['slots'], ensure_ascii=False),
+            json.dumps(sorted(selections), ensure_ascii=False),
+        ),
+    )
+    if not inserted.rowcount:
+        return
+
+    connection.execute(
+        """UPDATE notification_digests SET last_event_epoch = ?, due_at = ?,
+            state = CASE WHEN state = 'processing' THEN 'queued' ELSE state END
+            WHERE digest_id = ? AND state IN ('collecting', 'processing')""",
+        (now, due_at, digest_id),
+    )
+    connection.execute(
+        """UPDATE notification_outbox SET available_at = ?, expires_at = MAX(expires_at, ?),
+            awaiting_refresh = 0
+            WHERE id = ? AND state = 'pending'""",
+        (due_at, now + AVAILABILITY_TTL, notification_id),
+    )
+    connection.executemany(
+        "INSERT OR IGNORE INTO notification_subscriptions VALUES (?, ?, ?)",
+        [
+            (notification_id, *selection.rsplit('|', 1))
+            for selection in selections
+            if selection.rpartition('|')[1] and selection.rpartition('|')[2] in ('group', 'individual')
+        ],
+    )
+
+
 def save_status_and_enqueue(
     database_path: Path,
     status_key: str,
@@ -1061,6 +1329,7 @@ def save_status_and_enqueue(
     admin_availability_messages: dict[str, dict] | None = None,
     admin_channel_messages: dict[str, dict] | None = None,
     history_associations: list[dict] | None = None,
+    digest_window: tuple[int, int] | None = None,
 ) -> None:
     excursion_key, separator, mode = str(status_key).rpartition("|")
     if not separator or not excursion_key or mode not in ("group", "individual"):
@@ -1101,7 +1370,23 @@ def save_status_and_enqueue(
             _record_availability_history(
                 connection, event_id, status_key, mode, previous, payload, history_associations
             )
+        history_recorded = bool(
+            event_id
+            and connection.execute(
+                "SELECT 1 FROM availability_history WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+        )
         if not event_id and not error_event_id:
+            if payload.get('state') in ('available', 'none'):
+                connection.execute(
+                    """UPDATE notification_outbox SET available_at = ?, awaiting_refresh = 0, last_error = ''
+                        WHERE kind = 'availability_digest' AND state = 'pending'
+                            AND awaiting_refresh = 1 AND expires_at > ? AND digest_id IN (
+                                SELECT digest_id FROM notification_digest_events WHERE status_key = ?
+                            )""",
+                    (time.time(), time.time(), status_key),
+                )
             return
         parsed_keys = []
         for selection in changed_keys:
@@ -1113,8 +1398,14 @@ def save_status_and_enqueue(
                 _enqueue_messages(connection, event_id, admin_availability_messages, status_key,
                                   kind='admin_availability', version=payload['availability_version'])
             if event_id and admin_channel_messages:
-                _enqueue_messages(connection, event_id, admin_channel_messages, status_key,
-                                  kind='admin_channel_availability', version=payload['availability_version'])
+                if digest_window and history_recorded:
+                    _enqueue_digest_messages(
+                        connection, event_id, status_key, payload, previous,
+                        admin_channel_messages, set(changed_keys), digest_window, is_channel=True,
+                    )
+                else:
+                    _enqueue_messages(connection, event_id, admin_channel_messages, status_key,
+                                      kind='admin_channel_availability', version=payload['availability_version'])
             if error_event_id and admin_messages:
                 _enqueue_messages(connection, error_event_id, admin_messages, status_key,
                                   kind='admin_error', version=payload['incident_version'])
@@ -1140,13 +1431,25 @@ def save_status_and_enqueue(
             _enqueue_messages(connection, event_id, admin_availability_messages, status_key,
                               kind='admin_availability', version=payload['availability_version'])
         if event_id and admin_channel_messages:
-            _enqueue_messages(connection, event_id, admin_channel_messages, status_key,
-                              kind='admin_channel_availability', version=payload['availability_version'])
+            if digest_window and history_recorded:
+                _enqueue_digest_messages(
+                    connection, event_id, status_key, payload, previous,
+                    admin_channel_messages, set(changed_keys), digest_window, is_channel=True,
+                )
+            else:
+                _enqueue_messages(connection, event_id, admin_channel_messages, status_key,
+                                  kind='admin_channel_availability', version=payload['availability_version'])
         for chat_id, selections in subscribers.items():
             if event_id:
-                message = message_factory(chat_id, selections)
-                _enqueue_messages(connection, event_id, {chat_id: message}, status_key,
-                                  kind='availability', version=payload['availability_version'], selections=selections)
+                if digest_window and history_recorded:
+                    _enqueue_digest_messages(
+                        connection, event_id, status_key, payload, previous,
+                        {chat_id: {}}, selections, digest_window, is_channel=False,
+                    )
+                else:
+                    message = message_factory(chat_id, selections)
+                    _enqueue_messages(connection, event_id, {chat_id: message}, status_key,
+                                      kind='availability', version=payload['availability_version'], selections=selections)
         if error_event_id:
             if error_message_factory:
                 for chat_id, selections in opted_in_subscribers.items():
@@ -1158,6 +1461,43 @@ def save_status_and_enqueue(
             if admin_messages:
                 _enqueue_messages(connection, error_event_id, admin_messages, status_key,
                                   kind='admin_error', version=payload['incident_version'])
+
+
+def _enqueue_digest_messages(
+    connection: sqlite3.Connection,
+    event_id: str,
+    status_key: str,
+    payload: dict,
+    previous_payload: dict,
+    messages: dict[str, dict],
+    selections: set[str],
+    digest_window: tuple[int, int],
+    *,
+    is_channel: bool,
+) -> None:
+    current = _availability_snapshot(payload)
+    if current is None:
+        return
+    previous = _availability_snapshot(previous_payload)
+    try:
+        detected_epoch = float(payload.get('checked_epoch', time.time()))
+    except (TypeError, ValueError):
+        detected_epoch = time.time()
+    for chat_id in messages:
+        _enqueue_availability_digest(
+            connection,
+            str(chat_id),
+            is_channel,
+            event_id,
+            status_key,
+            str(payload.get('availability_version') or 'legacy'),
+            detected_epoch,
+            previous,
+            current,
+            set(selections),
+            digest_window[0],
+            digest_window[1],
+        )
 
 
 def _enqueue_messages(
@@ -1382,7 +1722,8 @@ def claim_notification(
                 """SELECT notification_outbox.id, notification_outbox.chat_id,
                     notification_outbox.payload_json, notification_outbox.attempts,
                     notification_outbox.kind, notification_outbox.status_key, notification_outbox.version,
-                    notification_outbox.expires_at, notification_outbox.created_at
+                    notification_outbox.expires_at, notification_outbox.created_at,
+                    notification_outbox.digest_id
                 FROM notification_outbox
                 WHERE ((state = 'pending' AND available_at <= ?)
                     OR (state = 'processing' AND lease_until <= ?))
@@ -1393,6 +1734,36 @@ def claim_notification(
             ).fetchone()
             if row is None:
                 return None
+            if row['kind'] == 'availability_digest':
+                digest = connection.execute(
+                    "SELECT state, due_at FROM notification_digests WHERE digest_id = ?",
+                    (row['digest_id'],),
+                ).fetchone()
+                if digest is None or digest['state'] in ('sent', 'cancelled', 'failed'):
+                    connection.execute(
+                        """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                            finished_at = ?, last_error = 'Окно дайджеста больше недоступно.' WHERE id = ?""",
+                        (datetime.fromtimestamp(now, timezone.utc).isoformat(), row['id']),
+                    )
+                    continue
+                if float(row['expires_at']) <= now:
+                    connection.execute(
+                        """UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
+                            finished_at = ?, last_error = 'Срок актуальности дайджеста истёк.' WHERE id = ?""",
+                        (datetime.fromtimestamp(now, timezone.utc).isoformat(), row['id']),
+                    )
+                    connection.execute(
+                        """UPDATE notification_digests SET state = 'cancelled', finished_at = ?
+                            WHERE digest_id = ? AND state IN ('collecting', 'queued', 'processing')""",
+                        (datetime.fromtimestamp(now, timezone.utc).isoformat(), row['digest_id']),
+                    )
+                    continue
+                if digest['state'] != 'processing' and float(digest['due_at']) > now:
+                    connection.execute(
+                        "UPDATE notification_outbox SET available_at = ? WHERE id = ? AND state = 'pending'",
+                        (float(digest['due_at']), row['id']),
+                    )
+                    continue
             if row['id'] not in validated_ids:
                 connection.execute(
                     OUTDATED_NOTIFICATION_CANCELLATION_BY_ID_SQL,
@@ -1423,6 +1794,12 @@ def claim_notification(
                     lease_until = ? WHERE id = ?""",
                 (now + lease_seconds, row["id"]),
             )
+            if row['kind'] == 'availability_digest':
+                connection.execute(
+                    """UPDATE notification_digests SET state = 'processing'
+                        WHERE digest_id = ? AND state IN ('collecting', 'queued', 'processing')""",
+                    (row['digest_id'],),
+                )
             return {
                 "id": row["id"],
                 "chat_id": row["chat_id"],
@@ -1433,6 +1810,7 @@ def claim_notification(
                 "version": row["version"],
                 "expires_at": float(row["expires_at"]),
                 "created_at": row["created_at"],
+                "digest_id": row['digest_id'],
             }
         return None
 
@@ -1525,6 +1903,146 @@ def get_notification_delivery_guard(database_path: Path, notification_id: int) -
     return {"state": row["state"], "expires_at": float(row["expires_at"])} if row else None
 
 
+def get_notification_digest(database_path: Path, digest_id: str) -> dict | None:
+    with _connection(database_path) as connection, _read_transaction(connection):
+        digest = connection.execute(
+            """SELECT digest_id, chat_id, is_channel, first_event_epoch, last_event_epoch,
+                due_at, state, telegram_message_id, current_page, pages_json, delivered_parts
+                FROM notification_digests WHERE digest_id = ?""",
+            (digest_id,),
+        ).fetchone()
+        if digest is None:
+            return None
+        events = connection.execute(
+            """SELECT digest_events.event_id, digest_events.status_key, digest_events.version,
+                digest_events.detected_epoch, digest_events.expires_at, digest_events.previous_state,
+                digest_events.previous_slots_json, digest_events.new_state, digest_events.new_slots_json,
+                digest_events.selections_json, history.record_type
+                FROM notification_digest_events AS digest_events
+                LEFT JOIN availability_history AS history USING (event_id)
+                WHERE digest_events.digest_id = ?
+                ORDER BY digest_events.rowid""",
+            (digest_id,),
+        ).fetchall()
+        event_ids = [row['event_id'] for row in events]
+        associations_by_event: dict[str, list[dict]] = {event_id: [] for event_id in event_ids}
+        if event_ids:
+            placeholders = ', '.join('?' for _ in event_ids)
+            association_rows = connection.execute(
+                f"""SELECT event_id, city_code, city_name, city_tag, excursion_key, excursion_name,
+                    description_url, booking_url FROM availability_history_associations
+                    WHERE event_id IN ({placeholders}) ORDER BY city_name, excursion_name""",
+                event_ids,
+            ).fetchall()
+            for row in association_rows:
+                associations_by_event[row['event_id']].append(dict(row))
+    result = dict(digest)
+    result['is_channel'] = bool(result['is_channel'])
+    result['pages'] = json.loads(result.pop('pages_json') or '[]')
+    result['events'] = []
+    for row in events:
+        event = dict(row)
+        previous_slots_json = event.pop('previous_slots_json')
+        event['previous_slots'] = json.loads(previous_slots_json) if previous_slots_json is not None else None
+        event['new_slots'] = json.loads(event.pop('new_slots_json'))
+        event['selections'] = set(json.loads(event.pop('selections_json')))
+        event['associations'] = associations_by_event.get(event['event_id'], [])
+        result['events'].append(event)
+    return result
+
+
+def save_notification_digest_pages(
+    database_path: Path,
+    digest_id: str,
+    chat_id: str,
+    message_id: int,
+    pages: list[str],
+) -> bool:
+    if not pages or isinstance(message_id, bool) or not isinstance(message_id, int):
+        return False
+    with _connection(database_path) as connection, _transaction(connection):
+        cursor = connection.execute(
+            """UPDATE notification_digests SET telegram_message_id = ?, pages_json = ?, current_page = 0
+                WHERE digest_id = ? AND chat_id = ? AND is_channel = 0 AND state = 'processing'""",
+            (message_id, json.dumps(pages, ensure_ascii=False), digest_id, str(chat_id)),
+        )
+    return cursor.rowcount == 1
+
+
+def save_notification_digest_rendered_pages(
+    database_path: Path,
+    digest_id: str,
+    pages: list[str],
+) -> bool:
+    if not pages:
+        return False
+    with _connection(database_path) as connection, _transaction(connection):
+        cursor = connection.execute(
+            """UPDATE notification_digests SET pages_json = ?
+                WHERE digest_id = ? AND state = 'processing'
+                    AND telegram_message_id IS NULL AND delivered_parts = 0""",
+            (json.dumps(pages, ensure_ascii=False), digest_id),
+        )
+    return cursor.rowcount == 1
+
+
+def get_notification_digest_page(
+    database_path: Path,
+    digest_id: str,
+    chat_id: str,
+    message_id: int,
+) -> dict | None:
+    with _connection(database_path) as connection:
+        row = connection.execute(
+            """SELECT pages_json, current_page FROM notification_digests
+                WHERE digest_id = ? AND chat_id = ? AND is_channel = 0 AND state = 'sent'
+                    AND telegram_message_id = ?""",
+            (digest_id, str(chat_id), message_id),
+        ).fetchone()
+    if row is None:
+        return None
+    return {'pages': json.loads(row['pages_json']), 'current_page': int(row['current_page'])}
+
+
+def set_notification_digest_page(
+    database_path: Path,
+    digest_id: str,
+    chat_id: str,
+    message_id: int,
+    page_index: int,
+) -> bool:
+    with _connection(database_path) as connection, _transaction(connection):
+        row = connection.execute(
+            """SELECT pages_json FROM notification_digests
+                WHERE digest_id = ? AND chat_id = ? AND is_channel = 0 AND state = 'sent'
+                    AND telegram_message_id = ?""",
+            (digest_id, str(chat_id), message_id),
+        ).fetchone()
+        if row is None:
+            return False
+        pages = json.loads(row['pages_json'])
+        if not isinstance(pages, list) or not 0 <= page_index < len(pages):
+            return False
+        connection.execute(
+            "UPDATE notification_digests SET current_page = ? WHERE digest_id = ?",
+            (page_index, digest_id),
+        )
+    return True
+
+
+def mark_notification_digest_part_delivered(
+    database_path: Path,
+    digest_id: str,
+    delivered_parts: int,
+) -> None:
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """UPDATE notification_digests SET delivered_parts = MAX(delivered_parts, ?)
+                WHERE digest_id = ? AND is_channel = 1 AND state = 'processing'""",
+            (delivered_parts, digest_id),
+        )
+
+
 def notification_refresh_status_keys(database_path: Path, now: float | None = None) -> set[str]:
     now = time.time() if now is None else now
     with _connection(database_path) as connection:
@@ -1534,7 +2052,16 @@ def notification_refresh_status_keys(database_path: Path, now: float | None = No
                     AND status_key != ''""",
             (now,),
         ).fetchall()
-    return {row['status_key'] for row in rows}
+        digest_rows = connection.execute(
+            """SELECT DISTINCT digest_events.status_key FROM notification_outbox
+                JOIN notification_digest_events AS digest_events USING (digest_id)
+                WHERE notification_outbox.kind = 'availability_digest'
+                    AND notification_outbox.state = 'pending'
+                    AND notification_outbox.awaiting_refresh = 1
+                    AND notification_outbox.expires_at > ?""",
+            (now,),
+        ).fetchall()
+    return {row['status_key'] for row in rows} | {row['status_key'] for row in digest_rows}
 
 
 def defer_notification(database_path: Path, notification_id: int, reason: str, delay: float) -> None:
@@ -1544,11 +2071,31 @@ def defer_notification(database_path: Path, notification_id: int, reason: str, d
                            (time.time() + delay, reason[:1000], notification_id))
 
 
+def defer_notification_digest_until_refresh(
+    database_path: Path,
+    notification_id: int,
+    reason: str,
+) -> None:
+    with _connection(database_path) as connection, _transaction(connection):
+        connection.execute(
+            """UPDATE notification_outbox SET state = 'pending', available_at = expires_at,
+                lease_until = 0, awaiting_refresh = 1, last_error = ?
+                WHERE id = ? AND kind = 'availability_digest' AND state = 'processing'""",
+            (reason[:1000], notification_id),
+        )
+
+
 def cancel_notification(database_path: Path, notification_id: int, reason: str) -> None:
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute("""UPDATE notification_outbox SET state = 'cancelled', lease_until = 0,
             finished_at = ?, last_error = ? WHERE id = ? AND state = 'processing'""",
                            (datetime.now(timezone.utc).isoformat(), reason[:1000], notification_id))
+        connection.execute(
+            """UPDATE notification_digests SET state = 'cancelled', finished_at = ?
+                WHERE digest_id = (SELECT digest_id FROM notification_outbox WHERE id = ?)
+                    AND state = 'processing'""",
+            (datetime.now(timezone.utc).isoformat(), notification_id),
+        )
 
 
 def finish_notification(database_path: Path, notification_id: int) -> None:
@@ -1558,6 +2105,12 @@ def finish_notification(database_path: Path, notification_id: int) -> None:
             """UPDATE notification_outbox SET state = 'sent', sent_at = ?, lease_until = 0,
                 last_error = '', finished_at = ? WHERE id = ? AND state = 'processing'""",
             (sent_at, sent_at, notification_id),
+        )
+        connection.execute(
+            """UPDATE notification_digests SET state = 'sent', finished_at = ?
+                WHERE digest_id = (SELECT digest_id FROM notification_outbox WHERE id = ?)
+                    AND state = 'processing'""",
+            (sent_at, notification_id),
         )
 
 
@@ -1593,6 +2146,12 @@ def fail_notification(database_path: Path, notification_id: int, reason: str) ->
         connection.execute("""UPDATE notification_outbox SET state = 'failed', lease_until = 0,
             finished_at = ?, last_error = ? WHERE id = ? AND state = 'processing'""",
                            (datetime.now(timezone.utc).isoformat(), reason[:1000], notification_id))
+        connection.execute(
+            """UPDATE notification_digests SET state = 'failed', finished_at = ?
+                WHERE digest_id = (SELECT digest_id FROM notification_outbox WHERE id = ?)
+                    AND state = 'processing'""",
+            (datetime.now(timezone.utc).isoformat(), notification_id),
+        )
 
 
 def get_notification_state(database_path: Path, notification_id: int) -> str | None:
@@ -1638,6 +2197,11 @@ def cleanup_database(
         updates = connection.execute("DELETE FROM processed_updates WHERE processed_at < ?",
                                      (processed_updates_cutoff,)).rowcount
         connection.execute("DELETE FROM chat_cooldowns WHERE until_epoch <= ?", (now,))
+        connection.execute(
+            """DELETE FROM notification_digests
+                WHERE state IN ('sent', 'cancelled', 'failed') AND finished_at < ?""",
+            (outbox_cutoff,),
+        )
         connection.execute("DELETE FROM availability_history WHERE detected_at < ?", (history_cutoff,))
     return {'outbox': outbox, 'processed_updates': updates}
 
@@ -1683,10 +2247,20 @@ def _validate_restore_source(path: Path) -> None:
         initialize_database(probe, probe.with_suffix('.absent-json'), [])
         with _connection(probe) as connection:
             connection.execute(
-                'SELECT settings_revision, monitoring_error_notifications, status_layout FROM users LIMIT 0'
+                'SELECT settings_revision, monitoring_error_notifications, status_layout, '
+                'availability_notification_mode FROM users LIMIT 0'
             )
             connection.execute(
-                'SELECT kind, version, expires_at, finished_at, awaiting_refresh FROM notification_outbox LIMIT 0'
+                'SELECT kind, version, expires_at, finished_at, awaiting_refresh, digest_id '
+                'FROM notification_outbox LIMIT 0'
+            )
+            connection.execute(
+                "SELECT digest_id, chat_id, is_channel, first_event_epoch, due_at, state, pages_json "
+                "FROM notification_digests LIMIT 0"
+            )
+            connection.execute(
+                "SELECT digest_id, event_id, recipient_id, status_key, version, selections_json "
+                "FROM notification_digest_events LIMIT 0"
             )
             connection.execute('SELECT notification_id, excursion_key, mode FROM notification_subscriptions LIMIT 0')
             connection.execute('SELECT update_id, processed_at FROM processed_updates LIMIT 0')
@@ -1795,12 +2369,15 @@ def _validate_restore_source(path: Path) -> None:
                     )
                 if row['kind'] not in (
                     'legacy', 'availability', 'admin_availability', 'admin_channel_availability',
-                    'user_error', 'admin_error'
+                    'user_error', 'admin_error', 'availability_digest'
                 ):
                     raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].kind.")
                 if row['kind'] in ('user_error', 'admin_error') and payload['method'] != 'sendMessage':
                     raise ValueError(f"Некорректная запись notification_outbox[{row['id']}].method для {row['kind']}.")
-                if row['kind'] in ('availability', 'admin_availability', 'admin_channel_availability'):
+                if row['kind'] in (
+                    'availability', 'admin_availability', 'admin_channel_availability',
+                    'availability_digest',
+                ):
                     if ('message' not in payload and payload['method'] != 'sendRichMessage') or (
                         'message' in payload and not isinstance(payload['message'], str)
                     ):
