@@ -1576,7 +1576,7 @@ def retry_notification(
     with _connection(database_path) as connection, _transaction(connection):
         connection.execute(
             """UPDATE notification_outbox SET state = 'pending', available_at = ?, lease_until = 0,
-                last_error = ? WHERE id = ?""",
+                last_error = ? WHERE id = ? AND state = 'processing'""",
             (available_at, error[:1000], notification_id),
         )
         if retry_after:

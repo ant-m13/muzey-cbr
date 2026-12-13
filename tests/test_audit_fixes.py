@@ -350,16 +350,26 @@ class SchedulerAuditTests(DatabaseCase):
     def run_workers(self, count):
         original_get = bot.SITE_ROUTE_QUEUE.get
         completed = []
+        check_errors = []
         def get():
             if len(completed) >= count:
                 raise RuntimeError('fixture done')
             return original_get(block=False)
-        def check(route, minimum, state, expected):
-            completed.append((route['url'], minimum, expected))
+        def check(*args):
+            try:
+                route, minimum, state, expected, metric_mode = args
+                if metric_mode not in ('fast', 'ordinary'):
+                    raise AssertionError(f'Unexpected metric mode: {metric_mode}')
+            except Exception as error:
+                check_errors.append(error)
+                raise
+            completed.append((route['url'], minimum, expected, metric_mode))
             return 'none'
         with patch.object(bot.SITE_ROUTE_QUEUE, 'get', side_effect=get), patch.object(bot, '_check_site_route', side_effect=check):
             with self.assertRaisesRegex(RuntimeError, 'fixture done'):
                 bot._site_queue_worker()
+        self.assertFalse(check_errors, f'_check_site_route fixture failed: {check_errors!r}')
+        self.assertEqual(len(completed), count, 'worker stopped before checking every queued route')
         return completed
 
     def routes(self, count):
@@ -384,8 +394,9 @@ class SchedulerAuditTests(DatabaseCase):
                 bot.schedule_due_routes(routes, self.state, True, routes[-1]['subscription_keys'])
                 completed = self.run_workers(368)
                 self.assertEqual(completed[0], (
-                    routes[-1]['url'], bot.SITE_FAST_REFRESH_SECONDS, bot.SITE_FAST_REFRESH_SECONDS
+                    routes[-1]['url'], bot.SITE_FAST_REFRESH_SECONDS, bot.SITE_FAST_REFRESH_SECONDS, 'fast'
                 ))
+                self.assertTrue(all(item[3] == 'ordinary' for item in completed[1:]))
                 self.assertEqual(len({item[0] for item in completed}), 368)
                 self.assertEqual([item[0] for item in completed[1:]], [route['url'] for route in routes[:-1]])
 
@@ -411,6 +422,7 @@ class SchedulerAuditTests(DatabaseCase):
             bot.schedule_due_routes(routes, self.state, True, routes[0]['subscription_keys'])
             completed = self.run_workers(368)
         self.assertEqual(completed[0][0], routes[0]['url'])
+        self.assertEqual(completed[0][3], 'fast')
         self.assertEqual(len({item[0] for item in completed}), 368)
 
     def test_ordinary_routes_advance_with_continuously_due_fast_tasks(self):
@@ -432,7 +444,7 @@ class SchedulerAuditTests(DatabaseCase):
             ordinary_interval = bot.configured_site_interval()
             bot.schedule_due_routes([self.route], self.state, True, {A})
             bot.schedule_due_routes([self.route], self.state, True, set())
-            self.assertEqual(self.run_workers(1), [(URL, ordinary_interval, ordinary_interval)])
+            self.assertEqual(self.run_workers(1), [(URL, ordinary_interval, ordinary_interval, 'fast')])
         for code in (429, 503):
             with self.subTest(code=code), patch.object(bot.time, 'monotonic', return_value=2000), \
                     patch.object(bot, 'fetch_page', return_value=(('', 'group'), {'state': 'error', 'http_status': code, 'retry_after': 60})) as fetch:
@@ -500,12 +512,202 @@ class NotificationAuditTests(DatabaseCase):
                 storage.set_subscriptions(self.db, 1, {A})
             return message
 
-        with patch.object(bot, 'status_table', side_effect=render_then_unsubscribe), \
+        with patch.object(bot, 'status_table', side_effect=render_then_unsubscribe) as renderer, \
                 patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
         self.assertEqual(send.call_count, 1)
         self.assertIn('Первая', send.call_args.args[1])
         self.assertNotIn('Вторая', send.call_args.args[1])
+        self.assertEqual(renderer.call_count, 2)
+
+    def test_closed_route_in_personal_summary_is_rebuilt_before_send(self):
+        self.set_distinct_urls()
+        b_route = bot.catalog_booking_routes()[1]
+        b_slot = {'date': '01.01.2099', 'time': '15:00', 'seats': 9}
+        storage.save_statuses(self.db, {
+            b_route['status_key']: {'state': 'available', 'slots': [b_slot], 'checked_epoch': time.time()}
+        })
+        self.scan({'state': 'available', 'slots': [SLOT]})
+        original_render = bot.status_table
+        changed = False
+
+        def render_then_close_route(*args, **kwargs):
+            nonlocal changed
+            message = original_render(*args, **kwargs)
+            if not changed:
+                changed = True
+                storage.save_statuses(self.db, {
+                    b_route['status_key']: {'state': 'none', 'slots': [], 'checked_epoch': time.time()}
+                })
+            return message
+
+        with patch.object(bot, 'status_table', side_effect=render_then_close_route) as renderer, \
+                patch.object(bot, 'send_rich_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+        send.assert_called_once()
+        self.assertIn('Мест нет', send.call_args.args[1])
+        self.assertNotIn('15:00', send.call_args.args[1])
+        self.assertEqual(renderer.call_count, 2)
+
+    def test_stale_route_in_personal_summary_defers_without_extending_expiry(self):
+        self.set_distinct_urls()
+        b_route = bot.catalog_booking_routes()[1]
+        storage.save_statuses(self.db, {
+            b_route['status_key']: {
+                'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time() - 86400,
+            }
+        })
+        self.scan({'state': 'available', 'slots': [SLOT]})
+        expires_at = self.rows()[0]['expires_at']
+
+        with patch.object(bot, 'send_rich_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+
+        send.assert_not_called()
+        row = self.rows()[0]
+        self.assertEqual(row['state'], 'pending')
+        self.assertEqual(row['awaiting_refresh'], 0)
+        self.assertEqual(row['expires_at'], expires_at)
+        self.assertIn(b_route['url'], bot.SITE_PRIORITY_REQUESTS)
+
+    def test_layout_change_during_render_rebuilds_latest_format(self):
+        storage.set_subscriptions(self.db, 1, {A, B}, status_layout='table')
+        self.scan({'state': 'available', 'slots': [SLOT]})
+        original_render = bot.status_table
+        layouts = []
+        changed = False
+
+        def render_then_change_layout(statuses, subscriptions, changed_subscriptions, layout):
+            nonlocal changed
+            layouts.append(layout)
+            message = original_render(statuses, subscriptions, changed_subscriptions, layout)
+            if not changed:
+                changed = True
+                storage.set_subscriptions(self.db, 1, {A, B}, status_layout='vertical')
+            return message
+
+        with patch.object(bot, 'status_table', side_effect=render_then_change_layout), \
+                patch.object(bot, 'send_rich_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+
+        send.assert_called_once()
+        self.assertEqual(layouts, ['table', 'vertical'])
+
+    def test_repeated_summary_changes_defer_with_original_expiry(self):
+        self.set_distinct_urls()
+        b_route = bot.catalog_booking_routes()[1]
+        b_slot = {'date': '01.01.2099', 'time': '15:00', 'seats': 9}
+        storage.save_statuses(self.db, {
+            b_route['status_key']: {'state': 'available', 'slots': [b_slot], 'checked_epoch': time.time()}
+        })
+        self.scan({'state': 'available', 'slots': [SLOT]})
+        expires_at = self.rows()[0]['expires_at']
+        original_render = bot.status_table
+        render_count = 0
+
+        def render_then_change_route(*args, **kwargs):
+            nonlocal render_count
+            message = original_render(*args, **kwargs)
+            render_count += 1
+            changed_slot = {**b_slot, 'time': '16:00' if render_count == 1 else '15:00'}
+            storage.save_statuses(self.db, {
+                b_route['status_key']: {
+                    'state': 'available', 'slots': [changed_slot], 'checked_epoch': time.time(),
+                }
+            })
+            return message
+
+        with patch.object(bot, 'status_table', side_effect=render_then_change_route) as renderer, \
+                patch.object(bot, 'send_rich_message') as send:
+            self.assertTrue(bot.deliver_one_notification())
+
+        send.assert_not_called()
+        self.assertEqual(renderer.call_count, 2)
+        self.assertEqual(self.rows()[0]['state'], 'pending')
+        self.assertEqual(self.rows()[0]['expires_at'], expires_at)
+
+    def test_late_429_after_stop_keeps_cancelled_event_and_pauses_new_delivery(self):
+        self.enqueue()
+        update = {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/stop'}}
+
+        def stop_then_429(chat_id, message):
+            with patch.object(bot, 'show_subscription_panel'):
+                bot.handle_update({}, update, 9001)
+            raise bot.TelegramAPIError('sendMessage', 429, 'pause', {'retry_after': 500})
+
+        with patch.object(bot, 'send_message', side_effect=stop_then_429):
+            self.assertTrue(bot.deliver_one_notification())
+
+        cancelled = self.rows()[0]
+        self.assertEqual(cancelled['state'], 'cancelled')
+        self.assertTrue(cancelled['finished_at'])
+        self.assertFalse(cancelled['sent_at'])
+        with storage._connection(self.db) as connection:
+            cooldown_until = connection.execute(
+                'SELECT until_epoch FROM chat_cooldowns WHERE chat_id = ?', ('1',)
+            ).fetchone()['until_epoch']
+
+        storage.set_subscriptions(self.db, 1, {A})
+        self.enqueue(event='after-stop', slots=[{**SLOT, 'seats': 4}])
+        storage.initialize_database(self.db, self.root / 'state.json', [])
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+        self.assertIsNone(storage.claim_notification(self.db, cooldown_until - 0.01))
+        claimed = storage.claim_notification(self.db, cooldown_until + 0.01)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(self.rows()[1]['event_id'], 'after-stop')
+
+    def test_late_timeout_cannot_reopen_cancelled_notification(self):
+        self.enqueue()
+        update = {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/stop'}}
+
+        def stop_then_timeout(chat_id, message):
+            with patch.object(bot, 'show_subscription_panel'):
+                bot.handle_update({}, update, 9003)
+            raise urllib.error.URLError('timeout')
+
+        with patch.object(bot, 'send_message', side_effect=stop_then_timeout):
+            self.assertTrue(bot.deliver_one_notification())
+
+        row = self.rows()[0]
+        self.assertEqual(row['state'], 'cancelled')
+        self.assertTrue(row['finished_at'])
+
+    def test_late_5xx_after_monitoring_error_opt_out_stays_cancelled(self):
+        storage.set_monitoring_error_notifications(self.db, 1, True)
+        self.enqueue(state='error', event=None, error_event='incident')
+
+        def opt_out_then_503(chat_id, message):
+            storage.set_monitoring_error_notifications(self.db, 1, False)
+            raise bot.TelegramAPIError('sendMessage', 503, 'temporary failure')
+
+        with patch.object(bot, 'send_message', side_effect=opt_out_then_503):
+            self.assertTrue(bot.deliver_one_notification())
+
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+        self.assertTrue(self.rows()[0]['finished_at'])
+
+    def test_late_429_after_delete_me_does_not_recreate_user_or_cooldown(self):
+        self.enqueue()
+        calls = 0
+
+        def delete_then_429(chat_id, message):
+            nonlocal calls
+            if calls == 0:
+                calls += 1
+                update = {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/delete_me'}}
+                bot.handle_update({}, update, 9002)
+                raise bot.TelegramAPIError('sendMessage', 429, 'pause', {'retry_after': 500})
+
+        with patch.object(bot, 'send_message', side_effect=delete_then_429):
+            self.assertTrue(bot.deliver_one_notification())
+
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(storage.get_subscriptions(self.db, 1), set())
+        with storage._connection(self.db) as connection:
+            self.assertIsNone(connection.execute('SELECT 1 FROM users WHERE chat_id = ?', ('1',)).fetchone())
+            self.assertIsNone(
+                connection.execute('SELECT 1 FROM chat_cooldowns WHERE chat_id = ?', ('1',)).fetchone()
+            )
 
     def test_retry_after_unsubscribe_cancels_old_event_before_resubscribe(self):
         payload = {'state': 'available', 'slots': [SLOT], 'checked_epoch': time.time()}
@@ -514,7 +716,7 @@ class NotificationAuditTests(DatabaseCase):
             return {'method': 'sendRichMessage', 'chat_id': chat}
 
         storage.save_status_and_enqueue(self.db, KEY, payload, 'retry-event', {A}, message)
-        notification_id = self.rows()[0]['id']
+        notification_id = storage.claim_notification(self.db, time.time())['id']
         storage.retry_notification(self.db, notification_id, 1, '429', 500)
         storage.set_subscriptions(self.db, 1, {B})
         self.assertEqual(self.rows()[0]['state'], 'cancelled')

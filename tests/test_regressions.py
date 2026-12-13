@@ -1662,6 +1662,34 @@ class HTTPTests(DatabaseCase):
         self.assertEqual(saved['status_layout'], 'table')
         self.assertEqual(storage.get_subscriptions(self.db, 1), set())
 
+    def test_late_5xx_after_miniapp_unsubscribe_keeps_notification_cancelled(self):
+        self.scan({'state': 'available', 'slots': [SLOT]})
+        with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'):
+            initial = bot.process_miniapp_request({'action': 'load', 'init_data': 'test'})
+
+        def unsubscribe_then_503(chat_id, message):
+            payload = {
+                'action': 'save', 'init_data': 'test', 'subscriptions': [], 'status_layout': 'table',
+                'settings_version': initial['settings_version'],
+            }
+            request = urllib.request.Request(
+                self.base + '/api/miniapp/settings',
+                data=json.dumps(payload).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+            )
+            with patch.object(bot, 'authenticate_miniapp_init_data', return_value='1'):
+                with urllib.request.urlopen(request) as response:
+                    saved = json.load(response)
+            self.assertTrue(saved['ok'])
+            raise bot.TelegramAPIError('sendRichMessage', 503, 'temporary failure')
+
+        with patch.object(bot, 'send_rich_message', side_effect=unsubscribe_then_503):
+            self.assertTrue(bot.deliver_one_notification())
+
+        self.assertEqual(self.rows()[0]['state'], 'cancelled')
+        self.assertTrue(self.rows()[0]['finished_at'])
+        self.assertEqual(storage.get_subscriptions(self.db, 1), set())
+
     def test_bounded_processing_and_read_timeout(self):
         for _ in range(32):
             self.server.slots.acquire()
