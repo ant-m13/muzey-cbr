@@ -1419,6 +1419,7 @@ def route_status_view(
             result.get("checked_at", "") if success_epoch is not None else ""
         ),
         "last_success_epoch": success_epoch,
+        "fresh_until_epoch": success_epoch + stale_after_seconds if success_epoch is not None else None,
         "last_availability": last_availability,
         "error": result.get("error", result.get("detail", "")),
         "stale": is_stale,

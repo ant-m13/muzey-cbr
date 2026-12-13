@@ -323,7 +323,7 @@
       const cell = document.createElement("td");
       const status = document.createElement("div");
       status.className = "status";
-      if (result.stale) {
+      if (statusIsStale(result)) {
         status.append(makeBadge("Данные устарели", "error"));
         status.title = result.error || (result.last_success_at
           ? `Последняя успешная проверка: ${result.last_success_at}`
@@ -373,13 +373,17 @@
           ? `Мониторинг приостановлен · ${data.coverage.checked_routes}/${data.coverage.total_routes} маршрутов`
           : `Каталог обновлён: ${data.catalog_updated_at || "дата неизвестна"}`;
       monitoringNote.hidden = false;
+      const hasStaleStatus = hasStaleStatuses(data);
+      const lastSuccess = data.coverage.last_successful_at;
       monitoringNote.textContent = data.suspended
         ? "В этом филиале экскурсии временно не проводятся."
-        : availableView && data.coverage.problem_routes > 0
-          ? `Часть проверки не завершена: проблемных страниц записи — ${data.coverage.problem_routes}. Показанные места подтверждены последними успешными проверками.`
-        : !availableView && !data.monitored
-          ? "Для экскурсий этого города пока не опубликованы страницы записи."
-          : "Во второй вторник месяца страницы записи обновляются чаще. Наличие мест может измениться до перехода к бронированию.";
+        : hasStaleStatus
+          ? `Срок подтверждения доступности истёк. Места скрыты до обновления. Последняя успешная проверка: ${lastSuccess}.`
+          : availableView && data.coverage.problem_routes > 0
+            ? `Часть проверки не завершена: проблемных страниц записи — ${data.coverage.problem_routes}. Показанные места подтверждены последними успешными проверками.`
+            : !availableView && !data.monitored
+              ? "Для экскурсий этого города пока не опубликованы страницы записи."
+              : "Во второй вторник месяца страницы записи обновляются чаще. Наличие мест может измениться до перехода к бронированию.";
     }
 
     function appendExcursionRow(excursion) {
@@ -469,10 +473,22 @@
     }
 
     function hasAvailableSlots(availability) {
-      return !availability.stale
+      return !statusIsStale(availability)
         && availability.state === "available"
         && Array.isArray(availability.slots)
         && availability.slots.length > 0;
+    }
+
+    function statusIsStale(availability) {
+      const freshUntil = Number(availability.fresh_until_epoch);
+      return availability.stale
+        || (Number.isFinite(freshUntil) && freshUntil > 0 && Date.now() / 1000 > freshUntil);
+    }
+
+    function hasStaleStatuses(data) {
+      return (data.cities || []).some((city) => (city.excursions || []).some((excursion) =>
+        Object.values(excursion.availability || {}).some(statusIsStale)
+      ));
     }
 
     function excursionCountLabel(count) {
@@ -546,7 +562,7 @@
         const waiting = data.coverage.checked_routes === 0;
         appendEmptyRow(waiting
           ? "Проверка доступности ещё не завершилась. Данные появятся после первого цикла мониторинга."
-          : data.coverage.problem_routes > 0
+          : data.coverage.problem_routes > 0 || hasStaleStatuses(data)
           ? "Свободные места пока не подтверждены. Часть страниц ещё не проверена, устарела или временно недоступна."
           : "Подходящих экскурсий со свободными местами не найдено.");
       }
@@ -557,9 +573,12 @@
       latestDataKey = currentDataKey();
       if (availableView) renderAvailablePage(data);
       else renderCityPage(data);
+      scheduleFreshnessUpdate(data);
     }
 
     function renderStatusPlaceholder(message) {
+      window.clearTimeout(freshnessTimer);
+      freshnessTimer = null;
       latestData = null;
       latestDataKey = null;
       checkedAt.textContent = "";
@@ -578,6 +597,29 @@
     let activeStatusController = null;
     let statusRequestId = 0;
     let statusRefreshTimer = null;
+    let freshnessTimer = null;
+
+    function scheduleFreshnessUpdate(data) {
+      window.clearTimeout(freshnessTimer);
+      freshnessTimer = null;
+      if (document.hidden) return;
+      const now = Date.now() / 1000;
+      let nextFreshUntil = Infinity;
+      for (const city of data.cities || []) {
+        for (const excursion of city.excursions || []) {
+          for (const availability of Object.values(excursion.availability || {})) {
+            const freshUntil = Number(availability.fresh_until_epoch);
+            if (!availability.stale && Number.isFinite(freshUntil) && freshUntil > now) {
+              nextFreshUntil = Math.min(nextFreshUntil, freshUntil);
+            }
+          }
+        }
+      }
+      if (!Number.isFinite(nextFreshUntil)) return;
+      freshnessTimer = window.setTimeout(() => {
+        if (latestData === data) render(latestData);
+      }, Math.max(1, Math.ceil((nextFreshUntil - now) * 1000) + 1));
+    }
 
     async function loadStatus() {
       const requestId = ++statusRequestId;
@@ -661,8 +703,10 @@
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         window.clearTimeout(statusRefreshTimer);
+        window.clearTimeout(freshnessTimer);
         activeStatusController?.abort();
       } else {
+        if (latestData && latestDataKey === currentDataKey()) render(latestData);
         loadStatus().then(scheduleStatusRefresh);
       }
     });
