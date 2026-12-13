@@ -1,6 +1,7 @@
 import html.parser
 import json
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -582,7 +583,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             'TELEGRAM_CHANNEL_AVAILABILITY_MODE': 'unknown',
         })
         result = subprocess.run(
-            [str(Path(__file__).parents[1] / '.venv' / 'Scripts' / 'python.exe'), '-c',
+            [sys.executable, '-c',
              'import bot; print(bot.NOTIFICATION_DIGEST_SILENCE_SECONDS, '
              'bot.NOTIFICATION_DIGEST_MAX_SECONDS, bot.TELEGRAM_CHANNEL_AVAILABILITY_MODE)'],
             cwd=Path(__file__).parents[1],
