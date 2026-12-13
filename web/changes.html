@@ -183,7 +183,7 @@
         const slot = change.slot;
         const session = `${slot.date} · ${slot.time}`;
         if (change.kind === 'added') return `Добавлен сеанс: ${session} · ${seatLabel(slot.seats)}`;
-        if (change.kind === 'removed') return `Сеанс исчез: ${session} · было ${seatLabel(slot.seats)}`;
+        if (change.kind === 'removed') return `В расписании больше нет сеанса: ${session} · ранее было ${seatLabel(slot.seats)}`;
         return `Число мест изменилось: ${session} · было ${seatLabel(change.previousSeats)} · стало ${seatLabel(slot.seats)}`;
       }
 

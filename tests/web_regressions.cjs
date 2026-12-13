@@ -415,11 +415,11 @@ const data = (
   const seatChangeText = nodeText(changesApp.elements.get('feed').children[2]);
   const fullClosureText = nodeText(changesApp.elements.get('feed').children[3]);
   assert.ok(firstCardText.includes('Добавлен сеанс: 01.02.2027 · 10:00 · 3 места'));
-  assert.ok(partialRemovalText.includes('Сеанс исчез: 01.02.2027 · 11:00 · было 2 места'));
+  assert.ok(partialRemovalText.includes('В расписании больше нет сеанса: 01.02.2027 · 11:00 · ранее было 2 места'));
   assert.ok(!partialRemovalText.includes('10:00'));
   assert.ok(seatChangeText.includes('Число мест изменилось: 01.02.2027 · 10:00 · было 2 места · стало 4 места'));
-  assert.ok(fullClosureText.includes('Сеанс исчез: 01.02.2027 · 10:00 · было 3 места'));
-  assert.ok(fullClosureText.includes('Сеанс исчез: 01.02.2027 · 11:00 · было 2 места'));
+  assert.ok(fullClosureText.includes('В расписании больше нет сеанса: 01.02.2027 · 10:00 · ранее было 3 места'));
+  assert.ok(fullClosureText.includes('В расписании больше нет сеанса: 01.02.2027 · 11:00 · ранее было 2 места'));
   console.log('PASS history cards: initial sessions, partial removals, seat counts and full closure');
   changesApp.elements.get('load-more').listeners.click[0]();
   await settle();
