@@ -3051,8 +3051,79 @@ def _digest_change_label(change: dict) -> str:
     return f"{previous} → {current} (итог без изменения)"
 
 
+def _digest_channel_change_label(change: dict) -> str:
+    previous = change['previous_seats']
+    current = change['current_seats']
+    kind = change['kind']
+    if kind == 'closed':
+        return '🔴 Сеанс отсутствует в расписании'
+    if kind == 'increased':
+        return f'🟢 Мест стало больше: {previous} → {current}'
+    if kind == 'decreased':
+        return f'🟠 Мест стало меньше: {previous} → {current}'
+    if kind == 'new':
+        return f'🟢 Новый сеанс · {current} {seat_word(current)}'
+    if kind == 'first_seen':
+        observed = change.get('observed_seats')
+        if observed is not None and observed != current:
+            return f'🟢 Сейчас {current} {seat_word(current)}; при первом наблюдении было {observed}'
+        return f'🟢 Впервые обнаружено · {current} {seat_word(current)}'
+    return f'Доступно сейчас: {current} {seat_word(current)}' if current is not None else '🔴 Мест нет'
+
+
+def _digest_checked_label(statuses: dict, status_keys: set[str]) -> str | None:
+    coverage = city_coverage(statuses, status_keys)
+    if coverage['last_successful_at'] == 'Нет данных':
+        return None
+    return f"Проверено {coverage['last_successful_at']}"
+
+
 def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> list[str]:
     units = []
+    if is_channel:
+        grouped_records: dict[tuple[str, str, str, str], list[dict]] = {}
+        for record in records:
+            change = record['change']
+            key = (
+                record['city_code'], record['excursion_name'], change['date'], change['time'],
+            )
+            grouped_records.setdefault(key, []).append(record)
+        ordered_groups = sorted(
+            grouped_records.values(),
+            key=lambda group: (
+                group[0]['city_name'].casefold(),
+                group[0]['excursion_name'].casefold(),
+                group[0]['change']['date'],
+                group[0]['change']['time'],
+            ),
+        )
+        for group in ordered_groups:
+            record = group[0]
+            booking_url = html.escape(record['booking_url'], quote=True)
+            description_url = html.escape(record['description_url'], quote=True)
+            excursion_name = html.escape(record['excursion_name'])
+            city_name = html.escape(record['city_name'])
+            title = (
+                f'<a href="{description_url}">{excursion_name}</a>'
+                if description_url else excursion_name
+            )
+            session_label = (
+                html.escape(weekday_date_label(change['date']))
+                + ' · ' + html.escape(change['time'])
+            )
+            booking_link = f'<a href="{booking_url}">{session_label}</a>' if booking_url else session_label
+            mode_changes = []
+            for mode_record in sorted(group, key=lambda item: item['mode']):
+                mode_label = '👥 Группы' if mode_record['mode'] == 'group' else '🚶 Индивидуально'
+                change_label = html.escape(_digest_channel_change_label(mode_record['change']))
+                mode_changes.append(f'{mode_label}: {change_label}')
+            units.append(
+                f'<h3>{city_name}</h3><p><b>{title}</b></p>'
+                f'<p>{booking_link}</p>'
+                f'<p><b>Изменилось:</b> ' + '<br>'.join(mode_changes) + '</p>'
+            )
+        return units
+
     for record in records:
         change = record['change']
         booking_url = html.escape(record['booking_url'], quote=True)
@@ -3070,27 +3141,7 @@ def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> li
             if change['current_seats'] is not None else 'нет мест'
         )
         booking_link = f'<a href="{booking_url}">{session_label}</a>' if booking_url else session_label
-        current_status = (
-            f"Есть места · {seat_text}"
-            if change['current_seats'] is not None
-            else 'Мест нет'
-        )
-        detail = (
-            f"<b>Сейчас:</b> {current_status} · <b>Изменение:</b> "
-            f"{html.escape(_digest_change_label(change))}"
-        )
-        sequence = record['event_count']
-        sequence_note = (
-            f"За окно зафиксировано {sequence} "
-            f"{('изменение' if sequence == 1 else 'изменения' if 2 <= sequence <= 4 else 'изменений')}; "
-            "ниже показаны начало и итог, это не полный журнал."
-        )
-        if is_channel:
-            units.append(
-                f"<p><b>{city_name} · {title}</b> · {mode_label}<br>"
-                f"{booking_link} · {detail}<br><i>{sequence_note}</i></p>"
-            )
-        elif layout == 'table':
+        if layout == 'table':
             units.append(
                 '<table bordered striped compact>'
                 f'<tr><th colspan="4">{city_name} · {title} · {mode_label}</th></tr>'
@@ -3098,13 +3149,14 @@ def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> li
                 f'<tr><td>{session_label}</td><td>{seat_text}</td>'
                 f'<td>{html.escape(_digest_change_label(change))}</td>'
                 f'<td>{f"<a href=\"{booking_url}\">Открыть</a>" if booking_url else '—'}</td></tr>'
-                f'<tr><td colspan="4"><i>{sequence_note}</i></td></tr>'
                 '</table>'
             )
         else:
+            mode_display_label = '👥 Группы' if record['mode'] == 'group' else '🚶 Индивидуально'
             units.append(
                 f"<h3>{city_name}</h3><p><b>{title}</b> · {mode_label}</p>"
-                f"<p>{booking_link}<br>{detail}</p><p><i>{sequence_note}</i></p>"
+                f"<p>{booking_link}<br><b>Изменилось:</b> {mode_display_label} · "
+                f"{html.escape(_digest_channel_change_label(change))}</p>"
             )
     return units
 
@@ -3117,13 +3169,23 @@ def _rich_message_block_count(message_html: str) -> int:
     ))
 
 
-def _compose_digest_pages(units: list[str], is_channel: bool, layout: str) -> list[str]:
+def _compose_digest_pages(
+    units: list[str],
+    is_channel: bool,
+    layout: str,
+    checked_label: str | None = None,
+) -> list[str]:
     if not units:
         return []
 
     def compose(part: list[str], index: int, total: int) -> str:
-        label = 'часть' if is_channel else 'страница'
-        heading = f"<h2>Изменения доступности · {label} {index} из {total}</h2>"
+        heading = '<h2>Изменения доступности'
+        if total > 1:
+            label = 'часть' if is_channel else 'страница'
+            heading += f' · {label} {index} из {total}'
+        heading += '</h2>'
+        if is_channel and checked_label:
+            heading += f'<p>{html.escape(checked_label)}</p>'
         body = ''.join(part)
         if not is_channel and layout == 'table':
             body = f'<p>Изменившиеся сеансы</p>{body}'
@@ -3273,8 +3335,8 @@ def _build_availability_digest_pages(notification: dict, recipient: str) -> list
                         'description_url': association['description_url'],
                         'booking_url': association['booking_url'] or route_url,
                         'mode': status_key.rsplit('|', 1)[1],
+                        'status_key': status_key,
                         'change': change,
-                        'event_count': len(events),
                     })
                     break
                 else:
@@ -3307,8 +3369,12 @@ def _build_availability_digest_pages(notification: dict, recipient: str) -> list
         )
         tags = ' '.join(tag for tag in city_tags if tag)
         if tags:
-            units.append(f'<p>{html.escape(tags)}</p>')
-    return _compose_digest_pages(units, is_channel, layout)
+            units.append(f'<hr/><p>{html.escape(tags)}</p>')
+    checked_label = (
+        _digest_checked_label(statuses, {record['status_key'] for record in ordered_records})
+        if is_channel else None
+    )
+    return _compose_digest_pages(units, is_channel, layout, checked_label)
 
 
 def _stale_availability_route(
