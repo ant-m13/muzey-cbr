@@ -411,10 +411,23 @@
         const saved = new Set(result.subscriptions);
         const savedLayout = result.status_layout || "";
         const currentCity = citySelect.value;
-        const draftMatchesSubmission = sameSet(selected, submitted) && statusLayout === submittedLayout;
         settingsVersion = result.settings_version;
         cities = result.cities.sort((left, right) => left.name.localeCompare(right.name, "ru"));
         excursions = result.excursions;
+        if (sameSet(selected, submitted)) {
+          selected = saved;
+        }
+        const validSelections = new Set(saved);
+        for (const excursion of excursions) {
+          for (const mode of excursion.modes) validSelections.add(keyFor(excursion, mode));
+        }
+        const removedUnavailableSelections = [];
+        for (const key of selected) {
+          if (!validSelections.has(key)) {
+            selected.delete(key);
+            removedUnavailableSelections.push(key);
+          }
+        }
         const preferred = excursions.find((item) =>
           selected.has(keyFor(item, "group")) || selected.has(keyFor(item, "individual"))
         );
@@ -423,18 +436,17 @@
           : preferred?.city_code || "");
         originalSelected = new Set(saved);
         originalStatusLayout = savedLayout;
-        statusLine.textContent = draftMatchesSubmission
-          ? "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц."
-          : "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз.";
-        showSaveFeedback(draftMatchesSubmission
-          ? "Настройки сохранены"
-          : "Настройки сохранены. Остались несохранённые изменения.");
-        if (sameSet(selected, submitted)) {
-          selected = saved;
-        }
         if (statusLayout === submittedLayout) {
           statusLayout = savedLayout;
         }
+        const hasUnsavedChangesAfterSave = !sameSet(selected, saved) || statusLayout !== savedLayout;
+        const saveMessage = hasUnsavedChangesAfterSave
+          ? "Настройки сохранены. Остались изменения, которые нужно сохранить ещё раз."
+          : "Настройки сохранены. Уведомления будут приходить при изменении выбранных страниц.";
+        statusLine.textContent = removedUnavailableSelections.length
+          ? `${saveMessage} Недоступный выбор удалён из черновика.`
+          : saveMessage;
+        showSaveFeedback(statusLine.textContent);
         statusLayoutSelect.value = statusLayout;
         statusLine.classList.remove("error");
         render();
