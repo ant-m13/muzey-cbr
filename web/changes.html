@@ -282,6 +282,9 @@
           nextCursor = result.next_cursor ?? null;
           hasMore = result.has_more;
           moreButton.hidden = !hasMore;
+          if (!feed.childElementCount) {
+            emptyState.textContent = 'Подтверждённых изменений по выбранным фильтрам пока нет.';
+          }
           emptyState.hidden = feed.childElementCount > 0;
         } catch (error) {
           if (currentRequest !== requestNumber) return;
