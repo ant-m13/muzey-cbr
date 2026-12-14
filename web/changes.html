@@ -204,7 +204,7 @@
         head.append(
           date,
           element('span', 'kind', event.record_type === 'initial' ? 'Первое обнаружение' : 'Изменение доступности'),
-          element('span', 'mode', event.mode === 'group' ? 'Групповая запись' : 'Индивидуальная запись')
+          element('span', 'mode', event.mode === 'group' ? '👥 Групповая запись' : '🚶 Индивидуальная запись')
         );
 
         const body = element('div', 'event-body');
