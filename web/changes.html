@@ -13,6 +13,7 @@
       --ink: #292929;
       --muted: #767980;
       --green: #292929;
+      --blue: #292929;
       --yellow: #fae84b;
       --paper: #ffffff;
       --canvas: #f2f2f2;
@@ -26,15 +27,15 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; background: var(--canvas); color: var(--ink); }
-    .page { width: min(940px, calc(100% - 36px)); margin: 0 auto; padding: 26px 0 48px; }
+    .page { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 26px 0 44px; }
     .topline { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 10px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
     .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #fae84b55; }
     h1 { margin: 8px 0 6px; font-size: clamp(30px, 4vw, 40px); font-weight: 650; letter-spacing: -.025em; }
     .lead { max-width: 760px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
-    .resource-links { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 15px 0 0; }
+    .resource-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; }
     .resource-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
-    .resource-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
-    .resource-links svg { width: 16px; height: 16px; }
+    .resource-links svg { width: 16px; height: 16px; flex: 0 0 auto; }
+    .resource-links a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
     .filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 24px 0 14px; }
     .field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .field input { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
@@ -71,8 +72,8 @@
     .more:hover { border-color: var(--green); background: #f8f8f8; }
     .more:disabled { cursor: wait; opacity: .65; }
     [hidden] { display: none !important; }
-    @media (max-width: 620px) {
-      .page { width: min(100% - 24px, 560px); padding: 20px 0 34px; }
+    @media (max-width: 720px) {
+      .page { width: min(100% - 24px, 560px); padding: 20px 0 36px; }
       .filters { margin-top: 19px; }
       .event-head { align-items: flex-start; flex-direction: column; padding: 13px 14px; }
       .event-body { padding: 14px; }
@@ -94,6 +95,14 @@
       <a href="https://museum.cbr.ru/excursions/" target="_blank" rel="noopener noreferrer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-7h6v7" /></svg>
         <span>Экскурсии на сайте музея</span>
+      </a>
+      <a href="https://t.me/ExcursionsCBR_Bot" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
+        <span>Уведомления в Telegram</span>
+      </a>
+      <a href="/privacy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-2.8 7.8-7 10-4.2-2.2-7-5.5-7-10V6l7-3Z" /><rect x="9" y="10.5" width="6" height="4.5" rx="1" /><path d="M10.5 10.5V9a1.5 1.5 0 0 1 3 0v1.5" /></svg>
+        <span>Данные и конфиденциальность</span>
       </a>
     </nav>
 
