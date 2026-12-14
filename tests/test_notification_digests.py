@@ -241,22 +241,42 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertIsNone(storage.claim_notification(self.db, time.time() + 1))
         self.assertEqual(self.history_count(), 100)
 
-    def test_sequence_uses_window_start_and_final_value_without_false_delta(self):
+    def test_return_to_baseline_cancels_private_and_channel_digests_but_keeps_history(self):
         route = self.route()
         checked_epoch = time.time()
-        self.save_route(route, [{**SLOT, 'seats': 8}], 'baseline', channel=False, clock=checked_epoch)
+        self.save_route(route, [SLOT], 'baseline', channel=False, clock=checked_epoch)
         self.set_user('1', route['subscription_keys'])
-        self.save_route(route, [{**SLOT, 'seats': 5}], 'decrease', clock=checked_epoch)
-        self.save_route(route, [{**SLOT, 'seats': 8}], 'rebound', clock=checked_epoch)
-        digest = self.digest('1')
-        events = storage.get_notification_digest(self.db, digest['digest_id'])['events']
-        self.assertEqual(len(events), 2)
-        self.assertEqual(events[-1]['event_id'], 'rebound')
-        page = ''.join(self.build('1'))
-        self.assertIn('Доступно сейчас: 8 мест', page)
-        self.assertNotIn('За окно зафиксировано', page)
-        self.assertNotIn('+0', page)
-        self.assertNotIn('−0', page)
+        self.save_route(route, [{**SLOT, 'seats': 6}], 'decrease', clock=checked_epoch)
+        self.save_route(route, [SLOT], 'rebound', clock=checked_epoch)
+
+        recipients = ('1', '-100123')
+        for chat_id in recipients:
+            digest = self.digest(chat_id)
+            events = storage.get_notification_digest(self.db, digest['digest_id'])['events']
+            self.assertEqual([event['event_id'] for event in events], ['decrease', 'rebound'])
+            self.assertEqual(self.build(chat_id), [])
+
+        self.ready_all()
+        with patch.object(bot, 'send_rich_message') as send:
+            for _ in recipients:
+                self.assertTrue(bot.deliver_one_notification())
+        send.assert_not_called()
+        for chat_id in recipients:
+            self.assertEqual(storage.get_notification_state(self.db, self.digest(chat_id)['id']), 'cancelled')
+        self.assertEqual(self.history_count(), 3)
+
+    def test_return_to_baseline_does_not_hide_changes_to_other_sessions(self):
+        route = self.route()
+        self.save_route(route, [SLOT, OTHER_SLOT], 'baseline', channel=False)
+        self.set_user('1', route['subscription_keys'])
+        self.save_route(route, [{**SLOT, 'seats': 6}, OTHER_SLOT], 'decrease')
+        self.save_route(route, [SLOT, {**OTHER_SLOT, 'seats': 7}], 'rebound-and-increase')
+
+        for chat_id in ('1', '-100123'):
+            page = ''.join(self.build(chat_id))
+            self.assertNotIn(SLOT['date'], page)
+            self.assertIn(OTHER_SLOT['date'], page)
+            self.assertIn('Мест стало больше: 4 → 7', page)
 
     def test_increases_only_ignores_temporary_growth_that_is_gone_by_send(self):
         route = self.route()
