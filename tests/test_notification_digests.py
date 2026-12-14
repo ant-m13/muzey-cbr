@@ -201,7 +201,8 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertIn('<h2>Изменения доступности</h2>', channel_message)
         self.assertIn('Проверено ', channel_message)
         self.assertIn('<h3>Тестовый город</h3>', channel_message)
-        self.assertIn('Изменилось:</b> 👥 Группы: 🟢 Впервые обнаружено · 8 мест', channel_message)
+        self.assertIn('Изменилось:</b> 👥 Группы: <a href=', channel_message)
+        self.assertIn('Впервые обнаружено · 01.06.2099 · 14:00 · сейчас 8 мест', channel_message)
         self.assertIn('<hr/><p>#Тестовый_город</p>', channel_message)
         self.assertNotIn('часть 1 из 1', channel_message)
         self.assertNotIn('За окно зафиксировано', channel_message)
@@ -352,7 +353,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             'decrease', [SLOT], [{**SLOT, 'seats': 5}], 'increases_only', 'all_changes'
         )
         self.assertEqual(decrease, [])
-        self.assertIn('Мест стало меньше: 8 → 5', ''.join(channel_decrease))
+        self.assertIn('01.06.2099 · 14:00 · мест: 8 → 5', ''.join(channel_decrease))
         self.assertEqual(len(decrease_history['events']), 2)
 
         filtered_channel, channel_filtered, _ = case(
@@ -377,7 +378,10 @@ class AvailabilityDigestTests(unittest.TestCase):
             'closed-disabled', [SLOT], [], 'increases_only', notify_on_closed=False
         )
         self.assertEqual(closed_disabled, [])
-        self.assertIn('Сеанс отсутствует в расписании', ''.join(closed_disabled_channel))
+        self.assertIn(
+            'Мест нет · 01.06.2099 · 14:00 · было 8 мест',
+            ''.join(closed_disabled_channel),
+        )
 
         all_changes_closed_disabled, _, _ = case(
             'all-changes-closed-disabled', [SLOT], [], 'all_changes', notify_on_closed=False

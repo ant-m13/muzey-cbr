@@ -3055,20 +3055,26 @@ def _digest_channel_change_label(change: dict) -> str:
     previous = change['previous_seats']
     current = change['current_seats']
     kind = change['kind']
+    date_text = change['date']
+    time_text = change['time']
+    session = f'{date_text} · {time_text}'
     if kind == 'closed':
-        return '🔴 Сеанс отсутствует в расписании'
-    if kind == 'increased':
-        return f'🟢 Мест стало больше: {previous} → {current}'
-    if kind == 'decreased':
-        return f'🟠 Мест стало меньше: {previous} → {current}'
+        return f'Мест нет · {session} · было {previous} {seat_word(previous)}'
+    if kind in ('increased', 'decreased'):
+        return f'{session} · мест: {previous} → {current}'
     if kind == 'new':
-        return f'🟢 Новый сеанс · {current} {seat_word(current)}'
+        return f'Места появились · {session} · сейчас {current} {seat_word(current)}'
     if kind == 'first_seen':
         observed = change.get('observed_seats')
         if observed is not None and observed != current:
-            return f'🟢 Сейчас {current} {seat_word(current)}; при первом наблюдении было {observed}'
-        return f'🟢 Впервые обнаружено · {current} {seat_word(current)}'
-    return f'Доступно сейчас: {current} {seat_word(current)}' if current is not None else '🔴 Мест нет'
+            return (
+                f'Впервые обнаружено · {session} · сейчас {current} {seat_word(current)}; '
+                f'при первом наблюдении было {observed} {seat_word(observed)}'
+            )
+        return f'Впервые обнаружено · {session} · сейчас {current} {seat_word(current)}'
+    if current is not None:
+        return f'{session} · сейчас {current} {seat_word(current)}'
+    return f'Мест нет · {session}'
 
 
 def _digest_checked_label(statuses: dict, status_keys: set[str]) -> str | None:
@@ -3099,8 +3105,6 @@ def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> li
         )
         for group in ordered_groups:
             record = group[0]
-            change = record['change']
-            booking_url = html.escape(record['booking_url'], quote=True)
             description_url = html.escape(record['description_url'], quote=True)
             excursion_name = html.escape(record['excursion_name'])
             city_name = html.escape(record['city_name'])
@@ -3108,19 +3112,17 @@ def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> li
                 f'<a href="{description_url}">{excursion_name}</a>'
                 if description_url else excursion_name
             )
-            session_label = (
-                html.escape(weekday_date_label(change['date']))
-                + ' · ' + html.escape(change['time'])
-            )
-            booking_link = f'<a href="{booking_url}">{session_label}</a>' if booking_url else session_label
             mode_changes = []
             for mode_record in sorted(group, key=lambda item: item['mode']):
                 mode_label = '👥 Группы' if mode_record['mode'] == 'group' else '🚶 Индивидуально'
                 change_label = html.escape(_digest_channel_change_label(mode_record['change']))
-                mode_changes.append(f'{mode_label}: {change_label}')
+                mode_change = f'{mode_label}: {change_label}'
+                booking_url = html.escape(mode_record['booking_url'], quote=True)
+                if booking_url and mode_record['change']['kind'] != 'closed':
+                    mode_change = f'{mode_label}: <a href="{booking_url}">{change_label}</a>'
+                mode_changes.append(mode_change)
             units.append(
                 f'<h3>{city_name}</h3><p><b>{title}</b></p>'
-                f'<p>{booking_link}</p>'
                 f'<p><b>Изменилось:</b> ' + '<br>'.join(mode_changes) + '</p>'
             )
         return units
