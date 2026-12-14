@@ -2448,6 +2448,7 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
                     DATABASE_FILE,
                     city=query.get('city', [''])[0],
                     query=query.get('q', [''])[0],
+                    mode=query.get('mode', [''])[0],
                     limit=limit,
                     offset=offset,
                     cursor=(cursor_detected_at, cursor_event_id) if cursor_detected_at else None,

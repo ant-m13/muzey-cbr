@@ -36,10 +36,13 @@
     .resource-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
     .resource-links svg { width: 16px; height: 16px; flex: 0 0 auto; }
     .resource-links a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
-    .filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 24px 0 14px; }
+    .filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 24px 0 14px; }
     .field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .field input { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
     .field input:focus { border-color: var(--green); outline: 2px solid #29292922; }
+    .active-filters { display: flex; flex-wrap: wrap; gap: 7px; }
+    .filter-chip { min-height: 32px; border: 1px solid #c9c9c9; border-radius: 999px; padding: 6px 10px; background: #eeeeee; color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .filter-chip:hover { border-color: var(--ink); background: #e4e4e4; }
     a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid #29292988; outline-offset: 2px; }
     .notice { display: none; margin: 0 0 14px; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; }
     .notice.show { display: block; }
@@ -51,12 +54,15 @@
     .event-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 16px; border-bottom: 1px solid var(--line); padding: 14px 17px; }
     .date { color: var(--ink); font-size: 13px; font-weight: 700; }
     .kind { display: inline-flex; align-items: center; min-height: 27px; border-radius: 999px; padding: 5px 10px; background: #eeeeee; color: #555555; font-size: 11px; font-weight: 750; }
-    .mode { display: inline-flex; align-items: center; min-height: 27px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; color: var(--muted); font-size: 11px; font-weight: 700; }
+    .mode { display: inline-flex; align-items: center; min-height: 27px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; background: var(--paper); color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .mode:hover { border-color: #bdbdbd; background: #f7f7f7; color: var(--ink); }
+    .mode[aria-pressed="true"] { border-color: #a9a9a9; background: #eeeeee; color: var(--ink); }
     .event-body { padding: 15px 17px 17px; }
     .relations { display: grid; gap: 7px; margin: 0 0 14px; }
     .relation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; font-size: 13px; line-height: 1.4; }
     .city-tag { min-height: 28px; border: 1px solid #eadb75; border-radius: 999px; padding: 5px 10px; background: #fff9d6; color: #5e4d00; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
     .city-tag:hover { border-color: #d4bd20; background: #fff4a8; }
+    .city-tag[aria-pressed="true"] { border-color: #d4bd20; background: #fff4a8; }
     .excursion { color: var(--ink); font-weight: 700; text-decoration: none; }
     .excursion:hover { text-decoration: underline; text-underline-offset: 3px; }
     .state { display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; border-radius: 999px; padding: 6px 10px; background: var(--green-soft); color: #063e32; font-size: 12px; font-weight: 700; }
@@ -107,9 +113,10 @@
     </nav>
 
     <section class="filters" aria-label="Поиск по истории">
-      <label class="field">Поиск по городу, экскурсии или тегу
-        <input id="search-filter" type="search" maxlength="160" placeholder="#Нижний_Новгород" autocomplete="off">
+      <label class="field">Поиск по истории
+        <input id="search-filter" type="search" maxlength="160" placeholder="Город, экскурсия, тег или вид записи" autocomplete="off">
       </label>
+      <div class="active-filters" id="active-filters" role="group" aria-label="Активные фильтры" aria-live="polite" hidden></div>
     </section>
     <div class="notice error" id="load-error" role="alert"><span id="error-message"></span><button class="retry" id="retry-load" type="button">Повторить</button></div>
     <p class="notice empty" id="empty-state" hidden>Подтверждённых изменений по выбранным фильтрам пока нет.</p>
@@ -120,6 +127,7 @@
     (() => {
       const PAGE_SIZE = 30;
       const searchFilter = document.getElementById('search-filter');
+      const activeFilters = document.getElementById('active-filters');
       const feed = document.getElementById('feed');
       const errorNotice = document.getElementById('load-error');
       const errorMessage = document.getElementById('error-message');
@@ -129,6 +137,8 @@
       let nextOffset = 0;
       let nextCursor = null;
       let cityFilter = '';
+      let cityFilterLabel = '';
+      let modeFilter = '';
       let hasMore = false;
       let loading = false;
       let failedAppend = false;
@@ -159,6 +169,53 @@
         const category = new Intl.PluralRules('ru').select(seats);
         const word = { one: 'место', few: 'места', many: 'мест', other: 'мест' }[category];
         return `${seats} ${word}`;
+      }
+
+      function modeLabel(mode) {
+        return mode === 'group' ? '👥 Групповая запись' : '🚶 Индивидуальная запись';
+      }
+
+      function renderActiveFilters() {
+        activeFilters.replaceChildren();
+        if (cityFilter) {
+          const label = cityFilterLabel || cityFilter;
+          const chip = element('button', 'filter-chip', `Город: ${label} ×`);
+          chip.type = 'button';
+          chip.setAttribute('aria-label', `Убрать фильтр города ${label}`);
+          chip.addEventListener('click', () => {
+            cityFilter = '';
+            cityFilterLabel = '';
+            reloadForFilters();
+          });
+          activeFilters.append(chip);
+        }
+        if (modeFilter) {
+          const label = modeLabel(modeFilter);
+          const chip = element('button', 'filter-chip', `Вид записи: ${label} ×`);
+          chip.type = 'button';
+          chip.setAttribute('aria-label', `Убрать фильтр: ${label}`);
+          chip.addEventListener('click', () => {
+            modeFilter = '';
+            reloadForFilters();
+          });
+          activeFilters.append(chip);
+        }
+        activeFilters.hidden = !activeFilters.childElementCount;
+      }
+
+      function reloadForFilters() {
+        clearTimeout(debounceTimer);
+        nextOffset = 0;
+        nextCursor = null;
+        hasMore = false;
+        failedAppend = false;
+        moreButton.hidden = true;
+        moreButton.disabled = true;
+        feed.replaceChildren();
+        emptyState.textContent = 'Загружаем историю…';
+        emptyState.hidden = false;
+        renderActiveFilters();
+        loadPage();
       }
 
       function changedSlots(event) {
@@ -210,11 +267,17 @@
         const head = element('header', 'event-head');
         const date = element('time', 'date', formatDate(event.detected_at));
         date.dateTime = event.detected_at;
-        head.append(
-          date,
-          element('span', 'kind', event.record_type === 'initial' ? 'Первое обнаружение' : 'Изменение доступности'),
-          element('span', 'mode', event.mode === 'group' ? '👥 Групповая запись' : '🚶 Индивидуальная запись')
-        );
+        const kind = element('span', 'kind', event.record_type === 'initial' ? 'Первое обнаружение' : 'Изменение доступности');
+        head.append(date, kind);
+        const modeTag = element('button', 'mode', modeLabel(event.mode));
+        modeTag.type = 'button';
+        modeTag.setAttribute('aria-label', `Показать изменения: ${modeLabel(event.mode)}`);
+        modeTag.setAttribute('aria-pressed', String(modeFilter === event.mode));
+        modeTag.addEventListener('click', () => {
+          modeFilter = event.mode;
+          reloadForFilters();
+        });
+        head.append(modeTag);
 
         const body = element('div', 'event-body');
         const relations = element('div', 'relations');
@@ -223,14 +286,11 @@
           const cityTag = element('button', 'city-tag', association.city_tag || association.city_name);
           cityTag.type = 'button';
           cityTag.setAttribute('aria-label', `Показать изменения по городу ${association.city_name}`);
+          cityTag.setAttribute('aria-pressed', String(cityFilter === association.city_code));
           cityTag.addEventListener('click', () => {
-            clearTimeout(debounceTimer);
             cityFilter = association.city_code || '';
-            searchFilter.value = cityTag.textContent;
-            nextOffset = 0;
-            nextCursor = null;
-            hasMore = false;
-            loadPage();
+            cityFilterLabel = association.city_tag || association.city_name;
+            reloadForFilters();
           });
           relation.append(cityTag);
           if (association.description_url) {
@@ -287,7 +347,8 @@
           params.set('offset', String(append ? nextOffset : 0));
         }
         if (cityFilter) params.set('city', cityFilter);
-        else if (searchFilter.value.trim()) params.set('q', searchFilter.value.trim());
+        if (modeFilter) params.set('mode', modeFilter);
+        if (searchFilter.value.trim()) params.set('q', searchFilter.value.trim());
         try {
           const response = await fetch(`/api/changes?${params.toString()}`, {
             headers: { Accept: 'application/json' }, signal: controller.signal
@@ -333,7 +394,6 @@
         activeController = null;
         requestNumber += 1;
         loading = false;
-        cityFilter = '';
         nextOffset = 0;
         nextCursor = null;
         hasMore = false;

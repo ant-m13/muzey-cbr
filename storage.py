@@ -440,7 +440,8 @@ def _record_availability_history(
     except (OverflowError, OSError, TypeError, ValueError):
         detected_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
 
-    search_parts = [status_key]
+    mode_search_text = 'групповая запись' if mode == 'group' else 'индивидуальная запись'
+    search_parts = [status_key, mode, mode_search_text]
     for association in associations:
         search_parts.extend((
             str(association.get('city_code') or ''),
@@ -1588,6 +1589,7 @@ def get_availability_history(
     offset: int = 0,
     cursor: tuple[str, str] | None = None,
     include_cities: bool = True,
+    mode: str = '',
 ) -> dict:
     if (
         isinstance(limit, bool)
@@ -1603,8 +1605,11 @@ def get_availability_history(
         raise ValueError(f'offset должен быть от 0 до {AVAILABILITY_HISTORY_MAX_OFFSET}.')
     city_value = str(city or '').strip().casefold()
     query_value = str(query or '').strip().casefold()
+    mode_value = str(mode or '').strip().casefold()
     if len(city_value) > 160 or len(query_value) > 160:
         raise ValueError('Параметр фильтра не должен превышать 160 символов.')
+    if mode_value and mode_value not in ('group', 'individual'):
+        raise ValueError('mode должен быть group или individual.')
     if cursor is not None and (
         not isinstance(cursor, tuple)
         or len(cursor) != 2
@@ -1631,9 +1636,18 @@ def get_availability_history(
             )"""
         )
         parameters.extend((city_value, city_value, city_value))
+    if mode_value:
+        conditions.append('availability_history.mode = ?')
+        parameters.append(mode_value)
     if query_value:
-        conditions.append('instr(availability_history.search_text, ?) > 0')
-        parameters.append(query_value)
+        conditions.append(
+            """(instr(availability_history.search_text, ?) > 0
+                OR (availability_history.mode = 'group' AND
+                    (instr('👥 групповая запись group', ?) > 0))
+                OR (availability_history.mode = 'individual' AND
+                    (instr('🚶 индивидуальная запись individual', ?) > 0)))"""
+        )
+        parameters.extend((query_value, query_value, query_value))
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ''
     pagination_clause = 'LIMIT ?' if cursor is not None else 'LIMIT ? OFFSET ?'
     pagination_parameters = (limit + 1,) if cursor is not None else (limit + 1, offset)
