@@ -278,7 +278,11 @@ class AvailabilityDigestTests(unittest.TestCase):
             page = ''.join(self.build(chat_id))
             self.assertNotIn(SLOT['date'], page)
             self.assertIn(OTHER_SLOT['date'], page)
-            self.assertIn('02.06.2099 · 14:00 · мест: 4 → 7', page)
+            if chat_id == '-100123':
+                self.assertIn('Вт, 02.06.2099 · 14:00', page)
+                self.assertIn('🟢 Мест стало больше: 4 → 7', page)
+            else:
+                self.assertIn('02.06.2099 · 14:00 · мест: 4 → 7', page)
 
     def test_increases_only_ignores_temporary_growth_that_is_gone_by_send(self):
         route = self.route()
@@ -354,7 +358,8 @@ class AvailabilityDigestTests(unittest.TestCase):
             'decrease', [SLOT], [{**SLOT, 'seats': 5}], 'increases_only', 'all_changes'
         )
         self.assertEqual(decrease, [])
-        self.assertIn('01.06.2099 · 14:00 · мест: 8 → 5', ''.join(channel_decrease))
+        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(channel_decrease))
+        self.assertIn('🟠 Мест стало меньше: 8 → 5', ''.join(channel_decrease))
         self.assertEqual(len(decrease_history['events']), 2)
 
         filtered_channel, channel_filtered, _ = case(
@@ -380,7 +385,11 @@ class AvailabilityDigestTests(unittest.TestCase):
         )
         self.assertEqual(closed_disabled, [])
         self.assertIn(
-            'Мест нет · 01.06.2099 · 14:00 · было 8 мест',
+            'Пн, 01.06.2099 · 14:00',
+            ''.join(closed_disabled_channel),
+        )
+        self.assertIn(
+            '🔴 Мест больше нет · было 8 мест',
             ''.join(closed_disabled_channel),
         )
 
@@ -584,7 +593,7 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertGreater(len(pages), 1)
         self.assertIn('часть 1 из', pages[0])
         self.assertIn(f'часть {len(pages)} из {len(pages)}', pages[-1])
-        self.assertEqual(sum(page.count('<b>') for page in pages) > 100, True)
+        self.assertEqual(sum(page.count('<p>• ') for page in pages), len(names))
         self.ready_all()
         with patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
