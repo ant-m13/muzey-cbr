@@ -3099,6 +3099,7 @@ def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> li
         )
         for group in ordered_groups:
             record = group[0]
+            change = record['change']
             booking_url = html.escape(record['booking_url'], quote=True)
             description_url = html.escape(record['description_url'], quote=True)
             excursion_name = html.escape(record['excursion_name'])
@@ -3311,8 +3312,10 @@ def _build_availability_digest_pages(notification: dict, recipient: str) -> list
             if not is_channel and notify_on_closed:
                 allowed_kinds.add('closed')
             changes = [change for change in changes if change['kind'] in allowed_kinds]
-        elif not is_channel and not notify_on_closed:
-            changes = [change for change in changes if change['kind'] != 'closed']
+        else:
+            changes = [change for change in changes if change['kind'] != 'unchanged']
+            if not is_channel and not notify_on_closed:
+                changes = [change for change in changes if change['kind'] != 'closed']
         if not changes:
             continue
 
