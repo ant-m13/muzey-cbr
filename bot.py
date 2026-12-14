@@ -3052,7 +3052,7 @@ def _digest_change_label(change: dict) -> str:
     return f"{previous} → {current} (итог без изменения)"
 
 
-def _digest_channel_change_label(change: dict, include_session: bool = True) -> str:
+def _digest_vertical_change_label(change: dict, include_session: bool = True) -> str:
     previous = change['previous_seats']
     current = change['current_seats']
     kind = change['kind']
@@ -3107,7 +3107,7 @@ def _digest_checked_label(statuses: dict, status_keys: set[str]) -> str | None:
 
 def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> list[str | dict]:
     units = []
-    if is_channel:
+    if is_channel or layout == 'vertical':
         grouped_records: dict[tuple[str, str, str, str, str], list[dict]] = {}
         for record in records:
             change = record['change']
@@ -3142,7 +3142,7 @@ def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> li
             session_url = ''
             for mode_record in sorted(group, key=lambda item: item['mode']):
                 mode_label = '👥 Группы' if mode_record['mode'] == 'group' else '🚶 Индивидуально'
-                change_label = html.escape(_digest_channel_change_label(
+                change_label = html.escape(_digest_vertical_change_label(
                     mode_record['change'], include_session=False,
                 ))
                 mode_change = f'{mode_label} · {change_label}'
@@ -3193,10 +3193,10 @@ def _digest_item_units(records: list[dict], layout: str, is_channel: bool) -> li
             )
         else:
             mode_display_label = '👥 Группы' if record['mode'] == 'group' else '🚶 Индивидуально'
+            change_label = html.escape(_digest_vertical_change_label(change, include_session=False))
             units.append(
-                f"<h3>{city_name}</h3><p><b>{title}</b> · {mode_label}</p>"
-                f"<p>{booking_link}<br><b>Изменилось:</b> {mode_display_label} · "
-                f"{html.escape(_digest_channel_change_label(change))}</p>"
+                f"<h3>{city_name}</h3><p><b>{title}</b></p>"
+                f"<p>• {booking_link} — {mode_display_label} · {change_label}</p>"
             )
     return units
 

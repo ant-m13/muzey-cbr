@@ -195,7 +195,10 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertEqual({event['status_key'] for event in first_user['events']}, {KEY_A, KEY_B})
         self.assertEqual({event['status_key'] for event in second_user['events']}, {KEY_B})
         self.assertEqual({event['status_key'] for event in channel['events']}, {KEY_A, KEY_B})
-        self.assertIn('Экскурсия А', ''.join(self.build('1')))
+        first_user_message = ''.join(self.build('1'))
+        self.assertIn('Экскурсия А', first_user_message)
+        self.assertEqual(first_user_message.count('<h3>Тестовый город</h3>'), 1)
+        self.assertNotIn('Изменилось:</b>', first_user_message)
         self.assertNotIn('Экскурсия А', ''.join(self.build('2')))
         channel_message = ''.join(self.build('-100123'))
         self.assertIn('<h2>Изменения доступности</h2>', channel_message)
@@ -233,7 +236,8 @@ class AvailabilityDigestTests(unittest.TestCase):
         summary = ''.join(self.build('1'))
         self.assertNotIn('За окно зафиксировано', summary)
         self.assertNotIn('страница 1 из 1', summary)
-        self.assertIn('01.06.2099 · 14:00 · мест: 1 → 100', summary)
+        self.assertIn('Пн, 01.06.2099 · 14:00', summary)
+        self.assertIn('🟢 Мест стало больше: 1 → 100', summary)
         self.assertNotIn('0 →', summary)
 
         self.ready_all()
@@ -278,11 +282,8 @@ class AvailabilityDigestTests(unittest.TestCase):
             page = ''.join(self.build(chat_id))
             self.assertNotIn(SLOT['date'], page)
             self.assertIn(OTHER_SLOT['date'], page)
-            if chat_id == '-100123':
-                self.assertIn('Вт, 02.06.2099 · 14:00', page)
-                self.assertIn('🟢 Мест стало больше: 4 → 7', page)
-            else:
-                self.assertIn('02.06.2099 · 14:00 · мест: 4 → 7', page)
+            self.assertIn('Вт, 02.06.2099 · 14:00', page)
+            self.assertIn('🟢 Мест стало больше: 4 → 7', page)
 
     def test_increases_only_ignores_temporary_growth_that_is_gone_by_send(self):
         route = self.route()
@@ -370,15 +371,18 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertEqual(channel_filtered, [])
 
         increase, _, _ = case('increase', [SLOT], [{**SLOT, 'seats': 10}])
-        self.assertIn('01.06.2099 · 14:00 · мест: 8 → 10', ''.join(increase))
+        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(increase))
+        self.assertIn('🟢 Мест стало больше: 8 → 10', ''.join(increase))
 
         new_session, _, _ = case(
             'new-session', [SLOT], [SLOT, {'date': '04.06.2099', 'time': '10:00', 'seats': 3}]
         )
-        self.assertIn('Места появились · 04.06.2099 · 10:00 · сейчас 3 места', ''.join(new_session))
+        self.assertIn('Чт, 04.06.2099 · 10:00', ''.join(new_session))
+        self.assertIn('🟢 Новый сеанс · 3 места', ''.join(new_session))
 
         closed, _, _ = case('closed', [SLOT], [], 'increases_only')
-        self.assertIn('Мест нет · 01.06.2099 · 14:00 · было 8 мест', ''.join(closed))
+        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(closed))
+        self.assertIn('🔴 Мест больше нет · было 8 мест', ''.join(closed))
 
         closed_disabled, closed_disabled_channel, _ = case(
             'closed-disabled', [SLOT], [], 'increases_only', notify_on_closed=False
@@ -400,11 +404,13 @@ class AvailabilityDigestTests(unittest.TestCase):
 
         first, _, _ = case('first-seen', None, [SLOT], 'increases_only')
         first_text = ''.join(first)
-        self.assertIn('Впервые обнаружено · 01.06.2099 · 14:00 · сейчас 8 мест', first_text)
+        self.assertIn('Пн, 01.06.2099 · 14:00', first_text)
+        self.assertIn('Впервые обнаружено · сейчас 8 мест', first_text)
         self.assertNotIn('0 →', first_text)
 
         all_changes, _, _ = case('all-changes', [SLOT], [{**SLOT, 'seats': 5}], 'all_changes')
-        self.assertIn('01.06.2099 · 14:00 · мест: 8 → 5', ''.join(all_changes))
+        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(all_changes))
+        self.assertIn('🟠 Мест стало меньше: 8 → 5', ''.join(all_changes))
 
     def test_preference_and_layout_changes_during_wait_are_used_without_hiding_history(self):
         route = self.route()
@@ -552,7 +558,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             parser.close()
             self.assertEqual(parser.stack, [])
         self.assertEqual(
-            sum(page.count('Впервые обнаружено · 01.06.2099 · 14:00 · сейчас 8 мест') for page in pages),
+            sum(page.count('Впервые обнаружено · сейчас 8 мест') for page in pages),
             100,
         )
 
