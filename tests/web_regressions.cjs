@@ -367,7 +367,7 @@ const data = (
   assert.equal(changesScripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(changesScripts[0][1]));
   assert.ok(changesPage.includes('fetch(`/api/changes?${params.toString()}`'));
-  assert.ok(changesPage.includes('@media (max-width: 620px)'));
+  assert.ok(changesPage.includes('@media (max-width: 720px)'));
   assert.ok(!changesPage.includes('id="city-filter"'));
   const changesRequests = [];
   const session = (time, seats) => ({date: '01.02.2027', time, seats});
@@ -381,7 +381,7 @@ const data = (
   const sessionEvents = [
     {...historyEvent('history-6'), record_type: 'initial', previous_state: null,
       previous_slots: null, new_slots: [session('10:00', 3)], associations: [primaryCity, similarCity]},
-    {...historyEvent('history-5'), previous_state: 'available', new_state: 'available',
+    {...historyEvent('history-5'), mode: 'individual', previous_state: 'available', new_state: 'available',
       previous_slots: [session('10:00', 3), session('11:00', 2)], new_slots: [session('10:00', 3)]},
     {...historyEvent('history-4'), previous_state: 'available', new_state: 'available',
       previous_slots: [session('10:00', 2)], new_slots: [session('10:00', 4)]},
@@ -431,11 +431,12 @@ const data = (
   assert.equal(cityTag.textContent, '#Нижний_Новгород');
   cityTag.listeners.click[0]();
   await settle();
-  assert.equal(changesApp.elements.get('search-filter').value, '#Нижний_Новгород');
+  assert.equal(changesApp.elements.get('search-filter').value, '');
   let filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
   assert.equal(filteredRequest.get('city'), 'nizhniy-novgorod');
   assert.equal(filteredRequest.has('q'), false);
   assert.equal(filteredRequest.get('offset'), '0');
+  assert.equal(changesApp.elements.get('active-filters').children[0].textContent, 'Город: #Нижний_Новгород ×');
   const similarCityTag = changesApp.elements.get('feed').children[0].children[1].children[0].children[1].children[0];
   assert.equal(similarCityTag.textContent, '#Нижний_Новгородский');
   similarCityTag.listeners.click[0]();
@@ -444,19 +445,54 @@ const data = (
   assert.equal(filteredRequest.get('city'), 'nizhniy-novgorod-region');
   assert.equal(filteredRequest.has('q'), false);
   const searchFilter = changesApp.elements.get('search-filter');
-  searchFilter.value += ' район';
+  searchFilter.value = 'экскурсия';
   searchFilter.listeners.input[0]();
   await settle();
   filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.get('city'), 'nizhniy-novgorod-region');
+  assert.equal(filteredRequest.get('q'), 'экскурсия');
+  assert.equal(filteredRequest.has('mode'), false);
+
+  let modeTag = changesApp.elements.get('feed').children[0].children[0].children[2];
+  modeTag.listeners.click[0]();
+  await settle();
+  filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.get('city'), 'nizhniy-novgorod-region');
+  assert.equal(filteredRequest.get('mode'), 'group');
+  assert.equal(filteredRequest.get('q'), 'экскурсия');
+  assert.equal(changesApp.elements.get('active-filters').children.length, 2);
+
+  modeTag = changesApp.elements.get('feed').children[1].children[0].children[2];
+  modeTag.listeners.click[0]();
+  await settle();
+  filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.get('mode'), 'individual');
+  assert.equal(filteredRequest.get('city'), 'nizhniy-novgorod-region');
+  assert.equal(filteredRequest.get('q'), 'экскурсия');
+
+  let activeFilters = changesApp.elements.get('active-filters');
+  activeFilters.children[0].listeners.click[0]();
+  await settle();
+  filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
   assert.equal(filteredRequest.has('city'), false);
-  assert.equal(filteredRequest.get('q'), '#Нижний_Новгородский район');
+  assert.equal(filteredRequest.get('mode'), 'individual');
+  assert.equal(filteredRequest.get('q'), 'экскурсия');
+
+  activeFilters = changesApp.elements.get('active-filters');
+  activeFilters.children[0].listeners.click[0]();
+  await settle();
+  filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
+  assert.equal(filteredRequest.has('mode'), false);
+  assert.equal(filteredRequest.get('q'), 'экскурсия');
+
   searchFilter.value = '';
   searchFilter.listeners.input[0]();
   await settle();
   filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
-  assert.equal(filteredRequest.has('city'), false);
   assert.equal(filteredRequest.has('q'), false);
-  console.log('PASS changes page: cursor paging, exact city tags, free search and filter reset');
+  assert.equal(filteredRequest.has('city'), false);
+  assert.equal(filteredRequest.has('mode'), false);
+  console.log('PASS changes page: cursor paging, free search, city and mode filter chips');
 
   const timedRequests = [];
   let rejectOldFilter;

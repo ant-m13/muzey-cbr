@@ -232,7 +232,7 @@ class AvailabilityDigestTests(unittest.TestCase):
         summary = ''.join(self.build('1'))
         self.assertNotIn('За окно зафиксировано', summary)
         self.assertNotIn('страница 1 из 1', summary)
-        self.assertIn('Мест стало больше: 1 → 100', summary)
+        self.assertIn('01.06.2099 · 14:00 · мест: 1 → 100', summary)
         self.assertNotIn('0 →', summary)
 
         self.ready_all()
@@ -277,7 +277,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             page = ''.join(self.build(chat_id))
             self.assertNotIn(SLOT['date'], page)
             self.assertIn(OTHER_SLOT['date'], page)
-            self.assertIn('Мест стало больше: 4 → 7', page)
+            self.assertIn('02.06.2099 · 14:00 · мест: 4 → 7', page)
 
     def test_increases_only_ignores_temporary_growth_that_is_gone_by_send(self):
         route = self.route()
@@ -364,15 +364,15 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertEqual(channel_filtered, [])
 
         increase, _, _ = case('increase', [SLOT], [{**SLOT, 'seats': 10}])
-        self.assertIn('Мест стало больше: 8 → 10', ''.join(increase))
+        self.assertIn('01.06.2099 · 14:00 · мест: 8 → 10', ''.join(increase))
 
         new_session, _, _ = case(
             'new-session', [SLOT], [SLOT, {'date': '04.06.2099', 'time': '10:00', 'seats': 3}]
         )
-        self.assertIn('Новый сеанс · 3 места', ''.join(new_session))
+        self.assertIn('Места появились · 04.06.2099 · 10:00 · сейчас 3 места', ''.join(new_session))
 
         closed, _, _ = case('closed', [SLOT], [], 'increases_only')
-        self.assertIn('Сеанс отсутствует в расписании', ''.join(closed))
+        self.assertIn('Мест нет · 01.06.2099 · 14:00 · было 8 мест', ''.join(closed))
 
         closed_disabled, closed_disabled_channel, _ = case(
             'closed-disabled', [SLOT], [], 'increases_only', notify_on_closed=False
@@ -390,11 +390,11 @@ class AvailabilityDigestTests(unittest.TestCase):
 
         first, _, _ = case('first-seen', None, [SLOT], 'increases_only')
         first_text = ''.join(first)
-        self.assertIn('Впервые обнаружено · 8 мест', first_text)
+        self.assertIn('Впервые обнаружено · 01.06.2099 · 14:00 · сейчас 8 мест', first_text)
         self.assertNotIn('0 →', first_text)
 
         all_changes, _, _ = case('all-changes', [SLOT], [{**SLOT, 'seats': 5}], 'all_changes')
-        self.assertIn('Мест стало меньше: 8 → 5', ''.join(all_changes))
+        self.assertIn('01.06.2099 · 14:00 · мест: 8 → 5', ''.join(all_changes))
 
     def test_preference_and_layout_changes_during_wait_are_used_without_hiding_history(self):
         route = self.route()
@@ -541,7 +541,10 @@ class AvailabilityDigestTests(unittest.TestCase):
             parser.feed(page)
             parser.close()
             self.assertEqual(parser.stack, [])
-        self.assertEqual(sum(page.count('Впервые обнаружено · 8 мест') for page in pages), 100)
+        self.assertEqual(
+            sum(page.count('Впервые обнаружено · 01.06.2099 · 14:00 · сейчас 8 мест') for page in pages),
+            100,
+        )
 
         self.ready_all()
         with patch.object(bot, 'send_rich_message', return_value={'result': {'message_id': 777}}) as send:
