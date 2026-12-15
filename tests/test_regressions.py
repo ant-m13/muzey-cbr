@@ -1829,5 +1829,26 @@ exit 0
             self.assertIn(b'fixture-health', run.stderr)
 
 
+class WelcomeMessageTests(DatabaseCase):
+    def test_start_sends_links_and_keeps_settings_panel(self):
+        with patch.object(bot, 'STATUS_WEB_URL', 'https://example.org/?a=1&b=2'), \
+                patch.object(bot, 'TELEGRAM_ADMIN_CHANNEL_ID', '-100123'), \
+                patch.object(bot, 'send_message') as send, \
+                patch.object(bot, 'show_subscription_panel') as panel:
+            bot.handle_update({}, {'message': {'chat': {'id': 1, 'type': 'private'}, 'text': '/start'}})
+
+        message = send.call_args.args[1]
+        self.assertIn('href="https://t.me/ExcursionsCBR"', message)
+        self.assertIn('href="https://example.org/?a=1&amp;b=2"', message)
+        self.assertNotIn('-100123', message)
+        self.assertEqual(send.call_args.kwargs['parse_mode'], 'HTML')
+        self.assertEqual(send.call_args.kwargs['reply_markup'], bot.command_keyboard(1))
+        panel.assert_called_once_with(1, {A, B})
+
+    def test_welcome_uses_public_site_when_web_url_is_unset(self):
+        with patch.object(bot, 'STATUS_WEB_URL', ''):
+            self.assertIn('href="https://muzey-cbr.ru/"', bot.welcome_message())
+
+
 if __name__ == '__main__':
     unittest.main()

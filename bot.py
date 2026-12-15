@@ -140,6 +140,8 @@ PRIVACY_WEB_FILE = Path(__file__).parent / "web" / "privacy.html"
 CHANGES_WEB_FILE = Path(__file__).parent / "web" / "changes.html"
 CATALOG_BUNDLED_FILE = Path(__file__).parent / "catalog.json"
 STATUS_WEB_URL = os.environ.get("STATUS_WEB_URL", "").strip().rstrip("/")
+PUBLIC_SITE_URL = "https://muzey-cbr.ru/"
+PUBLIC_CHANNEL_URL = "https://t.me/ExcursionsCBR"
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_IDS = {value.strip() for value in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
 TELEGRAM_ADMIN_CHANNEL_ID = os.environ.get("TELEGRAM_ADMIN_CHANNEL_ID", "").strip()
@@ -822,6 +824,19 @@ def privacy_message() -> str:
     if STATUS_WEB_URL:
         lines.append(f"Подробности: {privacy_web_url()}")
     return "\n".join(lines)
+
+
+def welcome_message() -> str:
+    site_url = html.escape(STATUS_WEB_URL or PUBLIC_SITE_URL, quote=True)
+    channel_url = html.escape(PUBLIC_CHANNEL_URL, quote=True)
+    return (
+        "👋 <b>Бот экскурсий Музея Банка России</b>\n\n"
+        "Подпишитесь на уведомления о появлении свободных мест. "
+        "В настройках можно выбрать город, экскурсии и тип записи.\n\n"
+        f'📢 <a href="{channel_url}">Канал с обновлениями</a>\n'
+        f'🌐 <a href="{site_url}">Сайт с расписанием и историей доступности</a>\n\n'
+        "Быстрые команды доступны на клавиатуре ниже."
+    )
 
 
 def configure_bot_commands() -> None:
@@ -3960,7 +3975,8 @@ def handle_update(state: dict, update: dict, update_id: int | None = None) -> bo
         subscriptions = storage.get_subscriptions(DATABASE_FILE, chat_key)
         send_message(
             chat_id,
-            "Быстрые команды доступны на клавиатуре ниже.",
+            welcome_message(),
+            parse_mode="HTML",
             reply_markup=command_keyboard(chat_id),
         )
         show_subscription_panel(chat_id, subscriptions)
