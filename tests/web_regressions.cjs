@@ -203,12 +203,16 @@ const data = (
   }, '?view=available');
   await settle();
   // The actual table body ID is resolved from the inline script, so read its binding.
-  const lastMessage = () => page.run('rows.children.at(-1).children[0].textContent');
-  assert.match(lastMessage(), /Часть страниц/);
-  page.run('latestData.coverage.problem_routes = 0; renderAvailablePage(latestData)');
-  assert.match(lastMessage(), /не найдено/);
+  const emptyTitle = () => page.elements.get('empty-title').textContent;
+  assert.match(emptyTitle(), /пока не подтверждены/);
+  page.run('latestData.coverage.problem_routes = 0; latestData.coverage.total_routes = 1; renderAvailablePage(latestData)');
+  assert.match(emptyTitle(), /не найдено/);
   page.run('latestData.coverage.checked_routes = 0; renderAvailablePage(latestData)');
-  assert.match(lastMessage(), /ещё не завершилась/);
+  assert.match(emptyTitle(), /пока не подтверждены/);
+  page.run("searchInput.value = 'не найдено'; renderAvailablePage(latestData)");
+  assert.match(emptyTitle(), /Поиск/);
+  assert.equal(page.elements.get('empty-subscribe').hidden, true);
+  page.run("searchInput.value = ''");
   console.log('PASS all cities: partial coverage, confirmed no seats, startup, compact request');
   const lastSuccessEpoch = Date.UTC(2026, 11, 12, 7) / 1000;
   const populatedAllData = {monitored: true, coverage: {checked_routes: 2, total_routes: 4,

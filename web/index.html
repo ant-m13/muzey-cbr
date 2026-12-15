@@ -125,6 +125,9 @@
     .slot-link::after { content: " ↗"; margin-left: 4px; }
     .slot-link:hover { border-color: var(--green-dark); background: #d7e9e1; text-decoration: underline; }
     .footnote { margin: 14px 2px 0; color: #7a877f; font-size: 12px; line-height: 1.5; }
+    .empty-state { padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+    .empty-state h2 { margin: 0 0 8px; font-size: 20px; }
+    .empty-state p { margin: 0 0 14px; color: var(--muted); line-height: 1.5; }
     .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
     .error-banner.show { display: block; }
     .error-banner button { margin-left: 6px; border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; background: transparent; color: inherit; cursor: pointer; }
@@ -219,12 +222,17 @@
     <label class="table-search" for="search-input">Поиск по названию экскурсии
       <input id="search-input" type="search" placeholder="Введите название экскурсии" autocomplete="off">
     </label>
-    <div class="table-shell">
+    <div class="table-shell" id="results-table">
       <table>
         <thead><tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
+    <section class="empty-state" id="empty-state" aria-live="polite" hidden>
+      <h2 id="empty-title"></h2>
+      <p id="empty-description"></p>
+      <a class="view-link" id="empty-subscribe" href="https://t.me/ExcursionsCBR_Bot" target="_blank" rel="noopener noreferrer">Настроить уведомления</a>
+    </section>
     <p class="footnote">Таблица обновляется автоматически. Доступность мест может измениться до перехода на сайт бронирования.</p>
   </main>
   <script>
@@ -245,6 +253,11 @@
     const pageTitle = document.getElementById("page-title");
     const pageLead = document.getElementById("page-lead");
     const toplineLabel = document.getElementById("topline-label");
+    const resultsTable = document.getElementById("results-table");
+    const emptyState = document.getElementById("empty-state");
+    const emptyTitle = document.getElementById("empty-title");
+    const emptyDescription = document.getElementById("empty-description");
+    const emptySubscribe = document.getElementById("empty-subscribe");
     function isAvailableView() {
       const params = new URLSearchParams(window.location.search);
       return params.get("view") === "available" || (!params.has("branch") && params.get("view") !== "city");
@@ -485,6 +498,8 @@
     }
 
     function renderCityPage(data) {
+      resultsTable.hidden = false;
+      emptyState.hidden = true;
       renderHeader(data);
       citySelector.hidden = false;
       citySelect.disabled = false;
@@ -567,6 +582,8 @@
     }
 
     function renderAvailablePage(data) {
+      resultsTable.hidden = false;
+      emptyState.hidden = true;
       renderHeader(data);
       citySelector.hidden = false;
       citySelect.disabled = false;
@@ -625,12 +642,16 @@
       }
 
       if (!totalMatches) {
-        const waiting = data.coverage.checked_routes === 0;
-        appendEmptyRow(waiting
-          ? "Проверка доступности ещё не завершилась. Данные появятся после первого цикла мониторинга."
-          : data.coverage.problem_routes > 0 || hasStaleStatuses(data)
-          ? "Свободные места пока не подтверждены. Часть страниц ещё не проверена, устарела или временно недоступна."
-          : "Подходящих экскурсий со свободными местами не найдено.");
+        const incomplete = data.coverage.checked_routes < data.coverage.total_routes
+          || data.coverage.problem_routes > 0 || hasStaleStatuses(data);
+        resultsTable.hidden = true;
+        emptyState.hidden = false;
+        emptyTitle.textContent = query ? "Поиск не нашёл совпадений"
+          : incomplete ? "Свободные места пока не подтверждены" : "Сейчас свободных мест не найдено";
+        emptyDescription.textContent = query ? "Попробуйте другое название экскурсии."
+          : incomplete ? "Часть страниц записи ещё не проверена, устарела или временно недоступна."
+          : "Получите уведомление в Telegram, когда появятся места на выбранные экскурсии.";
+        emptySubscribe.hidden = Boolean(query);
       }
     }
 
@@ -643,6 +664,8 @@
     }
 
     function renderStatusPlaceholder(message) {
+      resultsTable.hidden = false;
+      emptyState.hidden = true;
       window.clearTimeout(freshnessTimer);
       freshnessTimer = null;
       latestData = null;
