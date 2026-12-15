@@ -107,11 +107,12 @@
     .last-success { color: #64736a; font-size: 11px; line-height: 1.4; }
     .slot-link {
       display: inline-flex; width: 100%; min-height: 34px; align-items: center; justify-content: center;
-      border: 1px solid var(--line); border-radius: 8px;
-      padding: 6px 8px; background: var(--paper); color: var(--ink); font-size: 12px;
+      border: 1px solid #72988c; border-radius: 8px;
+      padding: 6px 8px; background: var(--green-soft); color: var(--green-dark); font-size: 12px;
       font-weight: 650; text-align: center; text-decoration: none; white-space: nowrap;
     }
-    .slot-link:hover { border-color: var(--green); background: #fffbe1; }
+    .slot-link::after { content: " ↗"; margin-left: 4px; }
+    .slot-link:hover { border-color: var(--green-dark); background: #d7e9e1; text-decoration: underline; }
     .footnote { margin: 14px 2px 0; color: #7a877f; font-size: 12px; line-height: 1.5; }
     .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
     .error-banner.show { display: block; }
@@ -354,6 +355,8 @@
           link.target = "_blank";
           link.rel = "noopener noreferrer";
           link.textContent = `${weekdayDateLabel(slot.date)} · ${slot.time} · ${seatLabel(slot.seats)}`;
+          link.setAttribute("aria-label", `Перейти к записи на сайте музея, ${link.textContent}`);
+          link.title = "Перейти к записи на сайте музея";
           slots.append(link);
         }
         status.append(slots);
