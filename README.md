@@ -13,13 +13,14 @@ Telegram-бот проверяет страницы групповой и инд
 
 Для запуска через Docker на VPS нужны Docker Engine и Docker Compose plugin. Для запуска без Docker нужны Python 3.10+ и токен бота, созданного через [@BotFather](https://t.me/BotFather).
 
-Установите часовой пояс IANA на Windows и задайте токен в PowerShell:
+Установите зависимости, включая базу часовых поясов IANA для Windows, и задайте переменные в PowerShell:
 
 ```powershell
 py -m pip install -r requirements.txt
 $env:TELEGRAM_BOT_TOKEN = "токен_от_BotFather"
 $env:TELEGRAM_ADMIN_IDS = "ваш_числовой_Telegram_ID"
 $env:TELEGRAM_ADMIN_CHANNEL_ID = "@ExcursionsCBR"
+$env:STATUS_WEB_URL = "https://excursions.<ваш-домен>"
 py .\bot.py
 ```
 
@@ -92,16 +93,11 @@ CLOUDFLARE_TUNNEL_TOKEN=<токен из панели Cloudflare>
 COMPOSE_PROFILES=cloudflare
 ```
 
-4. Выполните `bash deploy/manage.sh update`. Для Tunnel используется закреплённый образ
+4. Выполните `bash deploy/manage.sh start`. Для Tunnel используется закреплённый образ
    `cloudflare/cloudflared:2026.12.0`; изменение версии выполняется отдельной правкой
-   `docker-compose.yml`. После обновления бот покажет кнопку «Открыть сайт» в `/settings`,
-   `/status` и уведомлениях.
+   `docker-compose.yml`. При заданном `STATUS_WEB_URL` кнопка «Открыть сайт» доступна в `/settings`.
 
 Tunnel устанавливает исходящее соединение с Cloudflare и не требует открывать входящий порт сайта на VPS. Для соединения `cloudflared` с Cloudflare разрешите исходящий порт `7844` по TCP/UDP. Данные таблицы публичные и не содержат список подписчиков.
-
-Для зоны `muzey-cbr.ru` на тарифе Free используется одно правило Rate Limiting. Оно объединяет проверку утёкших учётных данных с ограничением путей `/api/status`, `/api/changes` и `/api/miniapp/settings`. Порог составляет 5 запросов за 10 секунд на IP с блокировкой на 10 секунд. Счётчик общий для совпадений правила, включая указанные пути на других хостах зоны. Правило управляется в Cloudflare в разделе Security → Security rules. При изменении тарифа можно выделить API в отдельное правило с собственным порогом.
-
-Данные публичной таблицы доступны любому посетителю. Ограничение частоты затрудняет массовый сбор с одного IP, но не исключает медленный или распределённый сбор. Проверка подписи Telegram для изменения настроек Mini App остаётся обязательной.
 
 ## Docker на VPS и ручное обновление из Git
 
@@ -112,7 +108,7 @@ GitHub Actions выполняет изолированные регрессио�
 Первоначальная настройка:
 
 ```sh
-git clone https://github.com/ant-m13/museum-excursion-watcher.git /opt/museum-excursion-watcher
+git clone https://github.com/ant-m13/muzey-cbr.git /opt/museum-excursion-watcher
 cd /opt/museum-excursion-watcher
 cp .env.example .env
 nano .env
