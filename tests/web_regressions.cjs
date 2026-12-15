@@ -342,6 +342,9 @@ const data = (
   navigationPage.run(`renderCityPage(${JSON.stringify(citySortFixture)})`);
   assert.deepEqual(navigationPage.elements.get('rows').children.map((row) => row.children[0].children[0].textContent),
     ['Ранняя', 'Поздняя', 'Арбуз', 'Яблоко']);
+  assert.equal(navigationPage.elements.get('city-subscribe').hidden, true);
+  navigationPage.run(`renderCityPage(${JSON.stringify(cityPayload('city-a'))})`);
+  assert.equal(navigationPage.elements.get('city-subscribe').hidden, false);
 
   let resolveSlowCity;
   let resolveSlowAllCities;
