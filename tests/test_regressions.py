@@ -1638,8 +1638,20 @@ class HTTPTests(DatabaseCase):
         with urllib.request.urlopen(self.base + '/privacy') as response:
             self.assertEqual(response.status, 200)
             page = response.read().decode('utf-8')
-        self.assertIn('<title>Данные и конфиденциальность · Экскурсии</title>', page)
+        self.assertIn('<title>Данные и конфиденциальность · Мониторинг экскурсий</title>', page)
         self.assertIn('/delete_me', page)
+        self.assertIn('mailto:privacy@muzey-cbr.ru', page)
+
+    def test_public_site_metadata_assets(self):
+        for path, content_type in (
+            ('/robots.txt', 'text/plain'),
+            ('/sitemap.xml', 'application/xml'),
+            ('/social-preview.png', 'image/png'),
+        ):
+            with self.subTest(path=path), urllib.request.urlopen(self.base + path) as response:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.headers['Content-Type'].startswith(content_type))
+                self.assertTrue(response.read())
 
     def test_sqlite_errors_are_503(self):
         with patch.object(storage, 'get_statuses', side_effect=sqlite3.OperationalError('database locked')):
