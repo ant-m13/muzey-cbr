@@ -349,6 +349,11 @@ const data = (
   assert.equal(navigationPage.elements.get('city-subscribe').hidden, true);
   navigationPage.run(`renderCityPage(${JSON.stringify(cityPayload('city-a'))})`);
   assert.equal(navigationPage.elements.get('city-subscribe').hidden, false);
+  assert.equal(navigationPage.elements.get('city-availability-message').textContent, 'Свободных мест нет');
+  const incompleteCity = cityPayload('city-a');
+  incompleteCity.coverage.problem_routes = 1;
+  navigationPage.run(`renderCityPage(${JSON.stringify(incompleteCity)})`);
+  assert.equal(navigationPage.elements.get('city-availability-message').textContent, 'Свободные места пока не подтверждены');
 
   let resolveSlowCity;
   let resolveSlowAllCities;

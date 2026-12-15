@@ -128,7 +128,8 @@
     .empty-state { padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
     .empty-state h2 { margin: 0 0 8px; font-size: 20px; }
     .empty-state p { margin: 0 0 14px; color: var(--muted); line-height: 1.5; }
-    .city-subscribe { margin-bottom: 14px; }
+    .city-subscribe { margin: 0 0 10px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .city-subscribe a { color: var(--green-dark); font-weight: 650; text-underline-offset: 3px; }
     .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
     .error-banner.show { display: block; }
     .error-banner button { margin-left: 6px; border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; background: transparent; color: inherit; cursor: pointer; }
@@ -223,11 +224,10 @@
     <label class="table-search" for="search-input">Поиск по названию экскурсии
       <input id="search-input" type="search" placeholder="Введите название экскурсии" autocomplete="off">
     </label>
-    <section class="empty-state city-subscribe" id="city-subscribe" aria-live="polite" hidden>
-      <h2>Нет подтверждённых свободных мест в городе</h2>
-      <p>Выберите интересующие экскурсии в Telegram, чтобы получить уведомление о появлении мест.</p>
-      <a class="view-link" href="https://t.me/ExcursionsCBR_Bot" target="_blank" rel="noopener noreferrer">Настроить уведомления</a>
-    </section>
+    <p class="city-subscribe" id="city-subscribe" aria-live="polite" hidden>
+      <span id="city-availability-message"></span> ·
+      <a href="https://t.me/ExcursionsCBR_Bot" target="_blank" rel="noopener noreferrer">Настроить уведомления ↗</a>
+    </p>
     <div class="table-shell" id="results-table">
       <table>
         <thead><tr><th>Экскурсия</th><th>Группы</th><th>Индивидуально</th></tr></thead>
@@ -265,6 +265,7 @@
     const emptyDescription = document.getElementById("empty-description");
     const emptySubscribe = document.getElementById("empty-subscribe");
     const citySubscribe = document.getElementById("city-subscribe");
+    const cityAvailabilityMessage = document.getElementById("city-availability-message");
     function isAvailableView() {
       const params = new URLSearchParams(window.location.search);
       return params.get("view") === "available" || (!params.has("branch") && params.get("view") !== "city");
@@ -519,6 +520,14 @@
       resultsTable.hidden = false;
       emptyState.hidden = true;
       citySubscribe.hidden = !data.excursions.length || data.excursions.some(firstAvailableSession);
+      if (!citySubscribe.hidden) {
+        const incomplete = data.coverage.checked_routes < data.coverage.total_routes
+          || data.coverage.problem_routes > 0 || data.excursions.some((excursion) =>
+            Object.values(excursion.availability).some((status) => statusIsStale(status)
+              || !["none", "no_route"].includes(status.state))
+          );
+        cityAvailabilityMessage.textContent = incomplete ? "Свободные места пока не подтверждены" : "Свободных мест нет";
+      }
       renderHeader(data);
       citySelector.hidden = false;
       citySelect.disabled = false;
