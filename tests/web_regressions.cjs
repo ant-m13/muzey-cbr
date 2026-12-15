@@ -298,12 +298,12 @@ const data = (
   navigationPage.emitWindow('popstate');
   await settle();
   assert.ok(navigationRequests.at(-1).includes('all=1'));
-  assert.equal(navigationPage.elements.get('city-select').disabled, true);
+  assert.equal(navigationPage.elements.get('city-select').disabled, false);
   assert.equal(navigationPage.elements.get('.city-selector').hidden, false);
   navigationPage.updateLocation('/?view=available&branch=city-b');
   navigationPage.emitWindow('popstate');
   await settle();
-  assert.equal(navigationPage.elements.get('city-select').value, 'city-b');
+  assert.equal(navigationPage.elements.get('city-select').value, '');
   navigationPage.updateLocation('/?branch=city-b');
   navigationPage.emitWindow('popstate');
   await settle();
@@ -311,6 +311,19 @@ const data = (
   assert.equal(navigationPage.elements.get('city-select').disabled, false);
   assert.equal(navigationPage.elements.get('topline-label').textContent, 'Музей Банка России · Город city-b');
   console.log('PASS city navigation: URL, API, selector, title and rows follow back/forward in both modes');
+
+  const defaultRequests = [];
+  const defaultPage = surface('index.html', async (url) => {
+    defaultRequests.push(url);
+    return response(url.includes('all=1') ? allCitiesPayload : cityPayload('city-b'));
+  });
+  await settle();
+  assert.ok(defaultRequests[0].includes('all=1'));
+  defaultPage.elements.get('city-select').value = 'city-b';
+  defaultPage.elements.get('city-select').listeners.change[0]();
+  await settle();
+  assert.equal(new URL(defaultRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-b');
+  assert.equal(defaultPage.location.search, '?branch=city-b');
 
   let resolveSlowCity;
   let resolveSlowAllCities;

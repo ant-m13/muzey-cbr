@@ -230,7 +230,11 @@
     const pageTitle = document.getElementById("page-title");
     const pageLead = document.getElementById("page-lead");
     const toplineLabel = document.getElementById("topline-label");
-    let availableView = new URLSearchParams(window.location.search).get("view") === "available";
+    function isAvailableView() {
+      const params = new URLSearchParams(window.location.search);
+      return params.get("view") === "available" || (!params.has("branch") && params.get("view") !== "city");
+    }
+    let availableView = isAvailableView();
     let latestData = null;
     let latestDataKey = null;
     let receivedAt = null;
@@ -244,9 +248,9 @@
     }
 
     function syncViewFromUrl() {
-      availableView = new URLSearchParams(window.location.search).get("view") === "available";
+      availableView = isAvailableView();
       citySelect.value = selectedCity();
-      citySelect.disabled = availableView;
+      citySelect.disabled = false;
     }
 
     function updateCityNavigation(cities, selectedCode, visible) {
@@ -428,8 +432,8 @@
       rows.append(emptyRow);
     }
 
-    function renderCityOptions(cities, selectedCode) {
-      citySelect.replaceChildren(...cities.map((city) => {
+    function renderCityOptions(cities, selectedCode, includeAll = false) {
+      const options = cities.map((city) => {
         const code = city.code || city.city_code;
         const option = document.createElement("option");
         option.value = code;
@@ -441,7 +445,14 @@
         } else if (city.availability_state === "none") option.textContent += " · мест нет";
         else if (city.availability_state === "unknown") option.textContent += " · нет данных";
         return option;
-      }));
+      });
+      if (includeAll) {
+        const allCities = document.createElement("option");
+        allCities.value = "";
+        allCities.textContent = "Все города · выбрать город";
+        options.unshift(allCities);
+      }
+      citySelect.replaceChildren(...options);
       citySelect.value = selectedCode;
     }
 
@@ -530,11 +541,11 @@
     function renderAvailablePage(data) {
       renderHeader(data);
       citySelector.hidden = false;
-      citySelect.disabled = true;
-      renderCityOptions(data.cities, selectedCity());
-      updateCityNavigation(data.cities, selectedCity(), false);
+      citySelect.disabled = false;
+      renderCityOptions(data.cities, "", true);
+      updateCityNavigation([], "", false);
       availableLink.hidden = true;
-      cityViewLink.hidden = false;
+      cityViewLink.hidden = true;
       const cityPageUrl = new URL("/", window.location.origin);
       cityPageUrl.searchParams.set("branch", selectedCity());
       cityViewLink.href = `${cityPageUrl.pathname}${cityPageUrl.search}`;
@@ -615,7 +626,7 @@
       toplineLabel.textContent = "Музей Банка России · данные загружаются";
       pageTitle.textContent = availableView ? "Свободные места на экскурсии" : "Мониторинг мест на экскурсии";
       citySelector.hidden = false;
-      citySelect.disabled = availableView;
+      citySelect.disabled = true;
       availableLink.hidden = availableView;
       cityViewLink.hidden = !availableView;
       updateCityNavigation([], "", false);
@@ -733,6 +744,7 @@
     });
     citySelect.addEventListener("change", () => {
       const url = new URL(window.location.href);
+      url.searchParams.delete("view");
       url.searchParams.set("branch", citySelect.value);
       navigateTo(url);
     });
