@@ -49,8 +49,8 @@
     .notice.error { background: var(--red-soft); color: var(--red); }
     .retry { margin-left: 8px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-weight: 750; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
     .notice.empty { display: block; border: 1px solid var(--line); background: var(--paper); color: var(--muted); text-align: center; }
-    .feed { display: grid; gap: 12px; }
-    .event { overflow: hidden; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: 0 8px 24px #29292908; }
+    .feed { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 12px; }
+    .event { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: 0 8px 24px #29292908; }
     .event-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 16px; border-bottom: 1px solid var(--line); padding: 14px 17px; }
     .event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
     .date { color: var(--ink); font-size: 13px; font-weight: 700; }
@@ -60,17 +60,17 @@
     .event-body { padding: 15px 17px 17px; }
     .relations { display: grid; gap: 7px; margin: 0 0 14px; }
     .relation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; font-size: 13px; line-height: 1.4; }
-    .city-tag { min-height: 28px; border: 1px solid #eadb75; border-radius: 999px; padding: 5px 10px; background: #fff9d6; color: #5e4d00; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .city-tag { max-width: 100%; min-height: 28px; overflow-wrap: anywhere; border: 1px solid #eadb75; border-radius: 999px; padding: 5px 10px; background: #fff9d6; color: #5e4d00; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
     .city-tag:hover { border-color: #d4bd20; background: #fff4a8; }
     .city-tag[aria-pressed="true"] { border-color: #d4bd20; background: #fff4a8; }
-    .excursion { color: var(--ink); font-weight: 700; text-decoration: none; }
+    .excursion { min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-weight: 700; text-decoration: none; }
     .excursion:hover { text-decoration: underline; text-underline-offset: 3px; }
     .state { display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; border-radius: 999px; padding: 6px 10px; background: var(--green-soft); color: #063e32; font-size: 12px; font-weight: 700; }
     .state.none { background: var(--red-soft); color: var(--red); }
     .sessions { margin: 13px 0 0; border-top: 1px solid var(--line); padding-top: 11px; }
     .sessions h2 { margin: 0 0 8px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
     .sessions ul { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
-    .sessions li { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fffdf0; font-size: 12px; font-weight: 650; }
+    .sessions li { max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fffdf0; font-size: 12px; font-weight: 650; }
     .session-link { color: inherit; text-decoration: none; }
     .session-link:hover { text-decoration: underline; text-underline-offset: 3px; }
     .more-wrap { display: flex; justify-content: center; margin: 17px 0 0; }

@@ -368,6 +368,12 @@ const data = (
   assert.doesNotThrow(() => new vm.Script(changesScripts[0][1]));
   assert.ok(changesPage.includes('fetch(`/api/changes?${params.toString()}`'));
   assert.ok(changesPage.includes('@media (max-width: 720px)'));
+  assert.ok(changesPage.includes('grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr))'));
+  const indexPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
+  const pageWidthRule = /\.page\s*\{\s*width:[^;]+;/g;
+  assert.deepEqual(changesPage.match(pageWidthRule), indexPage.match(pageWidthRule));
+  assert.ok(changesPage.includes('scrollbar-gutter: stable'));
+  assert.ok(indexPage.includes('scrollbar-gutter: stable'));
   assert.ok(!changesPage.includes('id="city-filter"'));
   const changesRequests = [];
   const session = (time, seats) => ({date: '01.02.2027', time, seats});
