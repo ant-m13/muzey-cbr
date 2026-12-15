@@ -366,6 +366,17 @@
       return `Последняя успешная проверка: ${values.day}.${values.month}.${values.year} ${values.hour}:${values.minute} МСК`;
     }
 
+    function combinedLastSuccessLabel(groupEpoch, individualEpoch) {
+      const prefix = "Последняя успешная проверка: ";
+      const group = lastSuccessLabel(groupEpoch);
+      const individual = lastSuccessLabel(individualEpoch);
+      if (group === individual) {
+        return group.startsWith(prefix) ? `Проверено ${group.slice(prefix.length)}` : group;
+      }
+      const shortLabel = (label) => label.startsWith(prefix) ? label.slice(prefix.length) : "нет данных";
+      return `Группы — ${shortLabel(group)} · Индивидуально — ${shortLabel(individual)}`;
+    }
+
     function availabilityCell(result) {
       const cell = document.createElement("td");
       const status = document.createElement("div");
@@ -462,7 +473,7 @@
         cell.append(makeBadge("Свободных мест нет", "none"));
         const checked = document.createElement("span");
         checked.className = "last-success";
-        checked.textContent = `Группы — ${lastSuccessLabel(group.last_success_epoch)}. Индивидуально — ${lastSuccessLabel(individual.last_success_epoch)}.`;
+        checked.textContent = combinedLastSuccessLabel(group.last_success_epoch, individual.last_success_epoch);
         cell.append(checked);
         row.append(cell);
       } else {

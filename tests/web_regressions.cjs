@@ -268,6 +268,10 @@ const data = (
     target_audience: [], availability: {group: {state: 'none'}, individual: {state: 'none'}}});`);
   assert.equal(page.run('rows.children[0].children[1].colSpan'), 2);
   assert.equal(page.run('rows.children[0].children[1].children[0].textContent'), 'Свободных мест нет');
+  assert.equal(page.run(`combinedLastSuccessLabel(${lastSuccessEpoch}, ${lastSuccessEpoch + 30})`),
+    'Проверено 12.12.2026 10:00 МСК');
+  assert.equal(page.run(`combinedLastSuccessLabel(${lastSuccessEpoch}, ${lastSuccessEpoch + 60})`),
+    'Группы — 12.12.2026 10:00 МСК · Индивидуально — 12.12.2026 10:01 МСК');
 
   const navigationRequests = [];
   const cityPayload = (code) => ({
