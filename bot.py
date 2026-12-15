@@ -2474,15 +2474,16 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
-        if path == "/favicon.svg":
-            favicon_file = Path(__file__).parent / "web" / "favicon.svg"
+        if path in ("/favicon.svg", "/social-preview.png"):
+            asset_file = Path(__file__).parent / "web" / path.lstrip("/")
             try:
-                payload = favicon_file.read_bytes()
+                payload = asset_file.read_bytes()
             except OSError:
-                self.send_error(500, "Favicon is unavailable")
+                self.send_error(500, "Asset is unavailable")
                 return
             self.send_response(200)
-            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            content_type = "image/svg+xml; charset=utf-8" if path == "/favicon.svg" else "image/png"
+            self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "public, max-age=86400")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
