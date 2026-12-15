@@ -114,6 +114,7 @@
     .footnote { margin: 14px 2px 0; color: #7a877f; font-size: 12px; line-height: 1.5; }
     .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
     .error-banner.show { display: block; }
+    .error-banner button { margin-left: 6px; border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; background: transparent; color: inherit; cursor: pointer; }
     @media (max-width: 720px) {
       .page { width: min(100% - 24px, 560px); padding: 20px 0 36px; }
       h1 { margin-top: 6px; }
@@ -195,7 +196,10 @@
         <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
       </div>
     </section>
-    <div class="error-banner" id="error" role="status">Не удалось загрузить статусы. Попробуйте обновить страницу.</div>
+    <div class="error-banner" id="error" role="status">
+      <span id="error-message"></span>
+      <button id="retry-status" type="button">Повторить</button>
+    </div>
     <p class="monitoring-note" id="monitoring-note" hidden></p>
     <label class="table-search" for="search-input">Поиск по названию экскурсии
       <input id="search-input" type="search" placeholder="Введите название экскурсии" autocomplete="off">
@@ -212,6 +216,8 @@
     const rows = document.getElementById("rows");
     const checkedAt = document.getElementById("checked-at");
     const errorBanner = document.getElementById("error");
+    const errorMessage = document.getElementById("error-message");
+    const retryStatus = document.getElementById("retry-status");
     const refreshButton = document.getElementById("refresh");
     const citySelect = document.getElementById("city-select");
     const citySelector = document.querySelector(".city-selector");
@@ -227,6 +233,7 @@
     let availableView = new URLSearchParams(window.location.search).get("view") === "available";
     let latestData = null;
     let latestDataKey = null;
+    let receivedAt = null;
 
     function currentDataKey() {
       return availableView ? "available" : `city:${selectedCity()}`;
@@ -582,6 +589,8 @@
       freshnessTimer = null;
       latestData = null;
       latestDataKey = null;
+      receivedAt = null;
+      errorBanner.classList.remove("show");
       checkedAt.textContent = "";
       monitoringNote.hidden = true;
       toplineLabel.textContent = "Музей Банка России · данные загружаются";
@@ -643,14 +652,21 @@
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (requestId !== statusRequestId) return;
+        receivedAt = new Intl.DateTimeFormat("ru-RU", {
+          timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "medium",
+        }).format(new Date());
         render(data);
         errorBanner.classList.remove("show");
       } catch (error) {
         if (requestId === statusRequestId && (timedOut || error.name !== "AbortError")) {
           errorBanner.classList.add("show");
           if (latestDataKey !== requestKey) {
-            renderStatusPlaceholder("Данные не загружены. Нажмите «Обновить», чтобы повторить загрузку.");
+            renderStatusPlaceholder("Данные пока недоступны.");
+            errorBanner.classList.add("show");
           }
+          errorMessage.textContent = receivedAt
+            ? `Не удалось обновить статусы. Показаны последние полученные данные от ${receivedAt} МСК.`
+            : "Не удалось загрузить статусы. Попробуйте ещё раз.";
         }
       } finally {
         window.clearTimeout(timeout);
@@ -671,6 +687,10 @@
     }
 
     refreshButton.addEventListener("click", async () => {
+      await loadStatus();
+      scheduleStatusRefresh();
+    });
+    retryStatus.addEventListener("click", async () => {
       await loadStatus();
       scheduleStatusRefresh();
     });

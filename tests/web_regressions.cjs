@@ -363,6 +363,17 @@ const data = (
   assert.equal(renderedRowText(), 'Маршрут city-b');
   console.log('PASS search: ignores mismatched data during slow, late, failed and retried requests');
 
+  let statusAttempt = 0;
+  const retryPage = surface('index.html', async () => ++statusAttempt === 2
+    ? response({}, 503) : response(allCitiesPayload), '?view=available');
+  await settle();
+  await retryPage.run('loadStatus()');
+  assert.equal(retryPage.elements.get('error').classList.contains('show'), true);
+  assert.match(retryPage.elements.get('error-message').textContent, /последние полученные данные/);
+  await retryPage.elements.get('retry-status').listeners.click[0]();
+  assert.equal(retryPage.elements.get('error').classList.contains('show'), false);
+  console.log('PASS status retry: last snapshot is labelled and warning clears after recovery');
+
   const changesPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'changes.html'), 'utf8');
   const changesScripts = [...changesPage.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(changesScripts.length, 1);
