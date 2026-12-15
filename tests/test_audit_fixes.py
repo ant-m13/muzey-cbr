@@ -555,19 +555,17 @@ class NotificationAuditTests(DatabaseCase):
         self.assertEqual(row['state'], 'sent')
         self.assertEqual(row['expires_at'], expires_at)
 
-    def test_layout_change_during_render_rebuilds_latest_format(self):
+    def test_status_layout_change_during_digest_render_keeps_common_format(self):
         storage.set_subscriptions(self.db, 1, {A, B}, status_layout='table')
         self.scan({'state': 'available', 'slots': [SLOT]})
         original_render = bot._build_availability_digest_pages
         render_count = 0
-        changed = False
 
         def render_then_change_layout(notification, recipient):
-            nonlocal changed, render_count
+            nonlocal render_count
             pages = original_render(notification, recipient)
             render_count += 1
-            if not changed:
-                changed = True
+            if render_count == 1:
                 storage.set_subscriptions(self.db, 1, {A, B}, status_layout='vertical')
             return pages
 
@@ -575,18 +573,10 @@ class NotificationAuditTests(DatabaseCase):
                 patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
 
-        send.assert_not_called()
-        self.assertEqual(render_count, 2)
-        self.assertEqual(self.rows()[0]['state'], 'pending')
-        with storage._connection(self.db) as connection:
-            connection.execute(
-                'UPDATE notification_outbox SET available_at = ? WHERE state = ?',
-                (time.time() - 1, 'pending'),
-            )
-        with patch.object(bot, 'send_rich_message') as send:
-            self.assertTrue(bot.deliver_one_notification())
         send.assert_called_once()
-        self.assertIn('<h3>', send.call_args.args[1])
+        self.assertEqual(render_count, 2)
+        self.assertIn('<h3>#', send.call_args.args[1])
+        self.assertIn('<b>Сеансы</b>', send.call_args.args[1])
         self.assertNotIn('<table', send.call_args.args[1])
 
     def test_repeated_summary_changes_defer_with_original_expiry(self):
@@ -894,8 +884,8 @@ class NotificationAuditTests(DatabaseCase):
                 self.assertIn('Первая', message)
                 self.assertNotIn('Вторая', message)
                 self.assertIn('01.01.2099 · 14:00', message)
-                self.assertIn('Впервые обнаружено · сейчас 3 места', message)
-                self.assertEqual(message.count('Впервые обнаружено ·'), 1)
+                self.assertIn('01.01.2099 · 14:00 · мест: 3', message)
+                self.assertEqual(message.count('мест: 3'), 1)
             self.assertEqual(renderer.call_count, 2)
 
     def test_subscription_changes_before_delivery(self):
@@ -931,7 +921,7 @@ class NotificationAuditTests(DatabaseCase):
             self.assertFalse(bot.deliver_one_notification())
         send.assert_called_once()
         self.assertIn('01.01.2099 · 14:00', send.call_args.args[1])
-        self.assertIn('🔴 Мест больше нет · было 3 места', send.call_args.args[1])
+        self.assertIn('01.01.2099 · 14:00 · мест нет (было 3)', send.call_args.args[1])
         rows = self.rows()
         self.assertEqual([row['state'] for row in rows], ['cancelled', 'sent'])
         self.assertTrue(rows[1]['sent_at'])
@@ -1076,7 +1066,7 @@ class ApiAuditTests(DatabaseCase):
         digest = send.call_args.args[1]
         self.assertIn('Действующая', digest)
         self.assertIn('01.01.2099 · 14:00', digest)
-        self.assertIn('🟢 Новый сеанс · 3 места', digest)
+        self.assertIn('01.01.2099 · 14:00 · +3 места', digest)
         self.assertIn(URL + '?b', digest)
         self.assertNotIn('Приостановленная', digest)
     def test_single_request_uses_one_clock_and_preserves_source_slot(self):

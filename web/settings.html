@@ -130,7 +130,7 @@
     <p class="meta"><a href="/privacy">Данные и конфиденциальность</a></p>
     <div class="summary" id="summary" hidden></div>
     <div class="layout-setting" id="layout-setting" hidden>
-      <label class="field" for="status-layout">Формат статуса и уведомлений
+      <label class="field" for="status-layout">Формат команды /status
         <select id="status-layout">
           <option value="">По умолчанию</option>
           <option value="table">Таблица с сеансами по строкам</option>
@@ -138,6 +138,7 @@
         </select>
       </label>
       <p class="meta" id="layout-default"></p>
+      <p class="meta">Уведомления об изменениях всегда показываются карточками.</p>
     </div>
     <div class="layout-setting" id="notification-mode-setting" hidden>
       <label class="field" for="availability-notification-mode">Режим личных уведомлений
@@ -554,7 +555,7 @@
         originalNotificationMode = notificationMode;
         notifyOnClosed = result.notify_on_closed_availability !== false;
         originalNotifyOnClosed = notifyOnClosed;
-        layoutDefault.textContent = `При выборе «По умолчанию» бот отправляет сообщения в формате «${layoutName(result.default_status_layout || "vertical")}».`;
+        layoutDefault.textContent = `При выборе «По умолчанию» команда /status использует формат «${layoutName(result.default_status_layout || "vertical")}».`;
         layoutSetting.hidden = false;
         notificationModeSetting.hidden = false;
         closedNotificationSetting.hidden = false;

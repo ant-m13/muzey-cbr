@@ -44,6 +44,11 @@ class HTMLBalanceParser(html.parser.HTMLParser):
         if tag not in self.VOID_TAGS:
             self.stack.append(tag)
 
+    def handle_startendtag(self, tag, attrs):
+        if tag not in self.VOID_TAGS:
+            self.handle_starttag(tag, attrs)
+            self.handle_endtag(tag)
+
     def handle_endtag(self, tag):
         if not self.stack or self.stack.pop() != tag:
             raise AssertionError(f'Некорректный HTML: закрывается {tag}, стек {self.stack}')
@@ -197,22 +202,78 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertEqual({event['status_key'] for event in channel['events']}, {KEY_A, KEY_B})
         first_user_message = ''.join(self.build('1'))
         self.assertIn('Экскурсия А', first_user_message)
-        self.assertEqual(first_user_message.count('<h3>Тестовый город</h3>'), 1)
+        self.assertEqual(first_user_message.count('<h3>#Тестовый_город</h3>'), 1)
         self.assertNotIn('Изменилось:</b>', first_user_message)
         self.assertNotIn('Экскурсия А', ''.join(self.build('2')))
         channel_message = ''.join(self.build('-100123'))
-        self.assertIn('<h2>Изменения доступности</h2>', channel_message)
+        self.assertEqual(first_user_message, channel_message)
+        self.assertNotIn('Изменения доступности', channel_message)
         self.assertIn('Проверено ', channel_message)
-        self.assertEqual(channel_message.count('<h3>Тестовый город</h3>'), 1)
-        self.assertIn('👥 Группы · <a href=', channel_message)
-        self.assertIn('Впервые обнаружено · сейчас 8 мест', channel_message)
+        self.assertEqual(channel_message.count('<h3>#Тестовый_город</h3>'), 1)
+        self.assertIn('👥 Групповая запись', channel_message)
+        self.assertIn('🟢 Есть доступные сеансы', channel_message)
+        self.assertIn('01.06.2099 · 14:00 · мест: 8', channel_message)
         self.assertNotIn('Изменилось:</b>', channel_message)
-        self.assertIn('<hr/><p>#Тестовый_город</p>', channel_message)
+        self.assertNotIn('<p>#Тестовый_город</p>', channel_message)
+        self.assertIn('Проверено ', first_user_message)
         self.assertNotIn('часть 1 из 1', channel_message)
         self.assertNotIn('За окно зафиксировано', channel_message)
 
         storage.set_subscriptions(self.db, '1', route_b['subscription_keys'])
         self.assertNotIn('Экскурсия А', ''.join(self.build('1')))
+
+    def test_shared_route_preserves_all_selected_excursions_in_both_formats(self):
+        bot.CATALOG = make_catalog([
+            ('a', 'Экскурсия А', URL_A),
+            ('b', 'Экскурсия Б', URL_A),
+        ])
+        route = bot.catalog_booking_routes(bot.CATALOG)[0]
+        self.set_user('1', route['subscription_keys'], layout='table')
+        self.set_user('2', {'catalog:digest-test:a|group'}, layout='vertical')
+        self.save_route(route, [SLOT], 'shared-initial')
+        self.save_route(route, [{**SLOT, 'seats': 5}], 'shared-change')
+
+        channel = ''.join(self.build('-100123'))
+        self.assertEqual(''.join(self.build('1')), channel)
+        personal = ''.join(self.build('2'))
+        self.assertIn('Экскурсия А', personal)
+        self.assertNotIn('Экскурсия Б', personal)
+        self.assertIn('Экскурсия Б', channel)
+        self.assertEqual(channel.count('<h3>#Тестовый_город</h3>'), 1)
+        self.assertEqual(channel.count('мест: 8 → 5'), 2)
+
+    def test_card_state_uses_full_snapshot_and_links_only_available_sessions(self):
+        route = self.route()
+        self.save_route(route, [SLOT, OTHER_SLOT], 'baseline', channel=False)
+        self.set_user('1', route['subscription_keys'])
+        self.save_route(route, [{**OTHER_SLOT, 'seats': 7}], 'mixed-change')
+        message = ''.join(self.build('1'))
+        self.assertIn('🟢 Есть доступные сеансы', message)
+        self.assertNotIn('🔴 Доступных сеансов нет', message)
+        self.assertIn('<p>01.06.2099 · 14:00 · мест нет (было 8)</p>', message)
+        self.assertIn(f'<a href="{URL_A}">02.06.2099 · 14:00 · мест: 4 → 7</a>', message)
+        self.assertIn('<b>Сеансы</b>', message)
+
+    def test_booking_modes_share_title_and_keep_separate_states_and_links(self):
+        individual_url = URL_A.replace('reservation-group', 'reservation-individual')
+        bot.CATALOG = make_catalog()
+        bot.CATALOG['cities'][0]['excursions'][0]['reservation_urls']['individual'] = individual_url
+        routes = {route['mode']: route for route in bot.catalog_booking_routes(bot.CATALOG)}
+        group = routes['group']
+        individual = routes['individual']
+        self.set_user('1', group['subscription_keys'])
+        self.save_route(group, [SLOT], 'group-initial')
+        self.save_route(individual, [OTHER_SLOT], 'individual-initial')
+        self.save_route(group, [], 'group-closed')
+
+        channel = ''.join(self.build('-100123'))
+        personal = ''.join(self.build('1'))
+        self.assertEqual(channel.count('Экскурсия А'), 1)
+        self.assertIn('👥 Групповая запись<br/>🔴 Доступных сеансов нет', channel)
+        self.assertIn('🚶 Индивидуальная запись<br/>🟢 Есть доступные сеансы', channel)
+        self.assertIn(f'<a href="{individual_url}">02.06.2099 · 14:00 · мест: 4</a>', channel)
+        self.assertNotIn('🚶 Индивидуальная запись', personal)
+        self.assertNotIn(individual_url, personal)
 
     def test_100_events_survive_restart_and_use_one_queue_row(self):
         route = self.route()
@@ -236,8 +297,8 @@ class AvailabilityDigestTests(unittest.TestCase):
         summary = ''.join(self.build('1'))
         self.assertNotIn('За окно зафиксировано', summary)
         self.assertNotIn('страница 1 из 1', summary)
-        self.assertIn('Пн, 01.06.2099 · 14:00', summary)
-        self.assertIn('🟢 Мест стало больше: 1 → 100', summary)
+        self.assertIn('01.06.2099 · 14:00', summary)
+        self.assertIn('мест: 1 → 100', summary)
         self.assertNotIn('0 →', summary)
 
         self.ready_all()
@@ -282,8 +343,8 @@ class AvailabilityDigestTests(unittest.TestCase):
             page = ''.join(self.build(chat_id))
             self.assertNotIn(SLOT['date'], page)
             self.assertIn(OTHER_SLOT['date'], page)
-            self.assertIn('Вт, 02.06.2099 · 14:00', page)
-            self.assertIn('🟢 Мест стало больше: 4 → 7', page)
+            self.assertIn('02.06.2099 · 14:00', page)
+            self.assertIn('мест: 4 → 7', page)
 
     def test_increases_only_ignores_temporary_growth_that_is_gone_by_send(self):
         route = self.route()
@@ -317,10 +378,11 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertEqual(by_session[('02.06.2099', '14:00')]['kind'], 'closed')
         self.assertIsNone(by_session[('02.06.2099', '14:00')]['current_seats'])
         self.assertEqual(by_session[('03.06.2099', '14:00')]['kind'], 'new')
-        self.assertIn('Закрыт', bot._digest_change_label(by_session[('02.06.2099', '14:00')]))
+        self.assertEqual(bot._digest_session_label(by_session[('02.06.2099', '14:00')]),
+                         '02.06.2099 · 14:00 · мест нет (было 4)')
         first = bot.availability_seat_changes(None, {'state': 'available', 'slots': [SLOT]})
         self.assertEqual(first[0]['kind'], 'first_seen')
-        self.assertIn('Впервые обнаружено: 8', bot._digest_change_label(first[0]))
+        self.assertEqual(bot._digest_session_label(first[0]), '01.06.2099 · 14:00 · мест: 8')
 
     def test_all_changes_is_default_and_only_when_places_filter_uses_final_state(self):
         route = self.route()
@@ -359,8 +421,8 @@ class AvailabilityDigestTests(unittest.TestCase):
             'decrease', [SLOT], [{**SLOT, 'seats': 5}], 'increases_only', 'all_changes'
         )
         self.assertEqual(decrease, [])
-        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(channel_decrease))
-        self.assertIn('🟠 Мест стало меньше: 8 → 5', ''.join(channel_decrease))
+        self.assertIn('01.06.2099 · 14:00', ''.join(channel_decrease))
+        self.assertIn('мест: 8 → 5', ''.join(channel_decrease))
         self.assertEqual(len(decrease_history['events']), 2)
 
         filtered_channel, channel_filtered, _ = case(
@@ -371,29 +433,29 @@ class AvailabilityDigestTests(unittest.TestCase):
         self.assertEqual(channel_filtered, [])
 
         increase, _, _ = case('increase', [SLOT], [{**SLOT, 'seats': 10}])
-        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(increase))
-        self.assertIn('🟢 Мест стало больше: 8 → 10', ''.join(increase))
+        self.assertIn('01.06.2099 · 14:00', ''.join(increase))
+        self.assertIn('мест: 8 → 10', ''.join(increase))
 
         new_session, _, _ = case(
             'new-session', [SLOT], [SLOT, {'date': '04.06.2099', 'time': '10:00', 'seats': 3}]
         )
-        self.assertIn('Чт, 04.06.2099 · 10:00', ''.join(new_session))
-        self.assertIn('🟢 Новый сеанс · 3 места', ''.join(new_session))
+        self.assertIn('04.06.2099 · 10:00', ''.join(new_session))
+        self.assertIn('04.06.2099 · 10:00 · +3 места', ''.join(new_session))
 
         closed, _, _ = case('closed', [SLOT], [], 'increases_only')
-        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(closed))
-        self.assertIn('🔴 Мест больше нет · было 8 мест', ''.join(closed))
+        self.assertIn('01.06.2099 · 14:00', ''.join(closed))
+        self.assertIn('01.06.2099 · 14:00 · мест нет (было 8)', ''.join(closed))
 
         closed_disabled, closed_disabled_channel, _ = case(
             'closed-disabled', [SLOT], [], 'increases_only', notify_on_closed=False
         )
         self.assertEqual(closed_disabled, [])
         self.assertIn(
-            'Пн, 01.06.2099 · 14:00',
+            '01.06.2099 · 14:00',
             ''.join(closed_disabled_channel),
         )
         self.assertIn(
-            '🔴 Мест больше нет · было 8 мест',
+            '01.06.2099 · 14:00 · мест нет (было 8)',
             ''.join(closed_disabled_channel),
         )
 
@@ -404,20 +466,21 @@ class AvailabilityDigestTests(unittest.TestCase):
 
         first, _, _ = case('first-seen', None, [SLOT], 'increases_only')
         first_text = ''.join(first)
-        self.assertIn('Пн, 01.06.2099 · 14:00', first_text)
-        self.assertIn('Впервые обнаружено · сейчас 8 мест', first_text)
+        self.assertIn('01.06.2099 · 14:00', first_text)
+        self.assertIn('01.06.2099 · 14:00 · мест: 8', first_text)
         self.assertNotIn('0 →', first_text)
 
         all_changes, _, _ = case('all-changes', [SLOT], [{**SLOT, 'seats': 5}], 'all_changes')
-        self.assertIn('Пн, 01.06.2099 · 14:00', ''.join(all_changes))
-        self.assertIn('🟠 Мест стало меньше: 8 → 5', ''.join(all_changes))
+        self.assertIn('01.06.2099 · 14:00', ''.join(all_changes))
+        self.assertIn('мест: 8 → 5', ''.join(all_changes))
 
     def test_preference_and_layout_changes_during_wait_are_used_without_hiding_history(self):
         route = self.route()
         self.save_route(route, [SLOT], 'baseline', channel=False)
         self.set_user('1', route['subscription_keys'], 'all_changes', 'table')
         self.save_route(route, [{**SLOT, 'seats': 5}], 'decrease')
-        self.assertIn('<table', ''.join(self.build('1')))
+        table_setting_message = ''.join(self.build('1'))
+        self.assertNotIn('<table', table_setting_message)
         selections, revision, _, _, _ = storage.get_user_settings_snapshot(self.db, '1')
         storage.save_user_settings_snapshot(
             self.db,
@@ -429,6 +492,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             set(route['subscription_keys']),
         )
         self.assertEqual(self.build('1'), [])
+        self.assertIn('мест: 8 → 5', table_setting_message)
         self.assertEqual(self.history_count(), 2)
 
         loaded = bot.process_miniapp_request
@@ -558,7 +622,7 @@ class AvailabilityDigestTests(unittest.TestCase):
             parser.close()
             self.assertEqual(parser.stack, [])
         self.assertEqual(
-            sum(page.count('Впервые обнаружено · сейчас 8 мест') for page in pages),
+            sum(page.count('01.06.2099 · 14:00 · мест: 8') for page in pages),
             100,
         )
 
@@ -597,15 +661,15 @@ class AvailabilityDigestTests(unittest.TestCase):
             self.save_route(route, [SLOT], f'channel-long-{index}')
         pages = self.build('-100123')
         self.assertGreater(len(pages), 1)
-        self.assertIn('часть 1 из', pages[0])
-        self.assertIn(f'часть {len(pages)} из {len(pages)}', pages[-1])
-        self.assertEqual(sum(page.count('<p>• ') for page in pages), len(names))
+        self.assertIn('Часть 1 из', pages[0])
+        self.assertIn(f'Часть {len(pages)} из {len(pages)}', pages[-1])
+        self.assertEqual(sum(page.count('01.06.2099 · 14:00 · мест: 8') for page in pages), len(names))
         self.ready_all()
         with patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
         self.assertEqual(send.call_count, len(pages))
-        self.assertIn('часть 1 из', send.call_args_list[0].args[1])
-        self.assertIn(f'часть {len(pages)} из {len(pages)}', send.call_args_list[-1].args[1])
+        self.assertIn('Часть 1 из', send.call_args_list[0].args[1])
+        self.assertIn(f'Часть {len(pages)} из {len(pages)}', send.call_args_list[-1].args[1])
 
     def test_window_quiet_time_maximum_and_invalid_env_fallback(self):
         route = self.route()

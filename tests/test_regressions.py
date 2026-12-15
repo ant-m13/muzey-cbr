@@ -306,7 +306,7 @@ class NotificationTests(DatabaseCase):
         with patch.object(bot, 'send_rich_message') as send:
             self.assertTrue(bot.deliver_one_notification())
             self.assertIn('01.01.2099 · 14:00', send.call_args.args[1])
-            self.assertIn('Впервые обнаружено · сейчас 3 места', send.call_args.args[1])
+            self.assertIn('01.01.2099 · 14:00 · мест: 3', send.call_args.args[1])
             self.assertIn('14:00', send.call_args.args[1])
         self.assertEqual(self.rows()[0]['state'], 'sent')
 
@@ -427,12 +427,12 @@ class NotificationTests(DatabaseCase):
                         if result['state'] == 'none':
                             self.assertIn('14:00', send.call_args.args[1])
                             self.assertIn(
-                                '🔴 Мест больше нет · было 3 места',
+                                '01.01.2099 · 14:00 · мест нет (было 3)',
                                 send.call_args.args[1],
                             )
                         else:
                             self.assertIn(
-                                '🟠 Мест стало меньше: 3 → 2',
+                                '01.01.2099 · 14:00 · мест: 3 → 2',
                                 send.call_args.args[1],
                             )
 
