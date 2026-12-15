@@ -2476,6 +2476,13 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
             return
         asset_types = {
             "/favicon.svg": "image/svg+xml; charset=utf-8",
+            "/favicon.ico": "image/x-icon",
+            "/icon-32.png": "image/png",
+            "/icon-48.png": "image/png",
+            "/icon-192.png": "image/png",
+            "/icon-512.png": "image/png",
+            "/apple-touch-icon.png": "image/png",
+            "/site.webmanifest": "application/manifest+json; charset=utf-8",
             "/social-preview.png": "image/png",
             "/robots.txt": "text/plain; charset=utf-8",
             "/sitemap.xml": "application/xml; charset=utf-8",

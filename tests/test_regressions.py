@@ -1647,6 +1647,14 @@ class HTTPTests(DatabaseCase):
             ('/robots.txt', 'text/plain'),
             ('/sitemap.xml', 'application/xml'),
             ('/social-preview.png', 'image/png'),
+            ('/favicon.svg', 'image/svg+xml'),
+            ('/favicon.ico', 'image/x-icon'),
+            ('/icon-32.png', 'image/png'),
+            ('/icon-48.png', 'image/png'),
+            ('/icon-192.png', 'image/png'),
+            ('/icon-512.png', 'image/png'),
+            ('/apple-touch-icon.png', 'image/png'),
+            ('/site.webmanifest', 'application/manifest+json'),
         ):
             with self.subTest(path=path), urllib.request.urlopen(self.base + path) as response:
                 self.assertEqual(response.status, 200)
