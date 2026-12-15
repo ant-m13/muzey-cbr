@@ -100,7 +100,8 @@
     .badge { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
     .badge::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
     .badge.available { color: var(--green-dark); background: var(--green-soft); }
-    .badge.none { color: var(--red); background: var(--red-soft); }
+    .badge.none { color: #555b61; background: #eceef0; }
+    .combined-status .last-success { display: block; margin-top: 6px; }
     .badge.waiting, .badge.error { color: var(--amber); background: var(--amber-soft); }
     .slots { display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
     .last-success { color: #64736a; font-size: 11px; line-height: 1.4; }
@@ -139,6 +140,8 @@
       td:not(:first-child)::before { display: block; margin-bottom: 8px; color: #7a877f; font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
       td:nth-child(2)::before { content: "Группы"; }
       td:nth-child(3)::before { content: "Индивидуально"; }
+      td.combined-status { grid-column: 1 / -1; }
+      td.combined-status::before { content: none; }
       .excursion-link { font-size: 15px; }
       .badge { padding: 5px 8px; font-size: 11px; }
       .slot-link { font-size: 11px; white-space: normal; }
@@ -415,11 +418,22 @@
         meta.textContent = details;
         titleCell.append(meta);
       }
-      row.append(
-        titleCell,
-        availabilityCell(excursion.availability.group),
-        availabilityCell(excursion.availability.individual),
-      );
+      row.append(titleCell);
+      const { group, individual } = excursion.availability;
+      if (group.state === "none" && individual.state === "none"
+        && !statusIsStale(group) && !statusIsStale(individual)) {
+        const cell = document.createElement("td");
+        cell.className = "combined-status";
+        cell.colSpan = 2;
+        cell.append(makeBadge("Свободных мест нет", "none"));
+        const checked = document.createElement("span");
+        checked.className = "last-success";
+        checked.textContent = `Группы — ${lastSuccessLabel(group.last_success_epoch)}. Индивидуально — ${lastSuccessLabel(individual.last_success_epoch)}.`;
+        cell.append(checked);
+        row.append(cell);
+      } else {
+        row.append(availabilityCell(group), availabilityCell(individual));
+      }
       rows.append(row);
     }
 

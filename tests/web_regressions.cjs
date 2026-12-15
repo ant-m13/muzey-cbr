@@ -260,6 +260,10 @@ const data = (
     assert.equal(text, label);
   }
   console.log('PASS city states: pending, unknown, network error, confirmed no seats, missing URL, suspended');
+  page.run(`rows.replaceChildren(); appendExcursionRow({name: 'Тест', description_url: '/test',
+    target_audience: [], availability: {group: {state: 'none'}, individual: {state: 'none'}}});`);
+  assert.equal(page.run('rows.children[0].children[1].colSpan'), 2);
+  assert.equal(page.run('rows.children[0].children[1].children[0].textContent'), 'Свободных мест нет');
 
   const navigationRequests = [];
   const cityPayload = (code) => ({
