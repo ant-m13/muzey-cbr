@@ -235,6 +235,14 @@ const data = (
   const errorCellText = page.run(`availabilityCell(${JSON.stringify(errorAfterSuccess)}).children[0].children.at(-1).textContent`);
   assert.equal(errorCellText, 'Последняя успешная проверка: 12.12.2026 10:00 МСК');
   console.log('PASS coverage notice and per-type Moscow success timestamps');
+  assert.equal(page.run(`firstAvailableSession({availability: {
+    group: {state: 'available', stale: true, slots: [{date: '01.01.2026', time: '09:00'}]},
+    individual: {state: 'available', slots: [{date: '02.01.2027', time: '11:00'}]}
+  }})`), '202701021100');
+  assert.equal(page.run(`compareAvailableExcursions(
+    {name: 'Б', availability: {group: {state: 'available', slots: [{date: '31.12.2026', time: '10:00'}]}}},
+    {name: 'А', availability: {group: {state: 'available', slots: [{date: '01.01.2027', time: '09:00'}]}}}
+  ) < 0`), true);
   for (const [state, label] of [['pending', 'Ожидает проверки'], ['unknown', 'Ошибка проверки'],
       ['error', 'Ошибка проверки'], ['none', 'Мест нет'], ['no_route', 'Нет страницы записи'],
       ['unmonitored', 'Пока без мониторинга']]) {

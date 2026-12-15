@@ -493,6 +493,25 @@
         || (Number.isFinite(freshUntil) && freshUntil > 0 && Date.now() / 1000 > freshUntil);
     }
 
+    function firstAvailableSession(excursion) {
+      const sessions = [];
+      for (const availability of Object.values(excursion.availability || {})) {
+        if (!hasAvailableSlots(availability)) continue;
+        for (const slot of availability.slots) {
+          const date = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(slot.date);
+          const time = /^(\d{2}):(\d{2})$/.exec(slot.time);
+          if (date && time) sessions.push(`${date[3]}${date[2]}${date[1]}${time[1]}${time[2]}`);
+        }
+      }
+      return sessions.sort()[0] || "";
+    }
+
+    function compareAvailableExcursions(left, right) {
+      const leftSession = firstAvailableSession(left) || "999999999999";
+      const rightSession = firstAvailableSession(right) || "999999999999";
+      return leftSession.localeCompare(rightSession) || left.name.localeCompare(right.name, "ru");
+    }
+
     function hasStaleStatuses(data) {
       return (data.cities || []).some((city) => (city.excursions || []).some((excursion) =>
         Object.values(excursion.availability || {}).some(statusIsStale)
@@ -536,7 +555,7 @@
           const available = hasAvailableSlots(excursion.availability.group)
             || hasAvailableSlots(excursion.availability.individual);
           return available && normalizeSearch(excursion.name).includes(query);
-        });
+        }).sort(compareAvailableExcursions);
         if (!excursions.length) continue;
 
         const cityRow = document.createElement("tr");
