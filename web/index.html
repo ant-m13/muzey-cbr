@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f2f2">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <title>Экскурсии · Музей Банка России</title>
+  <title>Мониторинг мест на экскурсии Музея Банка России</title>
   <style>
     html { scrollbar-gutter: stable; }
     :root {
@@ -148,8 +148,8 @@
 <body>
   <main class="page">
     <div class="topline"><span class="mark"></span><span id="topline-label">Музей Банка России · Нижний Новгород</span></div>
-    <h1 id="page-title">Экскурсии</h1>
-    <p class="site-caption">Свободные места на экскурсии в Музее Банка России</p>
+    <h1 id="page-title">Мониторинг мест на экскурсии</h1>
+    <p class="site-caption">Неофициальный сервис отслеживания мест на экскурсии Музея Банка России. Запись проходит на сайте музея.</p>
     <p class="lead" id="page-lead">Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.</p>
     <nav class="resource-links" aria-label="Полезные ссылки">
       <a href="https://museum.cbr.ru/excursions/" target="_blank" rel="noopener noreferrer">
@@ -444,7 +444,7 @@
       citySelect.disabled = false;
       availableLink.hidden = false;
       cityViewLink.hidden = true;
-      pageTitle.textContent = "Экскурсии";
+      pageTitle.textContent = "Мониторинг мест на экскурсии";
       pageLead.textContent = "Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.";
       toplineLabel.textContent = `Музей Банка России · ${data.city_name || "город не выбран"}`;
       const allPageUrl = new URL("/", window.location.origin);
@@ -453,7 +453,7 @@
       availableLink.href = `${allPageUrl.pathname}${allPageUrl.search}`;
       renderCityOptions(data.cities, data.city_code);
       updateCityNavigation(data.cities, data.city_code, true);
-      document.title = `Экскурсии · ${data.city_name || "Музей Банка России"}`;
+      document.title = `Экскурсии · ${data.city_name || "Музей Банка России"} · Неофициальный мониторинг`;
       rows.replaceChildren();
       const query = normalizeSearch(searchInput.value);
       const excursions = data.excursions.filter((excursion) =>
@@ -512,10 +512,10 @@
       const cityPageUrl = new URL("/", window.location.origin);
       cityPageUrl.searchParams.set("branch", selectedCity());
       cityViewLink.href = `${cityPageUrl.pathname}${cityPageUrl.search}`;
-      pageTitle.textContent = "Экскурсии со свободными местами";
+      pageTitle.textContent = "Свободные места на экскурсии";
       pageLead.textContent = "Показаны только экскурсии с подтверждёнными свободными сеансами. Нажмите на экскурсию, чтобы открыть описание, или на время, чтобы перейти к бронированию.";
       toplineLabel.textContent = "Музей Банка России · все города";
-      document.title = "Свободные экскурсии · Музей Банка России";
+      document.title = "Свободные места на экскурсии Музея Банка России · Неофициальный мониторинг";
       rows.replaceChildren();
 
       const query = normalizeSearch(searchInput.value);
@@ -585,7 +585,7 @@
       checkedAt.textContent = "";
       monitoringNote.hidden = true;
       toplineLabel.textContent = "Музей Банка России · данные загружаются";
-      pageTitle.textContent = availableView ? "Экскурсии со свободными местами" : "Экскурсии";
+      pageTitle.textContent = availableView ? "Свободные места на экскурсии" : "Мониторинг мест на экскурсии";
       citySelector.hidden = false;
       citySelect.disabled = availableView;
       availableLink.hidden = availableView;

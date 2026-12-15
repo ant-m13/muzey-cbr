@@ -284,7 +284,7 @@ const data = (
   assert.equal(new URL(navigationRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-a');
   assert.equal(navigationPage.elements.get('city-select').value, 'city-a');
   assert.equal(navigationPage.elements.get('topline-label').textContent, 'Музей Банка России · Город city-a');
-  assert.equal(navigationPage.context.document.title, 'Экскурсии · Город city-a');
+  assert.equal(navigationPage.context.document.title, 'Экскурсии · Город city-a · Неофициальный мониторинг');
   assert.equal(navigationPage.elements.get('rows').children[0].children[0].children[0].textContent, 'Маршрут city-a');
   navigationPage.updateLocation('/?view=available&branch=city-a');
   navigationPage.emitWindow('popstate');
@@ -352,7 +352,7 @@ const data = (
   await settle();
   assert.doesNotThrow(() => searchInput.listeners.input[0]());
   await guardedSearchPage.elements.get('refresh').listeners.click[0]();
-  assert.equal(guardedSearchPage.elements.get('page-title').textContent, 'Экскурсии со свободными местами');
+  assert.equal(guardedSearchPage.elements.get('page-title').textContent, 'Свободные места на экскурсии');
   searchInput.value = '';
   guardedSearchPage.updateLocation('/?branch=city-b');
   guardedSearchPage.emitWindow('popstate');
