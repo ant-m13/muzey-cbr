@@ -59,7 +59,7 @@
     .mode[aria-pressed="true"] { border-color: #a9a9a9; background: #eeeeee; color: var(--ink); }
     .event-body { padding: 15px 17px 17px; }
     .relations { display: grid; gap: 7px; margin: 0 0 14px; }
-    .relation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; font-size: 13px; line-height: 1.4; }
+    .relation { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 13px; line-height: 1.4; }
     .city-tag { max-width: 100%; min-height: 28px; overflow-wrap: anywhere; border: 1px solid #eadb75; border-radius: 999px; padding: 5px 10px; background: #fff9d6; color: #5e4d00; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
     .city-tag:hover { border-color: #d4bd20; background: #fff4a8; }
     .city-tag[aria-pressed="true"] { border-color: #d4bd20; background: #fff4a8; }
@@ -70,7 +70,10 @@
     .sessions { margin: 13px 0 0; border-top: 1px solid var(--line); padding-top: 11px; }
     .sessions h2 { margin: 0 0 8px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
     .sessions ul { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
-    .sessions li { max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fffdf0; font-size: 12px; font-weight: 650; }
+    .sessions li { max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 8px; background: #fffdf0; font-size: 12px; font-weight: 650; }
+    .sessions .session-added { border-color: #c9e2d5; background: var(--green-soft); color: #063e32; }
+    .sessions .session-removed { border-color: #f0cfc6; background: var(--red-soft); color: var(--red); }
+    .session-link, .session-text { display: block; padding: 7px 9px; }
     .session-link { color: inherit; text-decoration: none; }
     .session-link:hover { text-decoration: underline; text-underline-offset: 3px; }
     .more-wrap { display: flex; justify-content: center; margin: 17px 0 0; }
@@ -83,7 +86,6 @@
       .filters { margin-top: 19px; }
       .event-head { padding: 13px 14px; }
       .event-body { padding: 14px; }
-      .relation { align-items: flex-start; flex-direction: column; gap: 2px; }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
   </style>
@@ -239,19 +241,22 @@
         return changes;
       }
 
-      function slotChangeLabel(change) {
+      function slotChangeLabel(change, isInitial) {
         const slot = change.slot;
         const session = `${slot.date} · ${slot.time}`;
-        if (change.kind === 'added') return `Места появились · ${session} · сейчас ${seatLabel(slot.seats)}`;
-        if (change.kind === 'removed') return `Мест нет · ${session} · было ${seatLabel(slot.seats)}`;
+        if (change.kind === 'added') return isInitial
+          ? `${session} · мест: ${slot.seats}` : `${session} · +${seatLabel(slot.seats)}`;
+        if (change.kind === 'removed') return `${session} · мест нет (было ${slot.seats})`;
         return `${session} · мест: ${change.previousSeats} → ${slot.seats}`;
       }
 
-      function renderSlotChange(change, bookingUrl) {
-        const label = slotChangeLabel(change);
-        const item = element('li');
+      function renderSlotChange(change, bookingUrl, isInitial) {
+        const label = slotChangeLabel(change, isInitial);
+        const highlight = change.kind === 'removed' ? ' session-removed'
+          : change.kind === 'added' && !isInitial ? ' session-added' : '';
+        const item = element('li', `session-item${highlight}`);
         if (change.kind === 'removed' || !bookingUrl) {
-          item.textContent = label;
+          item.append(element('span', 'session-text', label));
           return item;
         }
         const link = element('a', 'session-link', label);
@@ -314,7 +319,7 @@
           const list = element('ul', '');
           const bookingUrl = (event.associations || []).find(association => association.booking_url)?.booking_url;
           for (const change of sessions) {
-            list.append(renderSlotChange(change, bookingUrl));
+            list.append(renderSlotChange(change, bookingUrl, event.record_type === 'initial'));
           }
           section.append(list);
           body.append(section);

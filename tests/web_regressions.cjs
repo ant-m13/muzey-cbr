@@ -378,7 +378,8 @@ const data = (
   const changesRequests = [];
   const session = (time, seats) => ({date: '01.02.2027', time, seats});
   const primaryCity = {city_code: 'nizhniy-novgorod', city_name: 'Нижний Новгород',
-    city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: ''};
+    city_tag: '#Нижний_Новгород', excursion_name: 'Тестовая экскурсия', description_url: '',
+    booking_url: 'https://museum.cbr.ru/test-booking/'};
   const similarCity = {city_code: 'nizhniy-novgorod-region', city_name: 'Нижний Новгородский',
     city_tag: '#Нижний_Новгородский', excursion_name: 'Тестовая экскурсия', description_url: ''};
   const historyEvent = (eventId, associations = [primaryCity]) => ({ event_id: eventId, detected_at: '2026-01-01T10:00:00Z',
@@ -388,7 +389,7 @@ const data = (
     {...historyEvent('history-6'), record_type: 'initial', previous_state: null,
       previous_slots: null, new_slots: [session('10:00', 3)], associations: [primaryCity, similarCity]},
     {...historyEvent('history-5'), mode: 'individual', previous_state: 'available', new_state: 'available',
-      previous_slots: [session('10:00', 3), session('11:00', 2)], new_slots: [session('10:00', 3)]},
+      previous_slots: [session('10:00', 3), session('11:00', 2)], new_slots: [session('10:00', 3), session('12:00', 3)]},
     {...historyEvent('history-4'), previous_state: 'available', new_state: 'available',
       previous_slots: [session('10:00', 2)], new_slots: [session('10:00', 4)]},
     {...historyEvent('history-3'), previous_state: 'available', new_state: 'none',
@@ -425,12 +426,22 @@ const data = (
   const partialRemovalText = nodeText(changesApp.elements.get('feed').children[1]);
   const seatChangeText = nodeText(changesApp.elements.get('feed').children[2]);
   const fullClosureText = nodeText(changesApp.elements.get('feed').children[3]);
-  assert.ok(firstCardText.includes('Места появились · 01.02.2027 · 10:00 · сейчас 3 места'));
-  assert.ok(partialRemovalText.includes('Мест нет · 01.02.2027 · 11:00 · было 2 места'));
+  assert.ok(firstCardText.includes('01.02.2027 · 10:00 · мест: 3'));
+  assert.ok(partialRemovalText.includes('01.02.2027 · 12:00 · +3 места'));
+  assert.ok(partialRemovalText.includes('01.02.2027 · 11:00 · мест нет (было 2)'));
   assert.ok(!partialRemovalText.includes('10:00'));
   assert.ok(seatChangeText.includes('01.02.2027 · 10:00 · мест: 2 → 4'));
-  assert.ok(fullClosureText.includes('Мест нет · 01.02.2027 · 10:00 · было 3 места'));
-  assert.ok(fullClosureText.includes('Мест нет · 01.02.2027 · 11:00 · было 2 места'));
+  assert.ok(fullClosureText.includes('01.02.2027 · 10:00 · мест нет (было 3)'));
+  assert.ok(fullClosureText.includes('01.02.2027 · 11:00 · мест нет (было 2)'));
+  const cards = changesApp.elements.get('feed').children;
+  const sessionItems = (card) => card.children[1].children[2].children[1].children;
+  assert.equal(sessionItems(cards[0])[0].className, 'session-item');
+  assert.equal(sessionItems(cards[0])[0].children[0].href, primaryCity.booking_url);
+  assert.equal(sessionItems(cards[1])[0].className, 'session-item session-added');
+  assert.equal(sessionItems(cards[1])[0].children[0].href, primaryCity.booking_url);
+  assert.equal(sessionItems(cards[1])[1].className, 'session-item session-removed');
+  assert.equal(sessionItems(cards[1])[1].children[0].href, undefined);
+  assert.match(changesPage, /\.relation \{[^}]*flex-direction: column/);
   console.log('PASS history cards: initial sessions, partial removals, seat counts and full closure');
   changesApp.elements.get('load-more').listeners.click[0]();
   await settle();
