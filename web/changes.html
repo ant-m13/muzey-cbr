@@ -50,6 +50,9 @@
     .retry { margin-left: 8px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-weight: 750; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
     .notice.empty { display: block; border: 1px solid var(--line); background: var(--paper); color: var(--muted); text-align: center; }
     .feed { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 12px; }
+    .day-heading { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; margin: 8px 0 0; color: var(--ink); font-size: 15px; font-weight: 700; }
+    .day-heading:first-child { margin-top: 0; }
+    .day-heading::after { flex: 1; height: 1px; background: var(--line); content: ""; }
     .event { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: 0 8px 24px #29292908; }
     .event-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 16px; border-bottom: 1px solid var(--line); padding: 14px 17px; }
     .event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
@@ -128,6 +131,14 @@
   <script>
     (() => {
       const PAGE_SIZE = 30;
+      const DAY_TIME_ZONE = 'Europe/Moscow';
+      const dayPartsFormatter = new Intl.DateTimeFormat('en-CA', {
+        year: 'numeric', month: '2-digit', day: '2-digit', timeZone: DAY_TIME_ZONE
+      });
+      const dayLabelFormatter = new Intl.DateTimeFormat('ru-RU', {
+        day: 'numeric', month: 'long', year: 'numeric', timeZone: DAY_TIME_ZONE
+      });
+      const weekdayFormatter = new Intl.DateTimeFormat('ru-RU', {weekday: 'long', timeZone: DAY_TIME_ZONE});
       const searchFilter = document.getElementById('search-filter');
       const activeFilters = document.getElementById('active-filters');
       const feed = document.getElementById('feed');
@@ -147,6 +158,7 @@
       let activeController = null;
       let requestNumber = 0;
       let debounceTimer;
+      let lastRenderedDay = null;
 
       function element(tag, className, value) {
         const node = document.createElement(tag);
@@ -161,6 +173,25 @@
         return new Intl.DateTimeFormat('ru-RU', {
           dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Moscow'
         }).format(date);
+      }
+
+      function dayDetails(value) {
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return {key: 'unknown', label: 'Дата неизвестна'};
+        const parts = dayPartsFormatter.formatToParts(date);
+        const part = type => parts.find(item => item.type === type).value;
+        const key = `${part('year')}-${part('month')}-${part('day')}`;
+        const day = dayLabelFormatter.format(date).replace(/\s*г\.$/, '');
+        const weekday = weekdayFormatter.format(date);
+        return {key, label: `${day}, ${weekday}`};
+      }
+
+      function renderDayHeading(day) {
+        const heading = element('h2', 'day-heading');
+        const date = element('time', '', day.label);
+        if (day.key !== 'unknown') date.dateTime = day.key;
+        heading.append(date);
+        return heading;
       }
 
       function stateLabel(value) {
@@ -361,8 +392,18 @@
           const result = await response.json();
           if (currentRequest !== requestNumber) return;
           if (!response.ok) throw new Error(result.error || 'Не удалось загрузить историю.');
-          if (!append) feed.replaceChildren();
-          for (const event of result.events) feed.append(renderEvent(event));
+          if (!append) {
+            feed.replaceChildren();
+            lastRenderedDay = null;
+          }
+          for (const event of result.events) {
+            const day = dayDetails(event.detected_at);
+            if (day.key !== lastRenderedDay) {
+              feed.append(renderDayHeading(day));
+              lastRenderedDay = day.key;
+            }
+            feed.append(renderEvent(event));
+          }
           nextOffset = result.next_offset ?? result.offset + result.events.length;
           nextCursor = result.next_cursor ?? null;
           hasMore = result.has_more;

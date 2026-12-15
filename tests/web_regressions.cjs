@@ -84,6 +84,7 @@ function surface(filename, fetch, search = '', options = {}) {
 }
 
 const settle = () => new Promise(setImmediate);
+const feedCards = (app) => app.elements.get('feed').children.filter((node) => node.tagName === 'article');
 const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
 const selections = (items) => items.map((key) => key + '|group');
 const data = (
@@ -417,15 +418,15 @@ const data = (
   await settle();
   assert.equal(changesRequests.length, 1);
   assert.equal(new URL(changesRequests[0], 'https://test.invalid').searchParams.get('offset'), '0');
-  const firstCardText = nodeText(changesApp.elements.get('feed').children[0]);
-  const firstHeader = changesApp.elements.get('feed').children[0].children[0];
+  const firstCardText = nodeText(feedCards(changesApp)[0]);
+  const firstHeader = feedCards(changesApp)[0].children[0];
   assert.equal(firstHeader.children.length, 1);
   assert.deepEqual(firstHeader.children[0].children.map((node) => node.className), ['date', 'mode']);
   assert.equal(firstHeader.children[0].children[1].textContent, '👥 Групповая запись');
   assert.doesNotMatch(firstCardText, /Первое обнаружение|Изменение доступности/);
-  const partialRemovalText = nodeText(changesApp.elements.get('feed').children[1]);
-  const seatChangeText = nodeText(changesApp.elements.get('feed').children[2]);
-  const fullClosureText = nodeText(changesApp.elements.get('feed').children[3]);
+  const partialRemovalText = nodeText(feedCards(changesApp)[1]);
+  const seatChangeText = nodeText(feedCards(changesApp)[2]);
+  const fullClosureText = nodeText(feedCards(changesApp)[3]);
   assert.ok(firstCardText.includes('01.02.2027 · 10:00 · мест: 3'));
   assert.ok(partialRemovalText.includes('01.02.2027 · 12:00 · +3 места'));
   assert.ok(partialRemovalText.includes('01.02.2027 · 11:00 · мест нет (было 2)'));
@@ -433,7 +434,7 @@ const data = (
   assert.ok(seatChangeText.includes('01.02.2027 · 10:00 · мест: 2 → 4'));
   assert.ok(fullClosureText.includes('01.02.2027 · 10:00 · мест нет (было 3)'));
   assert.ok(fullClosureText.includes('01.02.2027 · 11:00 · мест нет (было 2)'));
-  const cards = changesApp.elements.get('feed').children;
+  const cards = feedCards(changesApp);
   const sessionItems = (card) => card.children[1].children[2].children[1].children;
   assert.equal(sessionItems(cards[0])[0].className, 'session-item');
   assert.equal(sessionItems(cards[0])[0].children[0].href, primaryCity.booking_url);
@@ -448,8 +449,9 @@ const data = (
   const cursorRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
   assert.equal(cursorRequest.get('cursor_detected_at'), '2026-01-01T10:00:00Z');
   assert.equal(cursorRequest.get('cursor_event_id'), 'history-3');
-  assert.equal(changesApp.elements.get('feed').children.length, 6);
-  const cityTag = changesApp.elements.get('feed').children[0].children[1].children[0].children[0].children[0];
+  assert.equal(feedCards(changesApp).length, 6);
+  assert.equal(changesApp.elements.get('feed').children.filter((node) => node.className === 'day-heading').length, 1);
+  const cityTag = feedCards(changesApp)[0].children[1].children[0].children[0].children[0];
   assert.equal(cityTag.textContent, '#Нижний_Новгород');
   cityTag.listeners.click[0]();
   await settle();
@@ -459,7 +461,7 @@ const data = (
   assert.equal(filteredRequest.has('q'), false);
   assert.equal(filteredRequest.get('offset'), '0');
   assert.equal(changesApp.elements.get('active-filters').children[0].textContent, 'Город: #Нижний_Новгород ×');
-  const similarCityTag = changesApp.elements.get('feed').children[0].children[1].children[0].children[1].children[0];
+  const similarCityTag = feedCards(changesApp)[0].children[1].children[0].children[1].children[0];
   assert.equal(similarCityTag.textContent, '#Нижний_Новгородский');
   similarCityTag.listeners.click[0]();
   await settle();
@@ -475,7 +477,7 @@ const data = (
   assert.equal(filteredRequest.get('q'), 'экскурсия');
   assert.equal(filteredRequest.has('mode'), false);
 
-  let modeTag = changesApp.elements.get('feed').children[0].children[0].children[0].children[1];
+  let modeTag = feedCards(changesApp)[0].children[0].children[0].children[1];
   modeTag.listeners.click[0]();
   await settle();
   filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
@@ -484,7 +486,7 @@ const data = (
   assert.equal(filteredRequest.get('q'), 'экскурсия');
   assert.equal(changesApp.elements.get('active-filters').children.length, 2);
 
-  modeTag = changesApp.elements.get('feed').children[1].children[0].children[0].children[1];
+  modeTag = feedCards(changesApp)[1].children[0].children[0].children[1];
   modeTag.listeners.click[0]();
   await settle();
   filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
@@ -515,6 +517,35 @@ const data = (
   assert.equal(filteredRequest.has('city'), false);
   assert.equal(filteredRequest.has('mode'), false);
   console.log('PASS changes page: cursor paging, free search, city and mode filter chips');
+
+  const dayEvent = (id, detected_at) => ({...historyEvent(id), detected_at});
+  const dayApp = surface('changes.html', async (url) => {
+    const params = new URL(url, 'https://test.invalid').searchParams;
+    if (params.has('q')) return response({events: [dayEvent('filtered', '2026-12-14T20:59:00Z')], has_more: false});
+    if (params.has('cursor_event_id')) return response({events: [
+      dayEvent('same-day', '2026-12-14T21:00:00Z'), dayEvent('previous-day', '2026-12-14T20:59:00Z')
+    ], has_more: false});
+    return response({events: [dayEvent('first', '2026-12-14T21:30:00Z')], has_more: true,
+      next_cursor: {detected_at: '2026-12-14T21:30:00Z', event_id: 'first'}});
+  });
+  await settle();
+  const dayFeed = dayApp.elements.get('feed');
+  const headings = () => dayFeed.children.filter((node) => node.className === 'day-heading');
+  assert.equal(headings()[0].children[0].dateTime, '2026-12-15');
+  assert.match(headings()[0].children[0].textContent, /15 декабря 2026, вторник/);
+  assert.match(nodeText(feedCards(dayApp)[0]), /15 дек\. 2026 г\., 00:30/);
+  dayApp.elements.get('load-more').listeners.click[0]();
+  await settle();
+  assert.deepEqual(dayFeed.children.map((node) => node.className),
+    ['day-heading', 'event', 'event', 'day-heading', 'event']);
+  assert.equal(headings()[1].children[0].dateTime, '2026-12-14');
+  const daySearch = dayApp.elements.get('search-filter');
+  daySearch.value = 'фильтр';
+  daySearch.listeners.input[0]();
+  await settle();
+  assert.equal(headings().length, 1);
+  assert.equal(headings()[0].children[0].dateTime, '2026-12-14');
+  console.log('PASS history days: Moscow midnight, pagination, full card dates and filtered headings');
 
   const timedRequests = [];
   let rejectOldFilter;
@@ -567,7 +598,7 @@ const data = (
   rejectOldFilter(lateError);
   await settle();
   assert.equal(timedChangesApp.elements.get('load-error').classList.contains('show'), false);
-  assert.doesNotMatch(nodeText(timedChangesApp.elements.get('feed').children[0]), /Изменение доступности/);
+  assert.doesNotMatch(nodeText(feedCards(timedChangesApp)[0]), /Изменение доступности/);
   timedSearch.value = 'тайм-аут';
   timedSearch.listeners.input[0]();
   timedChangesApp.advanceTimers(250);
