@@ -52,8 +52,8 @@
     .feed { display: grid; gap: 12px; }
     .event { overflow: hidden; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: 0 8px 24px #29292908; }
     .event-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 16px; border-bottom: 1px solid var(--line); padding: 14px 17px; }
+    .event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
     .date { color: var(--ink); font-size: 13px; font-weight: 700; }
-    .kind { display: inline-flex; align-items: center; min-height: 27px; border-radius: 999px; padding: 5px 10px; background: #eeeeee; color: #555555; font-size: 11px; font-weight: 750; }
     .mode { display: inline-flex; align-items: center; min-height: 27px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; background: var(--paper); color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
     .mode:hover { border-color: #bdbdbd; background: #f7f7f7; color: var(--ink); }
     .mode[aria-pressed="true"] { border-color: #a9a9a9; background: #eeeeee; color: var(--ink); }
@@ -81,7 +81,7 @@
     @media (max-width: 720px) {
       .page { width: min(100% - 24px, 560px); padding: 20px 0 36px; }
       .filters { margin-top: 19px; }
-      .event-head { align-items: flex-start; flex-direction: column; padding: 13px 14px; }
+      .event-head { padding: 13px 14px; }
       .event-body { padding: 14px; }
       .relation { align-items: flex-start; flex-direction: column; gap: 2px; }
     }
@@ -265,10 +265,9 @@
       function renderEvent(event) {
         const card = element('article', 'event');
         const head = element('header', 'event-head');
+        const meta = element('div', 'event-meta');
         const date = element('time', 'date', formatDate(event.detected_at));
         date.dateTime = event.detected_at;
-        const kind = element('span', 'kind', event.record_type === 'initial' ? 'Первое обнаружение' : 'Изменение доступности');
-        head.append(date, kind);
         const modeTag = element('button', 'mode', modeLabel(event.mode));
         modeTag.type = 'button';
         modeTag.setAttribute('aria-label', `Показать изменения: ${modeLabel(event.mode)}`);
@@ -277,7 +276,8 @@
           modeFilter = event.mode;
           reloadForFilters();
         });
-        head.append(modeTag);
+        meta.append(date, modeTag);
+        head.append(meta);
 
         const body = element('div', 'event-body');
         const relations = element('div', 'relations');

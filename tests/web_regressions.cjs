@@ -411,6 +411,11 @@ const data = (
   assert.equal(changesRequests.length, 1);
   assert.equal(new URL(changesRequests[0], 'https://test.invalid').searchParams.get('offset'), '0');
   const firstCardText = nodeText(changesApp.elements.get('feed').children[0]);
+  const firstHeader = changesApp.elements.get('feed').children[0].children[0];
+  assert.equal(firstHeader.children.length, 1);
+  assert.deepEqual(firstHeader.children[0].children.map((node) => node.className), ['date', 'mode']);
+  assert.equal(firstHeader.children[0].children[1].textContent, '👥 Групповая запись');
+  assert.doesNotMatch(firstCardText, /Первое обнаружение|Изменение доступности/);
   const partialRemovalText = nodeText(changesApp.elements.get('feed').children[1]);
   const seatChangeText = nodeText(changesApp.elements.get('feed').children[2]);
   const fullClosureText = nodeText(changesApp.elements.get('feed').children[3]);
@@ -453,7 +458,7 @@ const data = (
   assert.equal(filteredRequest.get('q'), 'экскурсия');
   assert.equal(filteredRequest.has('mode'), false);
 
-  let modeTag = changesApp.elements.get('feed').children[0].children[0].children[2];
+  let modeTag = changesApp.elements.get('feed').children[0].children[0].children[0].children[1];
   modeTag.listeners.click[0]();
   await settle();
   filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
@@ -462,7 +467,7 @@ const data = (
   assert.equal(filteredRequest.get('q'), 'экскурсия');
   assert.equal(changesApp.elements.get('active-filters').children.length, 2);
 
-  modeTag = changesApp.elements.get('feed').children[1].children[0].children[2];
+  modeTag = changesApp.elements.get('feed').children[1].children[0].children[0].children[1];
   modeTag.listeners.click[0]();
   await settle();
   filteredRequest = new URL(changesRequests.at(-1), 'https://test.invalid').searchParams;
@@ -545,7 +550,7 @@ const data = (
   rejectOldFilter(lateError);
   await settle();
   assert.equal(timedChangesApp.elements.get('load-error').classList.contains('show'), false);
-  assert.match(nodeText(timedChangesApp.elements.get('feed').children[0]), /Изменение доступности/);
+  assert.doesNotMatch(nodeText(timedChangesApp.elements.get('feed').children[0]), /Изменение доступности/);
   timedSearch.value = 'тайм-аут';
   timedSearch.listeners.input[0]();
   timedChangesApp.advanceTimers(250);
