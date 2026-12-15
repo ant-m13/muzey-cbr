@@ -333,6 +333,16 @@ const data = (
   assert.equal(new URL(defaultRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-b');
   assert.equal(defaultPage.location.search, '?branch=city-b');
 
+  const citySortFixture = {...cityPayload('city-a'), excursions: [
+    {name: 'Яблоко', availability: {group: {state: 'none'}, individual: {state: 'none'}}},
+    {name: 'Поздняя', availability: {group: {state: 'available', slots: [{date: '20.12.2026', time: '10:00'}]}, individual: {state: 'none'}}},
+    {name: 'Арбуз', availability: {group: {state: 'none'}, individual: {state: 'none'}}},
+    {name: 'Ранняя', availability: {group: {state: 'none'}, individual: {state: 'available', slots: [{date: '18.12.2026', time: '12:00'}]}}},
+  ].map((item) => ({...item, description_url: '/description', target_audience: [], duration: ''}))};
+  navigationPage.run(`renderCityPage(${JSON.stringify(citySortFixture)})`);
+  assert.deepEqual(navigationPage.elements.get('rows').children.map((row) => row.children[0].children[0].textContent),
+    ['Ранняя', 'Поздняя', 'Арбуз', 'Яблоко']);
+
   let resolveSlowCity;
   let resolveSlowAllCities;
   let cityBRequests = 0;

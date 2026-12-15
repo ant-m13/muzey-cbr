@@ -519,7 +519,7 @@
       const query = normalizeSearch(searchInput.value);
       const excursions = data.excursions.filter((excursion) =>
         normalizeSearch(excursion.name).includes(query)
-      );
+      ).sort(compareAvailableExcursions);
       for (const excursion of excursions) {
         appendExcursionRow(excursion);
       }
