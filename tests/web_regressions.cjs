@@ -219,7 +219,7 @@ const data = (
         group: {state: 'available', slots: [{date: '12.12.2026', time: '10:00', seats: 2}],
           booking_url: '/booking', stale: false, last_success_epoch: lastSuccessEpoch},
         individual: {state: 'error', slots: [], stale: false, last_attempt_epoch: lastSuccessEpoch + 3600,
-          last_success_epoch: null, last_success_at: '', error: 'Ошибка проверки'},
+          last_success_epoch: null, last_success_at: '', error: 'Доступность не подтверждена'},
       },
     }]}]};
   page.run(`renderAvailablePage(${JSON.stringify(populatedAllData)})`);
@@ -243,8 +243,8 @@ const data = (
     {name: 'Б', availability: {group: {state: 'available', slots: [{date: '31.12.2026', time: '10:00'}]}}},
     {name: 'А', availability: {group: {state: 'available', slots: [{date: '01.01.2027', time: '09:00'}]}}}
   ) < 0`), true);
-  for (const [state, label] of [['pending', 'Ожидает проверки'], ['unknown', 'Ошибка проверки'],
-      ['error', 'Ошибка проверки'], ['none', 'Мест нет'], ['no_route', 'Нет страницы записи'],
+  for (const [state, label] of [['pending', 'Ожидает проверки'], ['unknown', 'Доступность не подтверждена'],
+      ['error', 'Доступность не подтверждена'], ['none', 'Мест нет'], ['no_route', 'Нет страницы записи'],
       ['unmonitored', 'Пока без мониторинга']]) {
     const text = page.run(`availabilityCell({state: ${JSON.stringify(state)}, slots: [], stale: false})
       .children[0].children[0].textContent`);
@@ -252,8 +252,8 @@ const data = (
   }
   for (const [result, label] of [
     [{state: 'pending', slots: [], stale: false, last_attempt_epoch: null, last_success_at: ''}, 'Ожидает проверки'],
-    [{state: 'error', slots: [], stale: false, last_attempt_epoch: 1, last_success_epoch: null, error: 'Ошибка запроса'}, 'Ошибка проверки'],
-    [{state: 'unknown', slots: [], stale: false, last_attempt_epoch: 1, last_success_epoch: null, error: 'Формат не распознан'}, 'Ошибка проверки'],
+    [{state: 'error', slots: [], stale: false, last_attempt_epoch: 1, last_success_epoch: null, error: 'Ошибка запроса'}, 'Доступность не подтверждена'],
+    [{state: 'unknown', slots: [], stale: false, last_attempt_epoch: 1, last_success_epoch: null, error: 'Формат не распознан'}, 'Доступность не подтверждена'],
     [{state: 'error', slots: [], stale: true, last_attempt_epoch: 2, last_success_at: '01.01.2099'}, 'Данные устарели'],
   ]) {
     const text = page.run(`availabilityCell(${JSON.stringify(result)}).children[0].children[0].textContent`);

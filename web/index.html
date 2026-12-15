@@ -97,12 +97,13 @@
     .excursion-link { color: var(--ink); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 15px; font-weight: 550; line-height: 1.4; text-decoration: none; }
     .excursion-link:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
     .status { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
-    .badge { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
-    .badge::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
+    .badge { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; }
+    .badge::before { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
     .badge.available { color: var(--green-dark); background: var(--green-soft); }
     .badge.none { color: #555b61; background: #eceef0; }
     .combined-status .last-success { display: block; margin-top: 6px; }
-    .badge.waiting, .badge.error { color: var(--amber); background: var(--amber-soft); }
+    .badge.waiting { color: #555b61; background: #eceef0; }
+    .badge.error { color: var(--amber); background: var(--amber-soft); }
     .slots { display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
     .last-success { color: #64736a; font-size: 11px; line-height: 1.4; }
     .slot-link {
@@ -365,7 +366,7 @@
       } else if (result.state === "pending") {
         status.append(makeBadge("Ожидает проверки", "waiting"));
       } else if (result.state === "error" || result.state === "unknown") {
-        status.append(makeBadge("Ошибка проверки", "error"));
+        status.append(makeBadge("Доступность не подтверждена", "error"));
         status.title = result.error || "Не удалось подтвердить наличие мест";
       } else if (result.state === "unmonitored") {
         status.append(makeBadge("Пока без мониторинга", "waiting"));
@@ -397,7 +398,7 @@
         ? "В этом филиале экскурсии временно не проводятся."
         : hasStaleStatus
           ? `Срок подтверждения доступности истёк. Места скрыты до обновления. Последняя успешная проверка: ${lastSuccess}.`
-          : availableView && data.coverage.problem_routes > 0
+          : data.coverage.problem_routes > 0
             ? `Часть проверки не завершена: проблемных страниц записи — ${data.coverage.problem_routes}. Показанные места подтверждены последними успешными проверками.`
             : !availableView && !data.monitored
               ? "Для экскурсий этого города пока не опубликованы страницы записи."
