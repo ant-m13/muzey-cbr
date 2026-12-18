@@ -120,7 +120,7 @@ class AdminSubscriptionStatisticsTests(DatabaseCase):
             ]}],
         }
         with patch.object(bot, 'CATALOG', current_catalog):
-            admin_text = bot.admin_panel_text()
+            admin_text, _ = bot.admin_panel('subscriptions')
             user_text = bot.subscription_panel_text({B}, False)
 
         self.assertIn('Пользователей с действующими подписками: <b>0</b>', admin_text)
@@ -131,6 +131,150 @@ class AdminSubscriptionStatisticsTests(DatabaseCase):
         self.assertNotIn('Подписок пока нет.', admin_text)
         self.assertIn('Действующие подписки: нет', user_text)
         self.assertIn('Приостановленные подписки:', user_text)
+
+    def test_overview_counts_unique_fresh_pages_and_unfinished_notification_jobs(self):
+        now = time.time()
+        current_catalog = copy.deepcopy(CATALOG)
+        entries = current_catalog['cities'][0]['excursions']
+        statuses = {KEY: {'state': 'none', 'slots': [], 'checked_epoch': now}}
+        for name, result in (
+            ('stale', {'state': 'none', 'slots': [], 'checked_epoch': now - 3601}),
+            ('error', {'state': 'error', 'checked_epoch': now}),
+            ('missing', None),
+        ):
+            url = URL.replace('/test/', f'/{name}/')
+            entries.append({'id': name, 'name': name, 'reservation_urls': {'group': url}})
+            if result:
+                statuses[bot.site_status_key(url, 'group')] = result
+        storage.save_statuses(self.db, statuses)
+        with storage._connection(self.db) as connection:
+            for name, state, age in (('waiting', 'pending', 125), ('sending', 'processing', 30),
+                                     ('delivered', 'sent', 86400), ('cancelled', 'cancelled', 86400)):
+                created_at = datetime.fromtimestamp(now - age, timezone.utc).isoformat()
+                connection.execute(
+                    """INSERT INTO notification_outbox(event_id, chat_id, payload_json, state, created_at)
+                    VALUES (?, '1', '{}', ?, ?)""", (name, state, created_at),
+                )
+        with patch.object(bot, 'CATALOG', current_catalog), patch.object(bot.time, 'time', return_value=now), \
+                patch.object(bot, 'SITE_NIGHT_REFRESH_SECONDS', 0), patch.object(bot, 'SITE_REFRESH_SECONDS', 900), \
+                patch.dict(bot.SCHEDULER, state='running', heartbeat_epoch=now, last_scan_epoch=now):
+            text, keyboard = bot.admin_panel()
+
+        self.assertIn('Свежих страниц: <b>1 из 4</b> (25%)', text)
+        self.assertIn('Требуют внимания: <b>3</b>', text)
+        self.assertIn('В очереди и отправке: <b>2</b>', text)
+        self.assertIn('Возраст старейшего задания: <b>2 мин 5 с</b>', text)
+        self.assertIn('Последняя завершённая проверка:', text)
+        self.assertNotIn('Последний обход:', text)
+        self.assertNotIn('p95', text)
+        self.assertNotIn('Тестовый город', text)
+        callbacks = {button['callback_data'] for row in keyboard['inline_keyboard'] for button in row}
+        self.assertIn('admin:view:subscriptions:0', callbacks)
+        self.assertIn('admin:view:diagnostics:0', callbacks)
+
+    def test_empty_catalog_and_queue_do_not_claim_freshness_or_waiting_jobs(self):
+        with patch.object(bot, 'CATALOG', {'cities': []}):
+            text, _ = bot.admin_panel()
+        self.assertIn('Страниц для проверки нет.', text)
+        self.assertIn('Очередь отправки пуста.', text)
+        self.assertNotIn('100%', text)
+        self.assertNotIn('Возраст старейшего задания:', text)
+
+    def test_subscription_pages_escape_city_names_and_keep_page_on_refresh(self):
+        cities = [{
+            'code': f'city{index}', 'name': f'Город {index:02} <&>', 'excursions': [
+                {'id': 'a', 'name': 'Экскурсия', 'reservation_urls': {'group': URL}},
+            ],
+        } for index in range(13)]
+        selections = {f"catalog:{city['code']}:a|group" for city in cities}
+        storage.set_subscriptions(self.db, 1, selections)
+        with patch.object(bot, 'CATALOG', {'cities': cities}), patch.object(bot, 'ADMIN_IDS', {'1'}), \
+                patch.object(bot, 'telegram', return_value={}) as telegram:
+            first, _ = bot.admin_panel('subscriptions')
+            last, last_keyboard = bot.admin_panel('subscriptions', 999)
+            self.assertIn('Страница 1 из 3', first)
+            self.assertIn('Город 00 &lt;&amp;&gt;', first)
+            self.assertIn('Город 05 &lt;&amp;&gt;', first)
+            self.assertNotIn('Город 06', first)
+            self.assertIn('Подписок на группы: <b>1</b>', first)
+            self.assertIn('Страница 3 из 3', last)
+            self.assertIn('Город 12 &lt;&amp;&gt;', last)
+            self.assertNotIn('Город 11', last)
+            refresh = next(button for row in last_keyboard['inline_keyboard'] for button in row
+                           if button['text'] == '🔄 Обновить')
+            bot.handle_callback({}, self.admin_callback(refresh['callback_data']))
+        edit = next(call.args[1] for call in telegram.call_args_list if call.args[0] == 'editMessageText')
+        self.assertIn('Страница 3 из 3', edit['text'])
+        self.assertEqual(edit['reply_markup'], last_keyboard)
+        self.assertLess(len(first), 4096)
+
+    def test_diagnostics_explains_measurement_window_and_formats_durations(self):
+        now = time.time()
+        metrics = bot.RoutePerformanceMetrics()
+        metrics.observe('ordinary', 'queue_wait', 0.323)
+        metrics.observe('ordinary', 'museum_response', 0.467)
+        for _ in range(15):
+            metrics.observe('ordinary', 'delivery', 61.015)
+        metrics.observe('ordinary', 'delivery', 92.502)
+        metrics.increment('ordinary', 'museum_attempts')
+        metrics.increment('ordinary', 'telegram_retries')
+        with patch.object(bot, 'ROUTE_PERFORMANCE', metrics), patch.object(bot.time, 'time', return_value=now), \
+                patch.object(bot, 'SERVICE_STARTED', now - 86460), \
+                patch.dict(bot.SCHEDULER, state='running', heartbeat_epoch=now - 20,
+                           last_scan_epoch=now, successful_checks=6256, failed_checks=0,
+                           last_error='<ошибка>'):
+            text, keyboard = bot.admin_panel('diagnostics')
+        self.assertIn('сигнал активности устарел', text)
+        self.assertIn('Проверок успешно: <b>6 256</b>', text)
+        self.assertIn('по последним замерам: до 2 048 на показатель и режим', text)
+        self.assertIn('Счётчики — с запуска:', text)
+        self.assertIn('Ответ музея: медиана <b>467 мс</b>', text)
+        self.assertIn('От создания задания до отправки: медиана <b>1 мин 1 с</b> · p95 1 мин 33 с', text)
+        self.assertIn('Повторных обработок уведомлений: 1', text)
+        self.assertIn('Последняя ошибка планировщика: &lt;ошибка&gt;', text)
+        self.assertEqual(text.count('Измерений пока нет.'), 1)
+        self.assertNotIn('61015', text)
+        self.assertIn('admin:view:diagnostics:0', str(keyboard))
+        self.assertLess(len(text), 4096)
+
+    def admin_callback(self, data, requester='1', chat='1'):
+        return {'id': 'admin-test', 'from': {'id': requester}, 'data': data,
+                'message': {'message_id': 7, 'chat': {'id': chat, 'type': 'private'}}}
+
+    def test_admin_navigation_denies_non_admins_and_foreign_private_chats(self):
+        for data in ('admin:view:overview:0', 'admin:view:subscriptions:1', 'admin:view:diagnostics:0',
+                     'admin:refresh', 'admin:backup'):
+            for requester, chat in (('2', '2'), ('1', '2'), ('2', '1')):
+                with self.subTest(data=data, requester=requester, chat=chat), \
+                        patch.object(bot, 'ADMIN_IDS', {'1'}), patch.object(bot, 'telegram') as telegram, \
+                        patch.object(bot, 'admin_panel') as render, \
+                        patch.object(bot, 'start_admin_database_backup') as backup:
+                    bot.handle_callback({}, self.admin_callback(data, requester, chat))
+                    render.assert_not_called()
+                    backup.assert_not_called()
+                    telegram.assert_called_once_with('answerCallbackQuery', {
+                        'callback_query_id': 'admin-test', 'text': 'Нет доступа.',
+                    })
+
+    def test_admin_navigation_rejects_malformed_sections_and_pages(self):
+        for data in ('admin:view:unknown:0', 'admin:view:subscriptions:-1', 'admin:view:subscriptions:1000000',
+                     'admin:view:subscriptions:abc', 'admin:view:subscriptions', 'admin:unknown'):
+            with self.subTest(data=data), patch.object(bot, 'ADMIN_IDS', {'1'}), \
+                    patch.object(bot, 'telegram') as telegram, patch.object(bot, 'admin_panel') as render:
+                bot.handle_callback({}, self.admin_callback(data))
+                render.assert_not_called()
+                self.assertEqual(telegram.call_args.args[1]['text'], 'Раздел недоступен. Откройте /admin.')
+
+    def test_old_refresh_opens_overview_and_repeated_refresh_is_harmless(self):
+        def telegram_response(method, data):
+            if method == 'editMessageText':
+                raise bot.TelegramAPIError(method, 400, 'Bad Request: message is not modified')
+            return {}
+        with patch.object(bot, 'ADMIN_IDS', {'1'}), \
+                patch.object(bot, 'telegram', side_effect=telegram_response) as telegram:
+            bot.handle_callback({}, self.admin_callback('admin:refresh'))
+        edit = next(call.args[1] for call in telegram.call_args_list if call.args[0] == 'editMessageText')
+        self.assertIn('📊 <b>Статистика</b>', edit['text'])
 
 
 class PrivacyDataTests(DatabaseCase):

@@ -982,76 +982,64 @@ def show_subscription_panel(chat_id: int, subscriptions: set[str]) -> None:
     )
 
 
-def admin_panel_text() -> str:
+ADMIN_SUBSCRIPTIONS_PAGE_SIZE = 6
+
+
+def admin_number(value: int) -> str:
+    return f"{value:,}".replace(",", " ")
+
+
+def admin_duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "нет данных"
+    seconds = max(0, seconds)
+    milliseconds = round(seconds * 1000)
+    if milliseconds == 0:
+        return "0 с"
+    if milliseconds < 1000:
+        return f"{milliseconds} мс"
+    if round(seconds, 2) < 60:
+        value = f"{seconds:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+        return f"{value} с"
+    total_seconds = int(seconds + 0.5)
+    for unit_seconds, unit, remainder_seconds, remainder_unit in (
+        (86400, "д", 3600, "ч"),
+        (3600, "ч", 60, "мин"),
+        (60, "мин", 1, "с"),
+    ):
+        if total_seconds >= unit_seconds:
+            value, remainder = divmod(total_seconds, unit_seconds)
+            remainder //= remainder_seconds
+            return f"{value} {unit}" + (f" {remainder} {remainder_unit}" if remainder else "")
+
+
+def admin_timestamp(epoch: float | None) -> str:
+    return datetime.fromtimestamp(epoch, MOSCOW).strftime("%d.%m %H:%M:%S МСК") if epoch else "ещё не было"
+
+
+def admin_scheduler_state(scheduler: dict, now: float) -> str:
+    label = {
+        "starting": "запускается", "running": "работает", "idle": "ожидает задач",
+        "restarting": "перезапускается",
+    }.get(scheduler["state"], scheduler["state"])
+    if not scheduler["heartbeat_epoch"]:
+        label += " · нет сигнала активности"
+    elif now - scheduler["heartbeat_epoch"] > 10:
+        label += " · сигнал активности устарел"
+    return html.escape(label)
+
+
+def admin_subscription_statistics() -> tuple[dict, list[dict]]:
+    entries = catalog_excursion_entries()
     valid_subscriptions = {
         subscription_key(entry['key'], mode)
-        for entry in catalog_excursion_entries()
+        for entry in entries
         if not entry['city_suspended']
         for mode in entry['reservation_urls']
     }
     stats = storage.get_subscription_statistics(DATABASE_FILE, valid_subscriptions)
-    scheduler = scheduler_snapshot()
-    performance = ROUTE_PERFORMANCE.snapshot()
-    heartbeat_age = (
-        max(0, int(time.time() - scheduler["heartbeat_epoch"]))
-        if scheduler["heartbeat_epoch"]
-        else None
-    )
-    last_scan = (
-        datetime.fromtimestamp(scheduler["last_scan_epoch"], MOSCOW).strftime("%d.%m %H:%M:%S МСК")
-        if scheduler["last_scan_epoch"]
-        else "не выполнялся"
-    )
-    sections = [
-        "<b>Статистика подписок</b>",
-        f"👤 Пользователей с действующими подписками: <b>{stats['active_users']}</b>",
-        f"🔔 Действующих подписок: <b>{stats['subscription_count']}</b>",
-        f"⏸ Приостановленных выборов: <b>{stats['paused_subscription_count']}</b> · "
-        f"пользователей: <b>{stats['paused_users']}</b>",
-        f"Всего пользователей с сохранённым выбором: <b>{stats['selected_users']}</b>",
-        "Канал изменений доступности: <b>"
-        f"{html.escape(TELEGRAM_ADMIN_CHANNEL_ID) if TELEGRAM_ADMIN_CHANNEL_ID else 'не настроен'}</b>",
-        "<b>Планировщик проверок</b>",
-        f"Состояние: <b>{html.escape(scheduler['state'])}</b> · heartbeat: "
-        f"<b>{heartbeat_age if heartbeat_age is not None else 'нет'}</b> с назад",
-        f"Проверок успешно: <b>{scheduler['successful_checks']}</b> · "
-        f"ошибок: <b>{scheduler['failed_checks']}</b> · "
-        f"перезапусков: <b>{scheduler['restart_count']}</b>",
-        f"Последний обход: <b>{last_scan}</b>",
-    ]
-    sections.append("<b>Задержки маршрутов с момента запуска</b>")
-    for mode, title in (("ordinary", "Обычный"), ("fast", "Ускоренный")):
-        mode_metrics = performance['modes'][mode]
-        durations = mode_metrics['durations']
-        duration_labels = (
-            ('queue_wait', 'очередь URL'),
-            ('museum_response', 'ответ музея'),
-            ('delivery', 'доставка'),
-        )
-        formatted_durations = []
-        for metric, label in duration_labels:
-            sample = durations[metric]
-            if sample is None:
-                formatted_durations.append(f"{label}: нет данных")
-            else:
-                formatted_durations.append(
-                    f"{label}: медиана {sample['median'] * 1000:.0f} мс · "
-                    f"p95 {sample['p95'] * 1000:.0f} мс · n={sample['samples']}"
-                )
-        counters = mode_metrics['counters']
-        sections.append(
-            f"<b>{title}</b> · " + " · ".join(formatted_durations) + "\n"
-            f"Проверок: {counters.get('museum_attempts', 0)} · "
-            f"повторов: {counters.get('museum_retries', 0)} · "
-            f"отмен перед отправкой: {counters.get('cancelled', 0)} · "
-            f"музей 429/5xx: {counters.get('museum_429', 0)}/{counters.get('museum_5xx', 0)} · "
-            f"Telegram 429/5xx: {counters.get('telegram_429', 0)}/{counters.get('telegram_5xx', 0)} · "
-            f"повторных отправок: {counters.get('telegram_retries', 0)}"
-        )
-    if scheduler["last_error"]:
-        sections.append(f"Последняя ошибка планировщика: {html.escape(scheduler['last_error'])}")
     by_city = {}
-    for entry in catalog_excursion_entries():
+    for entry in entries:
         group_count = stats["by_excursion_mode"].get((entry["key"], "group"), 0)
         individual_count = stats["by_excursion_mode"].get((entry["key"], "individual"), 0)
         if not group_count and not individual_count:
@@ -1065,32 +1053,183 @@ def admin_panel_text() -> str:
         city["excursions"].add(entry["key"])
         city["group"] += group_count
         city["individual"] += individual_count
-    sections.append(f"🏙 Городов с действующими подписками: <b>{len(by_city)}</b>")
-    for city in sorted(by_city.values(), key=lambda item: item["name"].casefold()):
+    return stats, sorted(by_city.values(), key=lambda item: item["name"].casefold())
+
+
+def admin_freshness_text(coverage: dict) -> str:
+    total = coverage['total_routes']
+    if not total:
+        return "Страниц для проверки нет."
+    fresh = total - coverage['problem_routes']
+    percent = f"{100 * fresh / total:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+    return (
+        f"Свежих страниц: <b>{admin_number(fresh)} из {admin_number(total)}</b> "
+        f"({percent}%)\n"
+        f"Требуют внимания: <b>{admin_number(coverage['problem_routes'])}</b>"
+    )
+
+
+def admin_notification_queue_text(progress: dict) -> str:
+    metrics = progress['notification_queue']
+    if not metrics['pending']:
+        return "Очередь отправки пуста."
+    return (
+        f"В очереди и отправке: <b>{admin_number(metrics['pending'])}</b>\n"
+        f"Возраст старейшего задания: <b>{admin_duration(metrics['oldest_pending_age_seconds'])}</b>"
+    )
+
+
+def admin_diagnostics_text(now: float, scheduler: dict, progress: dict) -> str:
+    performance = ROUTE_PERFORMANCE.snapshot()
+    heartbeat_age = max(0, int(now - scheduler['heartbeat_epoch'])) if scheduler['heartbeat_epoch'] else None
+    heartbeat_text = admin_duration(heartbeat_age) + ' назад' if heartbeat_age is not None else 'ещё не было'
+    queue_text = admin_notification_queue_text(progress)
+    queue_text += f"\nПоследняя отправка: {admin_timestamp(progress['last_delivery_epoch'])}"
+    telegram_states = {
+        "running": "работает", "starting": "запускается", "paused": "пауза", "auth_error": "ошибка авторизации",
+    }
+    delivery = progress['telegram_delivery']
+    poll = progress['telegram_poll']
+    queue_text += "\nОтправка Telegram: " + html.escape(telegram_states.get(delivery['state'], delivery['state']))
+    queue_text += "\nОпрос Telegram: " + html.escape(telegram_states.get(poll['state'], poll['state']))
+    if not poll['ok']:
+        queue_text += " · нет актуального подтверждения работы"
+    sections = [
+        f"⚙️ <b>Диагностика</b>\nОбновлено: {admin_timestamp(now)}",
+        "<b>Планировщик проверок</b>\n"
+        f"Состояние: <b>{admin_scheduler_state(scheduler, now)}</b>\n"
+        f"Сигнал активности: {heartbeat_text}\n"
+        f"Последняя завершённая проверка: {admin_timestamp(progress['last_completed_check_epoch'])}\n"
+        f"Работает с: {admin_timestamp(SERVICE_STARTED)} ({admin_duration(now - SERVICE_STARTED)})\n"
+        f"Проверок успешно: <b>{admin_number(scheduler['successful_checks'])}</b> · "
+        f"ошибок: <b>{admin_number(scheduler['failed_checks'])}</b>\n"
+        f"Перезапусков планировщика: <b>{admin_number(scheduler['restart_count'])}</b>",
+        "<b>Свежесть проверок</b>\n" + admin_freshness_text(progress['coverage']) + "\n"
+        f"Просроченных заданий проверки: {admin_number(progress['overdue_queued_routes'])}\n"
+        f"Страниц на паузе после ошибок: {admin_number(progress['routes_in_retry_pause'])}",
+        "📨 <b>Очередь уведомлений</b>\n" + queue_text,
+        "<b>Задержки и счётчики</b>\n"
+        f"Счётчики — с запуска: {admin_timestamp(performance['started_at'])}.\n"
+        f"Задержки — по последним замерам: до {admin_number(PERFORMANCE_SAMPLE_LIMIT)} на показатель и режим.\n"
+        "p95: 95% замеров не дольше указанного времени.",
+    ]
+    for mode, title in (("ordinary", "Обычный"), ("fast", "Ускоренный")):
+        metrics = performance['modes'][mode]
+        lines = [f"<b>{title}</b>"]
+        for metric, label in (
+            ('queue_wait', 'Ожидание проверки'), ('museum_response', 'Ответ музея'),
+            ('delivery', 'От создания задания до отправки'),
+        ):
+            sample = metrics['durations'][metric]
+            if sample is not None:
+                lines.append(
+                    f"{label}: медиана <b>{admin_duration(sample['median'])}</b> · "
+                    f"p95 {admin_duration(sample['p95'])} · замеров: {admin_number(sample['samples'])}"
+                )
+        if len(lines) == 1:
+            lines.append("Измерений пока нет.")
+        counters = metrics['counters']
+        if any(counters.values()):
+            lines.extend([
+                f"Запросов к музею: {admin_number(counters.get('museum_attempts', 0))} · "
+                f"повторов: {admin_number(counters.get('museum_retries', 0))}",
+                f"Музей 429/5xx: {admin_number(counters.get('museum_429', 0))}/"
+                f"{admin_number(counters.get('museum_5xx', 0))} · "
+                f"Telegram 429/5xx: {admin_number(counters.get('telegram_429', 0))}/"
+                f"{admin_number(counters.get('telegram_5xx', 0))}",
+                f"Отменено заданий: {admin_number(counters.get('cancelled', 0))}\n"
+                f"Повторных обработок уведомлений: {admin_number(counters.get('telegram_retries', 0))}",
+            ])
+        sections.append("\n".join(lines))
+    if scheduler['last_error']:
+        error = scheduler['last_error']
         sections.append(
-            f"<b>{html.escape(city['name'])}</b> · экскурсий: {len(city['excursions'])}\n"
-            f"👥 Группы: <b>{city['group']}</b> · 🧍 Индивидуально: <b>{city['individual']}</b>"
+            "Последняя ошибка планировщика: " + html.escape(error[:300]) + ("…" if len(error) > 300 else "")
         )
-    if not by_city:
-        sections.append("Действующих подписок пока нет.")
     return "\n\n".join(sections)
 
 
-def admin_panel_keyboard() -> dict:
-    return {
-        "inline_keyboard": [
-            [{"text": "Обновить статистику", "callback_data": "admin:refresh"}],
-            [{"text": "Скачать резервную копию", "callback_data": "admin:backup"}],
-        ],
-    }
+def admin_panel_keyboard(section: str, page: int = 0, page_count: int = 1) -> dict:
+    tabs = (("overview", "📊 Сводка"), ("subscriptions", "👥 Подписки"), ("diagnostics", "⚙️ Диагностика"))
+    rows = [[
+        {"text": title, "callback_data": f"admin:view:{name}:0"}
+        for name, title in tabs
+        if name != section
+    ]]
+    if section == 'subscriptions' and page_count > 1:
+        navigation = []
+        if page:
+            navigation.append({"text": "← Назад", "callback_data": f"admin:view:subscriptions:{page - 1}"})
+        if page + 1 < page_count:
+            navigation.append({"text": "Далее →", "callback_data": f"admin:view:subscriptions:{page + 1}"})
+        rows.append(navigation)
+    rows.extend([
+        [{"text": "🔄 Обновить", "callback_data": f"admin:view:{section}:{page}"}],
+        [{"text": "💾 Резервная копия", "callback_data": "admin:backup"}],
+    ])
+    return {"inline_keyboard": rows}
+
+
+def admin_panel(section: str = 'overview', page: int = 0) -> tuple[str, dict]:
+    now = time.time()
+    if section == 'diagnostics':
+        text = admin_diagnostics_text(now, scheduler_snapshot(), service_progress(now=now))
+        return text, admin_panel_keyboard(section)
+    stats, cities = admin_subscription_statistics()
+    if section == 'subscriptions':
+        page_count = max(1, math.ceil(len(cities) / ADMIN_SUBSCRIPTIONS_PAGE_SIZE))
+        page = max(0, min(page, page_count - 1))
+        sections = [
+            f"👥 <b>Подписки</b>\nОбновлено: {admin_timestamp(now)}",
+            f"Пользователей с действующими подписками: <b>{admin_number(stats['active_users'])}</b>\n"
+            f"Действующих подписок: <b>{admin_number(stats['subscription_count'])}</b>\n"
+            f"Приостановленных выборов: <b>{admin_number(stats['paused_subscription_count'])}</b> · "
+            f"пользователей: <b>{admin_number(stats['paused_users'])}</b>\n"
+            f"Всего пользователей с сохранённым выбором: <b>{admin_number(stats['selected_users'])}</b>",
+            f"🏙 Городов с действующими подписками: <b>{admin_number(len(cities))}</b>",
+        ]
+        for city in cities[page * ADMIN_SUBSCRIPTIONS_PAGE_SIZE:(page + 1) * ADMIN_SUBSCRIPTIONS_PAGE_SIZE]:
+            sections.append(
+                f"<b>{html.escape(city['name'])}</b>\n"
+                f"Экскурсий с подписками: {admin_number(len(city['excursions']))}\n"
+                f"Подписок на группы: <b>{admin_number(city['group'])}</b>\n"
+                f"Подписок на индивидуальную запись: <b>{admin_number(city['individual'])}</b>"
+            )
+        if not cities:
+            sections.append("Действующих подписок пока нет.")
+        if page_count > 1:
+            sections.append(f"Страница {page + 1} из {page_count}")
+        sections.append("Канал изменений доступности: " + (
+            html.escape(TELEGRAM_ADMIN_CHANNEL_ID) if TELEGRAM_ADMIN_CHANNEL_ID else "не настроен"
+        ))
+        return "\n\n".join(sections), admin_panel_keyboard(section, page, page_count)
+    scheduler = scheduler_snapshot()
+    progress = service_progress(now=now)
+    sections = [
+        f"📊 <b>Статистика</b>\nОбновлено: {admin_timestamp(now)}",
+        "👥 <b>Подписки</b>\n"
+        f"С действующими подписками: <b>{admin_number(stats['active_users'])}</b> чел.\n"
+        f"Подписок: <b>{admin_number(stats['subscription_count'])}</b> · "
+        f"городов: <b>{admin_number(len(cities))}</b> · "
+        f"экскурсий: <b>{admin_number(sum(len(city['excursions']) for city in cities))}</b>",
+        "⚙️ <b>Мониторинг</b>\n"
+        f"Планировщик: <b>{admin_scheduler_state(scheduler, now)}</b>\n"
+        + admin_freshness_text(progress['coverage']) + "\n"
+        f"Последняя завершённая проверка: {admin_timestamp(progress['last_completed_check_epoch'])}",
+        "📨 <b>Очередь уведомлений</b>\n" + admin_notification_queue_text(progress),
+    ]
+    if stats['paused_subscription_count']:
+        sections[1] += f"\nПриостановленных выборов: {admin_number(stats['paused_subscription_count'])}"
+    return "\n\n".join(sections), admin_panel_keyboard('overview')
 
 
 def show_admin_panel(chat_id: int) -> None:
+    text, keyboard = admin_panel()
     send_message(
         chat_id,
-        admin_panel_text(),
+        text,
         parse_mode="HTML",
-        reply_markup=admin_panel_keyboard(),
+        reply_markup=keyboard,
     )
 
 
@@ -1222,7 +1361,7 @@ def handle_callback(state: dict, callback: dict, update_id: int | None = None) -
         })
         return
 
-    if data in ("admin:refresh", "admin:backup", "admin:all_on", "admin:all_off"):
+    if data.startswith("admin:"):
         requester_id = str(callback.get("from", {}).get("id", ""))
         if requester_id not in ADMIN_IDS or chat_id != requester_id:
             telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Нет доступа."})
@@ -1242,6 +1381,24 @@ def handle_callback(state: dict, callback: dict, update_id: int | None = None) -
                 "text": "Создаю копию, отправлю её сюда." if started else "Резервная копия уже создаётся.",
             })
             return
+        section, page = 'overview', 0
+        if data.startswith('admin:view:'):
+            parts = data.split(':')
+            if (
+                len(parts) != 4
+                or parts[2] not in ('overview', 'subscriptions', 'diagnostics')
+                or not re.fullmatch(r'[0-9]{1,6}', parts[3])
+            ):
+                telegram('answerCallbackQuery', {
+                    'callback_query_id': callback['id'], 'text': 'Раздел недоступен. Откройте /admin.',
+                })
+                return
+            section, page = parts[2], int(parts[3])
+        elif data not in ('admin:refresh', 'admin:all_on', 'admin:all_off'):
+            telegram('answerCallbackQuery', {
+                'callback_query_id': callback['id'], 'text': 'Раздел недоступен. Откройте /admin.',
+            })
+            return
         if data in ("admin:all_on", "admin:all_off"):
             telegram("answerCallbackQuery", {
                 "callback_query_id": callback["id"],
@@ -1249,13 +1406,18 @@ def handle_callback(state: dict, callback: dict, update_id: int | None = None) -
             })
         else:
             telegram("answerCallbackQuery", {"callback_query_id": callback["id"]})
-        telegram("editMessageText", {
-            "chat_id": chat_id,
-            "message_id": message["message_id"],
-            "text": admin_panel_text(),
-            "parse_mode": "HTML",
-            "reply_markup": admin_panel_keyboard(),
-        })
+        text, keyboard = admin_panel(section, page)
+        try:
+            telegram("editMessageText", {
+                "chat_id": chat_id,
+                "message_id": message["message_id"],
+                "text": text,
+                "parse_mode": "HTML",
+                "reply_markup": keyboard,
+            })
+        except TelegramAPIError as error:
+            if error.error_code != 400 or 'message is not modified' not in error.description.lower():
+                raise
         return
 
     if data.startswith("monitoring-errors:"):
