@@ -1111,6 +1111,9 @@ class ApiAuditTests(DatabaseCase):
                 self.assertEqual(response['coverage']['total_routes'], 0 if state in ('no_route', 'unmonitored') else 1)
                 self.assertEqual(response['coverage']['checked_routes'], int(state in ('unknown', 'error', 'none')))
                 self.assertEqual(response['coverage']['problem_routes'], int(state in ('pending', 'unknown', 'error')))
+                self.assertEqual(response['cities'][0]['available_excursion_count'], 0)
+                self.assertEqual(response['cities'][0]['availability_state'],
+                                 'suspended' if state == 'unmonitored' else 'none' if state == 'none' else 'unknown')
 
 
 class CatalogAuditTests(unittest.TestCase):

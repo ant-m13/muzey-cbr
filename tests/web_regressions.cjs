@@ -233,7 +233,8 @@ const data = (
   const lastSuccessEpoch = Date.UTC(2026, 11, 12, 7) / 1000;
   const populatedAllData = {monitored: true, coverage: {checked_routes: 2, total_routes: 4,
     problem_routes: 2, last_successful_at: '12.12.2026 10:00 МСК', time_range: 'fixture'},
-    cities: [{code: 'test', city_name: 'Нижний Новгород', suspended: false, excursions: [{
+    cities: [{code: 'test', city_name: 'Нижний Новгород', excursion_count: 3,
+      available_excursion_count: 1, availability_state: 'available', suspended: false, excursions: [{
       name: 'Экскурсия с местами', description_url: '/description', target_audience: [], duration: '',
       availability: {
         group: {state: 'available', slots: [{date: '12.12.2026', time: '10:00', seats: 2}],
@@ -243,6 +244,7 @@ const data = (
       },
     }]}]};
   page.run(`renderAvailablePage(${JSON.stringify(populatedAllData)})`);
+  assert.equal(page.elements.get('city-select').children[1].textContent, 'Нижний Новгород · 3 · +1 с местами');
   assert.match(page.elements.get('monitoring-note').textContent, /проблемных страниц записи — 2/);
   const populatedRow = page.elements.get('rows').children[1];
   const groupLastSuccess = populatedRow.children[1].children[0].children.at(-1).textContent;

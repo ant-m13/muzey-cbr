@@ -1081,6 +1081,8 @@ class NotificationTests(DatabaseCase):
     def test_all_cities_coverage_and_compact_compatibility(self):
         pending = bot.web_all_status_payload()
         self.assertEqual(pending['coverage']['problem_routes'], 1)
+        self.assertEqual(pending['cities'][0]['availability_state'], 'unknown')
+        self.assertEqual(pending['cities'][0]['available_excursion_count'], 0)
         self.scan({'state': 'none', 'slots': []})
         full = bot.web_all_status_payload()
         compact = bot.web_all_status_payload(compact=True)
@@ -1088,14 +1090,23 @@ class NotificationTests(DatabaseCase):
         self.assertEqual(full['coverage']['problem_routes'], 0)
         self.assertEqual(len(full['cities'][0]['excursions']), 2)
         self.assertEqual(compact['cities'][0]['excursions'], [])
+        self.assertEqual(compact['cities'][0]['availability_state'], 'none')
+        self.assertEqual(compact['cities'][0]['available_excursion_count'], 0)
         self.scan({'state': 'available', 'slots': [SLOT]})
         compact = bot.web_all_status_payload(compact=True)
         self.assertEqual(len(compact['cities'][0]['excursions']), 2)
+        selected = bot.web_status_payload('test')['cities'][0]
+        full = bot.web_all_status_payload()
+        for city in (compact['cities'][0], full['cities'][0], selected):
+            self.assertEqual(city['available_excursion_count'], 2)
+            self.assertEqual(city['availability_state'], 'available')
         self.assertEqual(compact['cities'][0]['excursions'][0]['availability']['group']['booking_url'], URL)
         with patch.object(bot.time, 'time', return_value=time.time() + bot.STATUS_STALE_SECONDS + 1):
             stale = bot.web_all_status_payload(compact=True)
         self.assertEqual(stale['coverage']['problem_routes'], 1)
         self.assertFalse(stale['cities'][0]['excursions'])
+        self.assertEqual(stale['cities'][0]['availability_state'], 'unknown')
+        self.assertEqual(stale['cities'][0]['available_excursion_count'], 0)
 
     def test_scheduler_open_close_unsubscribe_fifo_and_retry(self):
         now = time.monotonic()
