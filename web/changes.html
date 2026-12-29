@@ -35,6 +35,9 @@
     .page { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 26px 0 44px; }
     .topline { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 10px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
     .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #fae84b55; }
+    .home-link { color: inherit; text-decoration: none; }
+    .home-link:hover { color: #063e32; text-decoration: underline; text-underline-offset: .15em; }
+    .topline .home-link { display: inline-flex; align-items: center; gap: 8px; }
     h1 { margin: 8px 0 6px; font-size: clamp(30px, 4vw, 40px); font-weight: 650; letter-spacing: -.025em; }
     .lead { max-width: 760px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
     .resource-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; }
@@ -100,8 +103,8 @@
 </head>
 <body>
   <main class="page">
-    <div class="topline"><span class="mark"></span><span>Музей Банка России · Экскурсии</span></div>
-    <h1>История изменений</h1>
+    <div class="topline"><a class="home-link" href="/" title="На главную страницу мониторинга"><span class="mark"></span><span>Музей Банка России · Экскурсии</span></a></div>
+    <h1><a class="home-link" href="/" title="На главную страницу мониторинга">История изменений</a></h1>
     <p class="lead">Подтверждённые изменения доступности, обнаруженные сайтом во время проверок страниц записи.</p>
     <nav class="resource-links" aria-label="Навигация">
       <a href="/">
