@@ -46,6 +46,11 @@ function surface(filename, fetch, search = '', options = {}) {
   };
   const confirmations = [];
   const windowListeners = {};
+  const documentListeners = {};
+  const ClockDate = options.clockStart === undefined ? Date : class extends Date {
+    constructor(...args) { super(...(args.length ? args : [options.clockStart + timerNow])); }
+    static now() { return options.clockStart + timerNow; }
+  };
   const location = { search, pathname: '/', hash: '', origin: 'https://test.invalid',
     href: 'https://test.invalid/' + search };
   const updateLocation = (value) => {
@@ -56,12 +61,13 @@ function surface(filename, fetch, search = '', options = {}) {
     location.href = url.href;
   };
   const context = vm.createContext({
-    console, URL, URLSearchParams, AbortController,
+    console, URL, URLSearchParams, AbortController, Date: ClockDate,
     setTimeout: globalSetTimeout,
     clearTimeout: clearTimer,
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
-    document: { hidden: true, getElementById: get, querySelector: get,
-      createElement: element, createElementNS: (_namespace, tag) => element(tag), addEventListener() {}, title: '' },
+    document: { hidden: options.hidden ?? true, getElementById: get, querySelector: get,
+      createElement: element, createElementNS: (_namespace, tag) => element(tag),
+      addEventListener(name, listener) { (documentListeners[name] ??= []).push(listener); }, title: '' },
     window: { location,
       history: { pushState(_state, _title, url) { updateLocation(url); },
         replaceState(_state, _title, url) { updateLocation(url); } },
@@ -77,6 +83,7 @@ function surface(filename, fetch, search = '', options = {}) {
   vm.runInContext(script, context);
   return { context, elements, confirmations, location, updateLocation,
     emitWindow: (name) => windowListeners[name]?.forEach((listener) => listener()),
+    emitDocument: (name) => documentListeners[name]?.forEach((listener) => listener()),
     advanceTimers: (milliseconds) => {
       timerNow += milliseconds;
       while (true) {
@@ -92,7 +99,9 @@ function surface(filename, fetch, search = '', options = {}) {
 
 const settle = () => new Promise(setImmediate);
 const feedCards = (app) => app.elements.get('feed').children.filter((node) => node.tagName === 'article');
-const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
+const response = (data, status = 200, headers = {}) => ({ ok: status === 200, status,
+  headers: {get: (name) => Object.entries(headers).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] ?? null},
+  json: async () => data });
 const selections = (items) => items.map((key) => key + '|group');
 const data = (
   subscriptions,
@@ -583,14 +592,160 @@ const data = (
   chartPage.updateLocation('/?view=available');
   chartPage.emitWindow('popstate');
   await settle();
-  resolveSlowChart(response(seriesPayload));
+  resolveSlowChart(response({}, 429, {'Retry-After': '60'}));
   await slowChartLoad;
   assert.equal(panel.hidden, true, 'late chart responses cannot restore a previous city');
+  assert.equal(chartPage.run('rateLimitUntil'), 0, 'a superseded 429 cannot start a cooldown');
   chartPage.run(`chartData = ${JSON.stringify({...seriesPayload, points: [{at: 1700000000, seats: null, sessions: null, known_routes: 0}]})}; drawChart()`);
   assert.match(chartPage.elements.get('chart-status').textContent, /пока нет данных/);
   chartPage.run('chartData.total_routes = 0; drawChart()');
   assert.match(chartPage.elements.get('chart-status').textContent, /нет отслеживаемых страниц/);
   console.log('PASS availability chart: city/excursion, hover values, touch, keyboard, metrics, 90 days, missing history, retry and late responses');
+
+  const rateClock = Date.UTC(2026, 11, 29, 12);
+  const rateOptions = {manualTimers: true, clockStart: rateClock, hidden: false};
+  let limitedStatusCalls = 0;
+  const limitedStatus = surface('index.html', async () => ++limitedStatusCalls === 2
+    ? response({}, 429, {'Retry-After': '5'}) : response(allCitiesPayload), '?view=available', rateOptions);
+  await settle();
+  const savedRow = limitedStatus.elements.get('rows').children[0];
+  await limitedStatus.elements.get('refresh').listeners.click[0]();
+  assert.equal(limitedStatus.elements.get('rate-limit').hidden, false);
+  assert.match(limitedStatus.elements.get('rate-limit-countdown').textContent, /5 с/);
+  assert.match(limitedStatus.elements.get('rate-limit-message').textContent, /последние загруженные данные/);
+  assert.equal(limitedStatus.elements.get('rows').children[0], savedRow);
+  assert.equal(limitedStatus.elements.get('error').classList.contains('show'), false);
+  for (const id of ['refresh', 'retry-status', 'chart-retry']) assert.equal(limitedStatus.elements.get(id).disabled, true);
+  await limitedStatus.elements.get('refresh').listeners.click[0]();
+  await limitedStatus.elements.get('retry-status').listeners.click[0]();
+  assert.equal(limitedStatusCalls, 2, 'manual retries cannot bypass the cooldown');
+  limitedStatus.advanceTimers(1000);
+  assert.match(limitedStatus.elements.get('rate-limit-countdown').textContent, /4 с/);
+  limitedStatus.advanceTimers(3999);
+  assert.equal(limitedStatusCalls, 2);
+  limitedStatus.advanceTimers(1);
+  await settle();
+  assert.equal(limitedStatusCalls, 3, 'one automatic retry happens at the deadline');
+  assert.equal(limitedStatus.elements.get('rate-limit').hidden, true);
+  assert.equal(limitedStatus.elements.get('refresh').disabled, false);
+
+  let firstLoadCalls = 0;
+  const limitedFirstLoad = surface('index.html', async () => {
+    firstLoadCalls += 1;
+    if (firstLoadCalls === 1) return response({}, 429);
+    if (firstLoadCalls === 2) return response({}, 429, {'retry-after': '2'});
+    return response(allCitiesPayload);
+  }, '?view=available', rateOptions);
+  await settle();
+  assert.match(limitedFirstLoad.elements.get('rate-limit-countdown').textContent, /30 с/);
+  assert.match(limitedFirstLoad.elements.get('rate-limit-message').textContent, /пока не загружены/);
+  assert.equal(limitedFirstLoad.elements.get('error').classList.contains('show'), false);
+  limitedFirstLoad.advanceTimers(30000);
+  await settle();
+  assert.equal(firstLoadCalls, 2);
+  assert.match(limitedFirstLoad.elements.get('rate-limit-countdown').textContent, /2 с/);
+  assert.equal(limitedFirstLoad.elements.get('refresh').disabled, true);
+  limitedFirstLoad.advanceTimers(1999);
+  assert.equal(firstLoadCalls, 2);
+  limitedFirstLoad.advanceTimers(1);
+  await settle();
+  assert.equal(firstLoadCalls, 3);
+  assert.equal(limitedFirstLoad.elements.get('rate-limit').hidden, true);
+  for (const header of ['invalid', '-1', '1.5', '9'.repeat(400)]) {
+    assert.equal(limitedFirstLoad.run(`retryAfterDelay({headers: {get: () => ${JSON.stringify(header)}}})`), 30000);
+  }
+  assert.equal(limitedFirstLoad.run('retryAfterDelay({headers: {get: () => "0"}})'), 1000);
+
+  let hiddenCalls = 0;
+  const limitedHidden = surface('index.html', async () => {
+    hiddenCalls += 1;
+    if (hiddenCalls > 1) return response(allCitiesPayload);
+    return {...response({}, 429, {'Retry-After': new Date(rateClock + 4000).toUTCString()}),
+      json: async () => { throw new Error('429 HTML must not be parsed as JSON'); }};
+  }, '?view=available', rateOptions);
+  await settle();
+  assert.match(limitedHidden.elements.get('rate-limit-countdown').textContent, /4 с/);
+  limitedHidden.run('document.hidden = true');
+  limitedHidden.emitDocument('visibilitychange');
+  limitedHidden.advanceTimers(4000);
+  await settle();
+  assert.equal(hiddenCalls, 1, 'hidden tabs wait for visibility before retrying');
+  assert.match(limitedHidden.elements.get('rate-limit-countdown').textContent, /вернётесь/);
+  limitedHidden.run('document.hidden = false');
+  limitedHidden.emitDocument('visibilitychange');
+  limitedHidden.emitDocument('visibilitychange');
+  await settle();
+  assert.equal(hiddenCalls, 2);
+  assert.equal(limitedHidden.elements.get('rate-limit').hidden, true);
+
+  let limitedChartCalls = 0, chartStatusCalls = 0;
+  const limitedChartUrls = [];
+  const limitedChart = surface('index.html', async (url) => {
+    if (new URL(url, 'https://test.invalid').pathname === '/api/availability-series') {
+      limitedChartCalls += 1;
+      limitedChartUrls.push(new URL(url, 'https://test.invalid'));
+      return limitedChartCalls === 2 || limitedChartCalls === 4 ? response({}, 429, {'Retry-After': '3'})
+        : response(JSON.parse(JSON.stringify(seriesPayload)));
+    }
+    chartStatusCalls += 1;
+    return response(chartCityPayload);
+  }, '?branch=city-a', rateOptions);
+  await settle();
+  limitedChart.elements.get('availability-chart').open = true;
+  limitedChart.elements.get('availability-chart').listeners.toggle[0]();
+  await settle();
+  const savedLimitedSvg = limitedChart.elements.get('chart-canvas').children[0];
+  await limitedChart.elements.get('refresh').listeners.click[0]();
+  assert.equal(limitedChart.elements.get('rate-limit').hidden, false);
+  assert.equal(limitedChart.elements.get('chart-plot').hidden, false);
+  assert.equal(limitedChart.elements.get('chart-canvas').children[0], savedLimitedSvg);
+  assert.equal(limitedChart.elements.get('chart-retry').disabled, true);
+  await limitedChart.elements.get('chart-retry').listeners.click[0]();
+  await limitedChart.run('loadStatus()');
+  assert.equal(limitedChartCalls, 2);
+  assert.equal(chartStatusCalls, 2);
+  limitedChart.advanceTimers(3000);
+  await settle();
+  assert.equal(limitedChartCalls, 3);
+  assert.equal(chartStatusCalls, 3);
+  assert.equal(limitedChart.elements.get('rate-limit').hidden, true);
+  assert.equal(limitedChart.elements.get('chart-canvas').children[0], savedLimitedSvg);
+  assert.equal(limitedChart.elements.get('refresh').disabled, false);
+  await limitedChart.elements.get('refresh').listeners.click[0]();
+  assert.equal(limitedChartCalls, 4);
+  limitedChart.elements.get('chart-days').value = '90';
+  await limitedChart.elements.get('chart-days').listeners.change[0]();
+  limitedChart.elements.get('chart-mode').value = 'group';
+  await limitedChart.elements.get('chart-mode').listeners.change[0]();
+  assert.equal(limitedChartCalls, 4, 'filter changes are queued without sending requests');
+  assert.equal(limitedChart.elements.get('chart-plot').hidden, true, 'old data is not relabelled with new filters');
+  limitedChart.advanceTimers(3000);
+  await settle();
+  assert.equal(limitedChartCalls, 5);
+  assert.equal(chartStatusCalls, 5);
+  assert.equal(limitedChartUrls.at(-1).searchParams.get('days'), '90');
+  assert.equal(limitedChartUrls.at(-1).searchParams.get('mode'), 'group');
+  assert.equal(limitedChart.elements.get('chart-plot').hidden, false);
+
+  let queuedCalls = 0;
+  const limitedNavigation = surface('index.html', async (url) => {
+    queuedCalls += 1;
+    if (queuedCalls === 2) return response({}, 429, {'Retry-After': '2'});
+    const city = new URL(url, 'https://test.invalid').searchParams.get('branch');
+    return response(cityPayload(city));
+  }, '?branch=city-a', rateOptions);
+  await settle();
+  await limitedNavigation.elements.get('refresh').listeners.click[0]();
+  limitedNavigation.elements.get('city-select').value = 'city-b';
+  limitedNavigation.elements.get('city-select').listeners.change[0]();
+  await settle();
+  assert.equal(queuedCalls, 2);
+  assert.match(limitedNavigation.elements.get('rows').children[0].children[0].textContent, /после паузы/);
+  limitedNavigation.advanceTimers(2000);
+  await settle();
+  assert.equal(queuedCalls, 3);
+  assert.equal(limitedNavigation.elements.get('topline-label').textContent, 'Музей Банка России · Город city-b');
+  console.log('PASS HTTP 429: countdown, seconds/date/default Retry-After, saved data, shared cooldown, repeated limits, visibility and queued city');
 
   const changesPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'changes.html'), 'utf8');
   const changesScripts = [...changesPage.matchAll(/<script>([\s\S]*?)<\/script>/g)];

@@ -141,6 +141,9 @@
     .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
     .error-banner.show { display: block; }
     .error-banner button { margin-left: 6px; border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; background: transparent; color: inherit; cursor: pointer; }
+    .rate-limit-banner { margin: 0 0 14px; border: 1px solid #eadb75; border-radius: 10px; padding: 12px 14px; background: var(--amber-soft); color: var(--amber); font-size: 13px; line-height: 1.5; }
+    .rate-limit-countdown { font-weight: 700; white-space: nowrap; }
+    .error-banner button:disabled, .chart-retry:disabled { opacity: .6; cursor: not-allowed; }
     .history-panel { margin: 0 0 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); overflow: hidden; box-shadow: 0 8px 28px #29292905; }
     .history-panel > summary { padding: 16px 18px; cursor: pointer; font-weight: 700; font-size: 15px; }
     .history-panel > summary:focus-visible { outline: 3px solid #29292988; outline-offset: -3px; }
@@ -255,6 +258,10 @@
       <span id="error-message"></span>
       <button id="retry-status" type="button">Повторить</button>
     </div>
+    <div class="rate-limit-banner" id="rate-limit" role="status" hidden>
+      <span id="rate-limit-message"></span>
+      <span class="rate-limit-countdown" id="rate-limit-countdown" aria-live="off"></span>
+    </div>
     <p class="monitoring-note" id="monitoring-note" hidden></p>
     <details class="history-panel" id="availability-chart" open hidden>
       <summary>История доступности</summary>
@@ -346,6 +353,12 @@
     const chartLatestValue = document.getElementById("chart-latest-value");
     const chartSelection = document.getElementById("chart-selection");
     const chartRetry = document.getElementById("chart-retry");
+    const rateLimitBanner = document.getElementById("rate-limit");
+    const rateLimitMessage = document.getElementById("rate-limit-message");
+    const rateLimitCountdown = document.getElementById("rate-limit-countdown");
+    let rateLimitUntil = 0;
+    let rateLimitTimer = null;
+    let rateLimitRecovering = false;
     let chartCity = null;
     let chartData = null;
     let chartRequestId = 0;
@@ -361,6 +374,77 @@
     chartDays.value = "7";
     chartMode.value = "individual";
     chartMetric.value = "seats";
+
+    function rateLimitPaused() {
+      return rateLimitUntil > Date.now();
+    }
+
+    function updateRefreshButtons() {
+      const paused = rateLimitPaused() || rateLimitRecovering;
+      refreshButton.disabled = paused || Boolean(activeStatusController) || Boolean(chartController);
+      retryStatus.disabled = paused || Boolean(activeStatusController);
+      chartRetry.disabled = paused || Boolean(chartController);
+    }
+
+    function retryAfterDelay(response, now = Date.now()) {
+      const value = (response.headers?.get("Retry-After") || "").trim();
+      let delay = 30000;
+      if (/^\d+$/.test(value)) delay = Number(value) * 1000;
+      else if (/[a-z]/i.test(value)) delay = Date.parse(value) - now;
+      if (!Number.isFinite(delay) || delay > Number.MAX_SAFE_INTEGER - now) delay = 30000;
+      return Math.max(1000, delay);
+    }
+
+    function updateRateLimitNotice() {
+      const hasData = Boolean(latestData && latestDataKey === currentDataKey());
+      rateLimitMessage.textContent = `Сервер временно ограничил частоту запросов. ${hasData ? "Показаны последние загруженные данные." : "Данные пока не загружены."}`;
+      rateLimitBanner.hidden = false;
+    }
+
+    function scheduleRateLimitRetry() {
+      window.clearTimeout(rateLimitTimer);
+      rateLimitTimer = null;
+      updateRateLimitNotice();
+      updateRefreshButtons();
+      const seconds = Math.max(0, Math.ceil((rateLimitUntil - Date.now()) / 1000));
+      if (seconds > 0) {
+        rateLimitCountdown.textContent = `Повторим через ${seconds} с.`;
+        rateLimitTimer = window.setTimeout(scheduleRateLimitRetry, Math.min(1000, rateLimitUntil - Date.now()));
+      } else if (document.hidden) {
+        rateLimitCountdown.textContent = "Обновим данные, когда вы вернётесь на страницу.";
+      } else {
+        retryRateLimitedRequests();
+      }
+    }
+
+    function pauseAfterRateLimit(response) {
+      rateLimitUntil = Math.max(rateLimitUntil, Date.now() + retryAfterDelay(response));
+      window.clearTimeout(statusRefreshTimer);
+      activeStatusController?.abort();
+      chartController?.abort();
+      errorBanner.classList.remove("show");
+      scheduleRateLimitRetry();
+    }
+
+    async function retryRateLimitedRequests() {
+      if (!rateLimitUntil || rateLimitPaused() || rateLimitRecovering || document.hidden) return;
+      rateLimitRecovering = true;
+      rateLimitCountdown.textContent = "Повторяем загрузку…";
+      updateRefreshButtons();
+      try {
+        await loadStatus();
+      } finally {
+        rateLimitRecovering = false;
+        if (!rateLimitPaused()) {
+          rateLimitUntil = 0;
+          window.clearTimeout(rateLimitTimer);
+          rateLimitTimer = null;
+          rateLimitBanner.hidden = true;
+        }
+        updateRefreshButtons();
+        scheduleStatusRefresh();
+      }
+    }
 
     function resetChart() {
       chartPanel.hidden = true;
@@ -620,6 +704,18 @@
     async function loadChart() {
       if (!chartCity || chartPanel.hidden || !chartPanel.open) return;
       const key = chartKey();
+      if (rateLimitPaused()) {
+        if (chartLoadedKey !== key) {
+          chartData = null;
+          hideChartTooltip();
+          chartGeometry = null;
+          chartPlot.hidden = true;
+          chartLatest.hidden = true;
+          chartStatus.textContent = "Загрузка графика продолжится после паузы.";
+        }
+        updateRefreshButtons();
+        return;
+      }
       if (chartRequestedKey === key) return;
       const keepChart = Boolean(chartData && chartLoadedKey === key);
       const requestId = ++chartRequestId;
@@ -639,11 +735,22 @@
       }
       chartRetry.hidden = true;
       chartPanel.setAttribute("aria-busy", "true");
+      updateRefreshButtons();
       const timeout = window.setTimeout(() => controller.abort(), 15000);
       try {
         const params = new URLSearchParams({branch: chartCity, excursion: chartExcursion.value,
           mode: chartMode.value, days: chartDays.value});
         const response = await fetch(`/api/availability-series?${params}`, {cache: "no-store", signal: controller.signal});
+        if (response.status === 429) {
+          if (requestId === chartRequestId && key === chartKey()) {
+            pauseAfterRateLimit(response);
+            chartStatus.textContent = keepChart
+              ? "Показаны последние полученные данные. Обновление продолжится после паузы."
+              : "Загрузка графика продолжится после паузы.";
+            chartRetry.hidden = false;
+          }
+          return;
+        }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (requestId !== chartRequestId || key !== chartKey()) return;
@@ -653,7 +760,7 @@
         if (changed) drawChart({reuse: keepChart});
         else chartStatus.textContent = chartStatusLabel(data);
       } catch (error) {
-        if (requestId === chartRequestId) {
+        if (requestId === chartRequestId && !(error.name === "AbortError" && rateLimitPaused())) {
           if (!keepChart) {
             chartData = null;
             chartLoadedKey = "";
@@ -669,6 +776,7 @@
           chartController = null;
           chartRequestedKey = "";
           chartPanel.setAttribute("aria-busy", "false");
+          updateRefreshButtons();
         }
       }
     }
@@ -1196,9 +1304,16 @@
     }
 
     async function loadStatus() {
-      const requestId = ++statusRequestId;
       const requestKey = currentDataKey();
-      if (latestDataKey !== requestKey) renderStatusPlaceholder("Загружаем данные…");
+      if (latestDataKey !== requestKey) {
+        renderStatusPlaceholder(rateLimitPaused() ? "Загрузка продолжится после паузы." : "Загружаем данные…");
+      }
+      if (rateLimitPaused()) {
+        updateRateLimitNotice();
+        updateRefreshButtons();
+        return;
+      }
+      const requestId = ++statusRequestId;
       activeStatusController?.abort();
       const controller = new AbortController();
       activeStatusController = controller;
@@ -1207,12 +1322,19 @@
         timedOut = true;
         controller.abort();
       }, 15000);
-      refreshButton.disabled = true;
+      updateRefreshButtons();
       try {
         const statusUrl = availableView
           ? `/api/status?all=1&compact=1&ts=${Date.now()}`
           : `/api/status?branch=${encodeURIComponent(selectedCity())}&ts=${Date.now()}`;
         const response = await fetch(statusUrl, { cache: "no-store", signal: controller.signal });
+        if (response.status === 429) {
+          if (requestId === statusRequestId) {
+            if (latestDataKey !== requestKey) renderStatusPlaceholder("Загрузка продолжится после паузы.");
+            pauseAfterRateLimit(response);
+          }
+          return;
+        }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (requestId !== statusRequestId) return;
@@ -1238,14 +1360,14 @@
         window.clearTimeout(timeout);
         if (requestId === statusRequestId) {
           activeStatusController = null;
-          refreshButton.disabled = false;
+          updateRefreshButtons();
         }
       }
     }
 
     function scheduleStatusRefresh() {
       window.clearTimeout(statusRefreshTimer);
-      if (document.hidden) return;
+      if (document.hidden || rateLimitPaused() || rateLimitRecovering) return;
       statusRefreshTimer = window.setTimeout(async () => {
         await loadStatus();
         scheduleStatusRefresh();
@@ -1295,7 +1417,8 @@
         activeStatusController?.abort();
       } else {
         if (latestData && latestDataKey === currentDataKey()) render(latestData);
-        loadStatus().then(scheduleStatusRefresh);
+        if (rateLimitUntil) scheduleRateLimitRetry();
+        else loadStatus().then(scheduleStatusRefresh);
       }
     });
     loadStatus().then(scheduleStatusRefresh);
