@@ -251,7 +251,7 @@
           <label>Экскурсия<select id="chart-excursion" aria-label="Экскурсия для графика"></select></label>
           <label>Период<select id="chart-days"><option value="1">24 часа</option><option value="7" selected>7 дней</option><option value="30">30 дней</option><option value="60">60 дней</option><option value="90">90 дней</option></select></label>
           <label>Тип записи<select id="chart-mode"><option value="individual">Индивидуально</option><option value="group">Группы</option></select></label>
-          <label>Показатель<select id="chart-metric"><option value="sessions">Доступные сеансы</option><option value="seats">Свободные места</option></select></label>
+          <label>Показатель<select id="chart-metric"><option value="seats">Свободные места</option><option value="sessions">Доступные сеансы</option></select></label>
         </div>
         <p class="chart-description" id="chart-description"></p>
         <p class="chart-status" id="chart-status" role="status"></p>
@@ -331,7 +331,7 @@
     let chartRequestedKey = "";
     chartDays.value = "7";
     chartMode.value = "individual";
-    chartMetric.value = "sessions";
+    chartMetric.value = "seats";
 
     function resetChart() {
       chartPanel.hidden = true;
@@ -364,7 +364,7 @@
         }));
         const requested = new URLSearchParams(window.location.search).get("chart") || "";
         chartExcursion.value = data.excursions.some((item) => item.key === requested) ? requested : "";
-        chartMetric.value = chartExcursion.value ? "seats" : "sessions";
+        chartMetric.value = "seats";
         if (requested) chartPanel.open = true;
         ensureChartMode();
       }
@@ -550,7 +550,7 @@
       if (chartPanel.open && chartLoadedKey !== chartKey() && chartRequestedKey !== chartKey()) loadChart();
     });
     chartExcursion.addEventListener("change", () => {
-      chartMetric.value = chartExcursion.value ? "seats" : "sessions";
+      chartMetric.value = "seats";
       ensureChartMode();
       updateChartUrl();
       loadChart();

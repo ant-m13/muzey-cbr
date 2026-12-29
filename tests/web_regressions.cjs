@@ -450,6 +450,7 @@ const data = (
   await settle();
   const panel = chartPage.elements.get('availability-chart');
   assert.equal(panel.hidden, false);
+  assert.equal(chartPage.elements.get('chart-metric').value, 'seats');
   panel.open = true;
   panel.listeners.toggle[0]();
   await settle();
@@ -461,7 +462,7 @@ const data = (
   chartPage.elements.get('chart-range').value = '0';
   chartPage.elements.get('chart-range').listeners.input[0]();
   assert.match(chartPage.elements.get('chart-selection').textContent, /нет данных/);
-  chartPage.elements.get('chart-metric').value = 'seats';
+  chartPage.elements.get('chart-metric').value = 'sessions';
   chartPage.elements.get('chart-metric').listeners.change[0]();
   assert.equal(chartRequests.length, 1, 'metric changes reuse the existing series');
   const excursionButton = chartPage.elements.get('rows').children[0].children[0].children.find((node) => node.className === 'chart-button');
@@ -469,6 +470,10 @@ const data = (
   await settle();
   assert.equal(chartRequests.at(-1).searchParams.get('excursion'), 'catalog:city-a:route');
   assert.equal(new URLSearchParams(chartPage.location.search).get('chart'), 'catalog:city-a:route');
+  assert.equal(chartPage.elements.get('chart-metric').value, 'seats');
+  chartPage.elements.get('chart-excursion').value = '';
+  chartPage.elements.get('chart-excursion').listeners.change[0]();
+  await settle();
   assert.equal(chartPage.elements.get('chart-metric').value, 'seats');
   chartPage.elements.get('chart-days').value = '90';
   await chartPage.elements.get('chart-days').listeners.change[0]();
