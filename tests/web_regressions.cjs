@@ -312,10 +312,14 @@ const data = (
   }, '?branch=city-a');
   await settle();
   assert.equal(new URL(navigationRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-a');
+  assert.equal(navigationPage.elements.get('previous-city').disabled, true);
+  assert.equal(navigationPage.elements.get('next-city').disabled, false);
   navigationPage.elements.get('city-select').value = 'city-b';
   navigationPage.elements.get('city-select').listeners.change[0]();
   await settle();
   assert.equal(new URL(navigationRequests.at(-1), 'https://test.invalid').searchParams.get('branch'), 'city-b');
+  assert.equal(navigationPage.elements.get('previous-city').disabled, false);
+  assert.equal(navigationPage.elements.get('next-city').disabled, true);
   navigationPage.updateLocation('/?branch=city-a');
   navigationPage.emitWindow('popstate');
   await settle();
@@ -401,6 +405,10 @@ const data = (
   await settle();
   guardedSearchPage.elements.get('city-select').value = 'city-b';
   guardedSearchPage.elements.get('city-select').listeners.change[0]();
+  for (const id of ['previous-city', 'next-city']) {
+    assert.equal(guardedSearchPage.elements.get(id).hidden, false, 'navigation arrows keep their places while loading');
+    assert.equal(guardedSearchPage.elements.get(id).disabled, true);
+  }
   searchInput.value = 'неподходящий запрос';
   assert.doesNotThrow(() => searchInput.listeners.input[0]());
   assert.equal(renderedRowText(), 'Загружаем данные…');

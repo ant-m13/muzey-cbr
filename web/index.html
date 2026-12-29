@@ -66,18 +66,20 @@
     .resource-links svg { width: 16px; height: 16px; flex: 0 0 auto; }
     .resource-links a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 10px; }
-    .checked { color: var(--muted); font-size: 13px; }
+    .checked { min-height: 18px; color: var(--muted); font-size: 13px; }
     .checked strong { color: var(--ink); font-weight: 650; }
     .toolbar-actions {
-      display: grid; grid-template-columns: minmax(270px, 1fr) 190px 140px;
+      display: grid; grid-template-columns: 334px 190px 140px;
       grid-template-areas: "city view refresh"; align-items: center; gap: 9px;
     }
-    .city-selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
-    .city-selector { grid-area: city; justify-self: end; }
+    .city-selector { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; align-items: center; gap: 8px; width: 334px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 650; grid-area: city; justify-self: end; }
+    #previous-city { grid-column: 1; grid-row: 1; }
+    #city-select { grid-column: 2; grid-row: 1; }
+    #next-city { grid-column: 3; grid-row: 1; }
     .city-step { display: inline-grid; flex: 0 0 34px; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--ink); font: inherit; font-size: 17px; cursor: pointer; }
     .city-step:hover:not(:disabled) { border-color: var(--green); background: var(--brand-soft); }
     .city-step:disabled { opacity: .65; cursor: not-allowed; }
-    .city-selector select { max-width: min(250px, 52vw); border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+    .city-selector select { width: 100%; min-width: 0; height: 36px; border: 1px solid var(--line); border-radius: 999px; padding: 9px 30px 9px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; text-overflow: ellipsis; cursor: pointer; }
     .city-selector select:disabled { opacity: .65; cursor: not-allowed; }
     .table-search { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .table-search input { width: min(420px, 100%); border: 1px solid var(--line); border-radius: 999px; padding: 10px 14px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; }
@@ -180,8 +182,7 @@
         width: 100%; grid-template-columns: minmax(0, 1fr) 140px;
         grid-template-rows: 42px 36px; grid-template-areas: "city city" "view refresh";
       }
-      .city-selector { width: 100%; justify-content: flex-end; }
-      .city-selector select { width: min(250px, 62vw); max-width: none; }
+      .city-selector { width: min(334px, 100%); }
       #available-link, #city-view-link, #refresh { width: 100%; }
       .table-shell { overflow: visible; border: 0; background: transparent; box-shadow: none; }
       table, tbody { display: block; }
@@ -834,7 +835,7 @@
 
     function updateCityNavigation(cities, selectedCode, visible) {
       const selectedIndex = cities.findIndex((city) => (city.code || city.city_code) === selectedCode);
-      const showButtons = cities.length > 0;
+      const showButtons = !availableView;
       previousCityButton.hidden = !showButtons;
       nextCityButton.hidden = !showButtons;
       previousCityButton.disabled = !visible || selectedIndex <= 0;
