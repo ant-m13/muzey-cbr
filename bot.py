@@ -107,7 +107,7 @@ POLL_SECONDS = SITE_FAST_REFRESH_SECONDS
 SITE_NIGHT_REFRESH_SECONDS = _schedule_seconds("SITE_NIGHT_REFRESH_SECONDS", 0, allow_zero=True)
 SITE_NIGHT_START = _schedule_time("SITE_NIGHT_START", "00:00")
 SITE_NIGHT_END = _schedule_time("SITE_NIGHT_END", "08:00")
-AVAILABILITY_HISTORY_DAYS = _positive_days("AVAILABILITY_HISTORY_DAYS", 30)
+AVAILABILITY_HISTORY_DAYS = _positive_days("AVAILABILITY_HISTORY_DAYS", 90)
 NOTIFICATION_DIGEST_SILENCE_SECONDS = _positive_seconds_fallback(
     "NOTIFICATION_DIGEST_SILENCE_SECONDS", 60
 )
@@ -2116,6 +2116,7 @@ def web_city_status_payload(city: dict, statuses: dict, catalog_updated_at: str,
             )
         excursions.append({
             "id": item.get("id", ""),
+            "key": catalog_excursion_key(city, item),
             "name": item.get("name", ""),
             "description_url": description_url,
             "target_audience": item.get("target_audience", []),
@@ -2389,6 +2390,27 @@ def web_status_payload(city_code: str | None = None) -> dict:
     }
 
 
+def web_availability_series_payload(query: dict) -> dict:
+    city_code = query.get('branch', [''])[0]
+    excursion_key = query.get('excursion', [''])[0]
+    mode = query.get('mode', ['individual'])[0]
+    days = int(query.get('days', ['7'])[0])
+    if mode not in ('group', 'individual'):
+        raise ValueError('mode должен быть group или individual.')
+    with CATALOG_LOCK:
+        index = catalog_index(CATALOG)
+    if city_code not in index['cities']:
+        raise ValueError('Город не найден.')
+    entries = index['by_city'][city_code]
+    if excursion_key:
+        entries = [entry for entry in entries if entry['key'] == excursion_key]
+        if not entries:
+            raise ValueError('Экскурсия не найдена в выбранном городе.')
+    keys = {site_status_key(entry['reservation_urls'][mode], mode) for entry in entries
+            if not entry['city_suspended'] and entry['reservation_urls'].get(mode)}
+    return storage.get_availability_series(DATABASE_FILE, keys, days, AVAILABILITY_HISTORY_DAYS)
+
+
 def web_all_status_payload(compact: bool = False) -> dict:
     now = time.time()
     statuses = storage.get_statuses(DATABASE_FILE)
@@ -2611,6 +2633,14 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
                     "storage": "ok" if storage_ok else "error",
                 },
             )
+            return
+        if path == "/api/availability-series":
+            try:
+                payload = web_availability_series_payload(urllib.parse.parse_qs(parsed_url.query))
+            except ValueError as error:
+                self._send_json(400, {'ok': False, 'error': str(error)})
+                return
+            self._send_json(200, payload)
             return
         if path == "/api/changes":
             query = urllib.parse.parse_qs(parsed_url.query)

@@ -14,7 +14,8 @@ function element(tag = 'div') {
     listeners: {},
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
-    setAttribute() {}, addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); },
+    setAttribute() {}, focus() {}, scrollIntoView() {},
+    addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); },
   };
 }
 
@@ -54,7 +55,7 @@ function surface(filename, fetch, search = '', options = {}) {
     clearTimeout: clearTimer,
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     document: { hidden: true, getElementById: get, querySelector: get,
-      createElement: element, addEventListener() {}, title: '' },
+      createElement: element, createElementNS: (_namespace, tag) => element(tag), addEventListener() {}, title: '' },
     window: { location,
       history: { pushState(_state, _title, url) { updateLocation(url); },
         replaceState(_state, _title, url) { updateLocation(url); } },
@@ -424,6 +425,75 @@ const data = (
   await retryPage.elements.get('retry-status').listeners.click[0]();
   assert.equal(retryPage.elements.get('error').classList.contains('show'), false);
   console.log('PASS status retry: last snapshot is labelled and warning clears after recovery');
+
+  const chartRequests = [];
+  let chartFailure = false, chartSlow = false, resolveSlowChart;
+  const seriesPayload = {start: 1700000000, end: 1700604800, days: 7, retention_days: 90,
+    total_routes: 2, events_count: 2, compressed: false, points: [
+      {at: 1700000000, seats: null, sessions: null, known_routes: 0},
+      {at: 1700200000, seats: 8, sessions: 2, known_routes: 1},
+      {at: 1700604800, seats: 3, sessions: 1, known_routes: 2},
+    ]};
+  const chartCityPayload = cityPayload('city-a');
+  chartCityPayload.excursions[0].key = 'catalog:city-a:route';
+  const chartPage = surface('index.html', async (url) => {
+    const request = new URL(url, 'https://test.invalid');
+    if (request.pathname !== '/api/availability-series') return response(chartCityPayload);
+    chartRequests.push(request);
+    if (chartSlow) {
+      chartSlow = false;
+      return new Promise((resolve) => { resolveSlowChart = resolve; });
+    }
+    if (chartFailure) { chartFailure = false; return response({}, 503); }
+    return response(seriesPayload);
+  }, '?branch=city-a');
+  await settle();
+  const panel = chartPage.elements.get('availability-chart');
+  assert.equal(panel.hidden, false);
+  panel.open = true;
+  panel.listeners.toggle[0]();
+  await settle();
+  assert.equal(chartRequests.length, 1);
+  assert.equal(chartRequests[0].searchParams.get('mode'), 'individual');
+  assert.equal(chartPage.elements.get('chart-plot').hidden, false);
+  assert.match(chartPage.elements.get('chart-status').textContent, /история неполная/);
+  assert.equal(chartPage.elements.get('chart-plot').children[0].tagName, 'svg');
+  chartPage.elements.get('chart-range').value = '0';
+  chartPage.elements.get('chart-range').listeners.input[0]();
+  assert.match(chartPage.elements.get('chart-selection').textContent, /нет данных/);
+  chartPage.elements.get('chart-metric').value = 'seats';
+  chartPage.elements.get('chart-metric').listeners.change[0]();
+  assert.equal(chartRequests.length, 1, 'metric changes reuse the existing series');
+  const excursionButton = chartPage.elements.get('rows').children[0].children[0].children.find((node) => node.className === 'chart-button');
+  excursionButton.listeners.click[0]();
+  await settle();
+  assert.equal(chartRequests.at(-1).searchParams.get('excursion'), 'catalog:city-a:route');
+  assert.equal(new URLSearchParams(chartPage.location.search).get('chart'), 'catalog:city-a:route');
+  assert.equal(chartPage.elements.get('chart-metric').value, 'seats');
+  chartPage.elements.get('chart-days').value = '90';
+  await chartPage.elements.get('chart-days').listeners.change[0]();
+  assert.equal(chartRequests.at(-1).searchParams.get('days'), '90');
+  chartFailure = true;
+  chartPage.elements.get('chart-mode').value = 'group';
+  await chartPage.elements.get('chart-mode').listeners.change[0]();
+  assert.equal(chartPage.elements.get('chart-plot').hidden, true);
+  assert.equal(chartPage.elements.get('chart-retry').hidden, false);
+  await chartPage.elements.get('chart-retry').listeners.click[0]();
+  assert.equal(chartPage.elements.get('chart-retry').hidden, true);
+  chartSlow = true;
+  chartPage.elements.get('chart-days').value = '60';
+  const slowChartLoad = chartPage.elements.get('chart-days').listeners.change[0]();
+  chartPage.updateLocation('/?view=available');
+  chartPage.emitWindow('popstate');
+  await settle();
+  resolveSlowChart(response(seriesPayload));
+  await slowChartLoad;
+  assert.equal(panel.hidden, true, 'late chart responses cannot restore a previous city');
+  chartPage.run(`chartData = ${JSON.stringify({...seriesPayload, points: [{at: 1700000000, seats: null, sessions: null, known_routes: 0}]})}; drawChart()`);
+  assert.match(chartPage.elements.get('chart-status').textContent, /пока нет данных/);
+  chartPage.run('chartData.total_routes = 0; drawChart()');
+  assert.match(chartPage.elements.get('chart-status').textContent, /нет отслеживаемых страниц/);
+  console.log('PASS availability chart: city/excursion, metrics, 90 days, missing history, retry and late responses');
 
   const changesPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'changes.html'), 'utf8');
   const changesScripts = [...changesPage.matchAll(/<script>([\s\S]*?)<\/script>/g)];

@@ -337,7 +337,7 @@ class AvailabilityHistoryTests(unittest.TestCase):
                     timeout=10,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
-                self.assertIn(b'RESULT=30', result.stdout)
+                self.assertIn(b'RESULT=90', result.stdout)
                 self.assertIn(b'AVAILABILITY_HISTORY_DAYS', result.stdout)
 
 

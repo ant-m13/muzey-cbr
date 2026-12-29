@@ -1723,6 +1723,112 @@ def get_availability_history(
     return result
 
 
+def get_availability_series(
+    database_path: Path,
+    status_keys: set[str],
+    days: int = 7,
+    retention_days: int = 90,
+    now: float | None = None,
+) -> dict:
+    """Build a last-observed series; missing observations never become zero seats."""
+    if days not in (1, 7, 30, 60, 90) or isinstance(days, bool):
+        raise ValueError('days должен быть 1, 7, 30, 60 или 90.')
+    end = time.time() if now is None else now
+    start = end - days * 86400
+    cutoff = end - retention_days * 86400
+    keys = sorted(status_keys)
+    states: dict[str, tuple[int, int]] = {}
+    observations = []
+    event_count = 0
+
+    def iso(epoch: float) -> str:
+        return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec='microseconds')
+
+    def totals(slots: list[dict]) -> tuple[int, int]:
+        return sum(slot['seats'] for slot in slots), len(slots)
+
+    with _connection(database_path) as connection, _read_transaction(connection):
+        for key in keys:
+            baseline = connection.execute(
+                """SELECT new_slots_json FROM availability_history
+                WHERE status_key = ? AND detected_at >= ? AND detected_at <= ?
+                ORDER BY detected_at DESC, event_id DESC LIMIT 1""",
+                (key, iso(cutoff), iso(start)),
+            ).fetchone()
+            if baseline:
+                states[key] = totals(json.loads(baseline['new_slots_json']))
+            rows = connection.execute(
+                """SELECT detected_at, new_slots_json FROM availability_history
+                WHERE status_key = ? AND detected_at > ? AND detected_at <= ?
+                ORDER BY detected_at, event_id""",
+                (key, iso(max(start, cutoff)), iso(end)),
+            )
+            for row in rows:
+                at = datetime.fromisoformat(row['detected_at']).timestamp()
+                observations.append((at, key, totals(json.loads(row['new_slots_json']))))
+                event_count += 1
+            # Unchanged routes may have no retained events. Their current snapshot only
+            # establishes knowledge at its own check time, never earlier in the graph.
+            url, _, mode = key.rpartition('|')
+            row = connection.execute(
+                'SELECT payload_json FROM statuses WHERE excursion_key = ? AND mode = ?', (url, mode),
+            ).fetchone()
+            if row:
+                payload = json.loads(row['payload_json'])
+                snapshot = _availability_snapshot(payload)
+                checked = payload.get('last_success_epoch')
+                if checked is None and payload.get('state') in ('available', 'none'):
+                    checked = payload.get('checked_epoch')
+                if snapshot is not None and isinstance(checked, (int, float)) and cutoff <= checked <= end:
+                    if checked <= start:
+                        if key not in states:
+                            states[key] = totals(snapshot['slots'])
+                    else:
+                        observations.append((checked, key, totals(snapshot['slots'])))
+
+    seats = sum(value[0] for value in states.values())
+    sessions = sum(value[1] for value in states.values())
+
+    def point(at: float) -> dict:
+        return {'at': at, 'seats': seats if states else None,
+                'sessions': sessions if states else None, 'known_routes': len(states)}
+
+    points = [point(start)]
+    observations.sort(key=lambda item: item[0])
+    for number, (at, key, value) in enumerate(observations):
+        old = states.get(key, (0, 0))
+        seats += value[0] - old[0]
+        sessions += value[1] - old[1]
+        states[key] = value
+        if number + 1 < len(observations) and observations[number + 1][0] == at:
+            continue
+        current = point(at)
+        if any(current[field] != points[-1][field] for field in ('seats', 'sessions', 'known_routes')):
+            points.append(current)
+    if points[-1]['at'] < end:
+        points.append(point(end))
+
+    # Keep both metrics' extrema, bucket edges and coverage transitions rather than
+    # averaging away a short opening. The response stays bounded for busy cities.
+    compressed = len(points) > 1600
+    if compressed:
+        buckets: dict[int, list[int]] = {}
+        for index, value in enumerate(points):
+            bucket = min(199, int((value['at'] - start) / (end - start) * 200))
+            buckets.setdefault(bucket, []).append(index)
+        selected = set()
+        for indexes in buckets.values():
+            selected.update((indexes[0], indexes[-1]))
+            for field in ('seats', 'sessions', 'known_routes'):
+                valid = [index for index in indexes if points[index][field] is not None]
+                if valid:
+                    selected.add(min(valid, key=lambda index: points[index][field]))
+                    selected.add(max(valid, key=lambda index: points[index][field]))
+        points = [points[index] for index in sorted(selected)]
+    return {'start': start, 'end': end, 'days': days, 'retention_days': retention_days,
+            'total_routes': len(keys), 'events_count': event_count, 'compressed': compressed, 'points': points}
+
+
 def _validate_notification_batch(
     connection: sqlite3.Connection,
     now: float,
@@ -2242,7 +2348,7 @@ def queue_metrics(database_path: Path, now: float) -> dict:
 def cleanup_database(
     database_path: Path,
     now: float | None = None,
-    availability_history_days: int = 30,
+    availability_history_days: int = 90,
 ) -> dict:
     if (
         isinstance(availability_history_days, bool)
