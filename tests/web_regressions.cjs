@@ -8,13 +8,14 @@ function element(tag = 'div') {
   const classes = new Set();
   return {
     tagName: tag, children: [], dataset: {}, value: '', checked: false, hidden: false,
-    textContent: '', selectedOptions: [], classList: {
+    textContent: '', selectedOptions: [], style: {}, attributes: {}, classList: {
       add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, contains(name) { return classes.has(name); },
     },
     listeners: {},
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
-    setAttribute() {}, focus() {}, scrollIntoView() {},
+    setAttribute(name, value) { this.attributes[name] = String(value); }, focus() {}, scrollIntoView() {},
+    getBoundingClientRect() { return {left: 0, top: 0, width: 960, height: 260}; },
     addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); },
   };
 }
@@ -458,13 +459,48 @@ const data = (
   assert.equal(chartRequests[0].searchParams.get('mode'), 'individual');
   assert.equal(chartPage.elements.get('chart-plot').hidden, false);
   assert.match(chartPage.elements.get('chart-status').textContent, /история неполная/);
-  assert.equal(chartPage.elements.get('chart-plot').children[0].tagName, 'svg');
-  chartPage.elements.get('chart-range').value = '0';
-  chartPage.elements.get('chart-range').listeners.input[0]();
-  assert.match(chartPage.elements.get('chart-selection').textContent, /нет данных/);
+  assert.equal(chartPage.elements.get('chart-canvas').children[0].tagName, 'svg');
+  const plot = chartPage.elements.get('chart-plot');
+  const tooltip = chartPage.elements.get('chart-tooltip');
+  assert.equal(tooltip.hidden, true, 'tooltip stays hidden until interaction');
+  plot.listeners.pointermove[0]({clientX: 42, pointerType: 'mouse'});
+  assert.equal(tooltip.hidden, false);
+  assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, 'Нет данных');
+  assert.equal(chartPage.run('chartDot.attributes.visibility'), 'hidden', 'unknown values are not plotted as zero');
+  // Between observations the tooltip must show the previous step, not the next value.
+  const hoveredAt = 1700400000;
+  const hoverX = 42 + (hoveredAt - seriesPayload.start) / (seriesPayload.end - seriesPayload.start) * (960 - 60);
+  plot.listeners.pointermove[0]({clientX: hoverX, pointerType: 'mouse'});
+  assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, '8 мест');
+  assert.equal(chartPage.elements.get('chart-tooltip-date').textContent, chartPage.run(`chartDate(${hoveredAt}) + ' МСК'`));
+  assert.equal(chartPage.elements.get('chart-tooltip-coverage').hidden, false);
+  assert.match(chartPage.elements.get('chart-tooltip-coverage').textContent, /1 из 2/);
+  assert.equal(chartPage.run('chartDot.attributes.visibility'), 'visible');
+  plot.listeners.pointerleave[0]({pointerType: 'mouse'});
+  assert.equal(tooltip.hidden, true);
+  plot.listeners.focus[0]();
+  assert.equal(tooltip.hidden, false);
+  plot.listeners.keydown[0]({key: 'End', preventDefault() {}});
+  assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, '3 места');
+  assert.equal(chartPage.elements.get('chart-tooltip-coverage').hidden, true);
+  plot.listeners.keydown[0]({key: 'ArrowLeft', preventDefault() {}});
+  assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, '8 мест');
+  plot.listeners.keydown[0]({key: 'Escape'});
+  assert.equal(tooltip.hidden, true);
+  plot.listeners.pointerdown[0]({clientX: hoverX, pointerType: 'touch'});
+  plot.listeners.pointerleave[0]({pointerType: 'touch'});
+  assert.equal(tooltip.hidden, false, 'a tap leaves the value readable on touchscreens');
+  assert.ok(parseFloat(tooltip.style.left) >= 10);
   chartPage.elements.get('chart-metric').value = 'sessions';
   chartPage.elements.get('chart-metric').listeners.change[0]();
   assert.equal(chartRequests.length, 1, 'metric changes reuse the existing series');
+  assert.equal(tooltip.hidden, true, 'changing the metric clears the previous tooltip');
+  plot.listeners.pointermove[0]({clientX: hoverX, pointerType: 'mouse'});
+  assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, '2 сеанса');
+  chartPage.run('chartData = {...chartData, points: chartData.points.map((point, index) => index === chartData.points.length - 1 ? {...point, sessions: 0} : point)}; drawChart()');
+  plot.listeners.keydown[0]({key: 'End', preventDefault() {}});
+  assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, '0 сеансов');
+  assert.equal(chartPage.run('chartDot.attributes.visibility'), 'visible', 'zero is a known value');
   const excursionButton = chartPage.elements.get('rows').children[0].children[0].children.find((node) => node.className === 'chart-button');
   excursionButton.listeners.click[0]();
   await settle();
@@ -498,7 +534,7 @@ const data = (
   assert.match(chartPage.elements.get('chart-status').textContent, /пока нет данных/);
   chartPage.run('chartData.total_routes = 0; drawChart()');
   assert.match(chartPage.elements.get('chart-status').textContent, /нет отслеживаемых страниц/);
-  console.log('PASS availability chart: city/excursion, metrics, 90 days, missing history, retry and late responses');
+  console.log('PASS availability chart: city/excursion, hover values, touch, keyboard, metrics, 90 days, missing history, retry and late responses');
 
   const changesPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'changes.html'), 'utf8');
   const changesScripts = [...changesPage.matchAll(/<script>([\s\S]*?)<\/script>/g)];

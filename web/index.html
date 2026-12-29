@@ -138,7 +138,7 @@
     .error-banner { display: none; margin: 0 0 14px; border-radius: 10px; padding: 11px 14px; background: var(--red-soft); color: var(--red); font-size: 13px; }
     .error-banner.show { display: block; }
     .error-banner button { margin-left: 6px; border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; background: transparent; color: inherit; cursor: pointer; }
-    .history-panel { margin: 0 0 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); overflow: hidden; }
+    .history-panel { margin: 0 0 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); overflow: hidden; box-shadow: 0 8px 28px #29292905; }
     .history-panel > summary { padding: 16px 18px; cursor: pointer; font-weight: 700; font-size: 15px; }
     .history-panel > summary:focus-visible { outline: 3px solid #29292988; outline-offset: -3px; }
     .history-panel > summary::marker { color: var(--green-dark); }
@@ -146,13 +146,22 @@
     .chart-controls { display: flex; flex-wrap: wrap; gap: 10px; }
     .chart-controls label { display: flex; flex: 1 1 130px; flex-direction: column; gap: 5px; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 650; }
     .chart-controls label:first-child { flex-basis: 260px; }
-    .chart-controls select { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; }
-    .chart-description, .chart-note, .chart-status { margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-    .chart-status { color: var(--ink); }
-    .chart-plot { margin-top: 12px; }
-    .chart-plot svg { display: block; width: 100%; height: 240px; overflow: visible; touch-action: pan-y; }
-    .chart-selection { margin: 6px 0; min-height: 36px; font-size: 12px; line-height: 1.5; color: var(--green-dark); }
-    .chart-range { display: block; width: 100%; accent-color: var(--green-dark); }
+    .chart-controls select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fafbfa; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+    .chart-overview { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 20px; }
+    .chart-overview > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+    .chart-description { margin: 0; color: var(--ink); font-size: 13px; font-weight: 650; line-height: 1.5; }
+    .chart-status { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .chart-latest { flex: 0 0 auto; text-align: right; }
+    .chart-latest span { display: block; color: var(--muted); font-size: 10px; }
+    .chart-latest strong { display: block; margin-top: 3px; color: var(--green-dark); font-size: 23px; font-weight: 650; letter-spacing: -.03em; }
+    .chart-plot { position: relative; margin-top: 14px; border-radius: 12px; outline-offset: 3px; }
+    .chart-plot:focus-visible { outline: 2px solid #0b6b5766; }
+    .chart-plot svg { display: block; width: 100%; height: 260px; overflow: visible; touch-action: pan-y; }
+    .chart-tooltip { position: absolute; z-index: 1; width: max-content; max-width: min(230px, calc(100% - 20px)); padding: 11px 14px; border: 1px solid #e3ebe6; border-radius: 12px; background: #fffffffa; box-shadow: 0 6px 24px #063e3224; pointer-events: none; }
+    .chart-tooltip-date { display: block; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .chart-tooltip-value { display: block; margin-top: 4px; color: var(--green-dark); font-size: 17px; font-weight: 750; line-height: 1.4; }
+    .chart-tooltip-coverage { display: block; margin-top: 5px; color: var(--amber); font-size: 10px; line-height: 1.4; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
     .chart-button { display: block; margin-top: 9px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; background: var(--paper); color: var(--green-dark); font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; text-decoration: none; width: fit-content; }
     .chart-button:hover { border-color: var(--green-dark); background: var(--green-soft); }
     .chart-retry { margin-top: 10px; cursor: pointer; }
@@ -253,17 +262,23 @@
           <label>Тип записи<select id="chart-mode"><option value="individual">Индивидуально</option><option value="group">Группы</option></select></label>
           <label>Показатель<select id="chart-metric"><option value="seats">Свободные места</option><option value="sessions">Доступные сеансы</option></select></label>
         </div>
-        <p class="chart-description" id="chart-description"></p>
-        <p class="chart-status" id="chart-status" role="status"></p>
-        <button class="view-link chart-retry" id="chart-retry" type="button" hidden>Повторить загрузку графика</button>
-        <div class="chart-plot" id="chart-plot" hidden></div>
-        <div id="chart-inspector" hidden>
-          <p class="chart-selection" id="chart-selection" aria-live="polite"></p>
-          <input class="chart-range" id="chart-range" type="range" min="0" max="0" value="0" aria-label="Момент на графике; используйте стрелки для просмотра значений">
+        <div class="chart-overview">
+          <div>
+            <p class="chart-description" id="chart-description"></p>
+            <p class="chart-status" id="chart-status" role="status"></p>
+          </div>
+          <div class="chart-latest" id="chart-latest" hidden><span>Последнее значение</span><strong id="chart-latest-value"></strong></div>
         </div>
-        <p class="chart-note">Последние известные значения по данным мониторинга. Время обнаружения — МСК.
-          Пунктир — неполная история: показана сумма только по известным страницам записи.
-          Пробелы означают отсутствие данных. Сбои между изменениями в истории не отражены.</p>
+        <button class="view-link chart-retry" id="chart-retry" type="button" hidden>Повторить загрузку графика</button>
+        <div class="chart-plot" id="chart-plot" tabindex="0" role="group" aria-label="График доступности. Наведите указатель, коснитесь графика или используйте стрелки для просмотра значений." hidden>
+          <div id="chart-canvas"></div>
+          <div class="chart-tooltip" id="chart-tooltip" role="tooltip" hidden>
+            <span class="chart-tooltip-date" id="chart-tooltip-date"></span>
+            <strong class="chart-tooltip-value" id="chart-tooltip-value"></strong>
+            <span class="chart-tooltip-coverage" id="chart-tooltip-coverage" hidden></span>
+          </div>
+          <span class="visually-hidden" id="chart-selection" aria-live="polite"></span>
+        </div>
       </div>
     </details>
     <label class="table-search" for="search-input">Поиск по названию экскурсии
@@ -319,9 +334,14 @@
     const chartStatus = document.getElementById("chart-status");
     const chartDescription = document.getElementById("chart-description");
     const chartPlot = document.getElementById("chart-plot");
-    const chartInspector = document.getElementById("chart-inspector");
+    const chartCanvas = document.getElementById("chart-canvas");
+    const chartTooltip = document.getElementById("chart-tooltip");
+    const chartTooltipDate = document.getElementById("chart-tooltip-date");
+    const chartTooltipValue = document.getElementById("chart-tooltip-value");
+    const chartTooltipCoverage = document.getElementById("chart-tooltip-coverage");
+    const chartLatest = document.getElementById("chart-latest");
+    const chartLatestValue = document.getElementById("chart-latest-value");
     const chartSelection = document.getElementById("chart-selection");
-    const chartRange = document.getElementById("chart-range");
     const chartRetry = document.getElementById("chart-retry");
     let chartCity = null;
     let chartData = null;
@@ -329,6 +349,11 @@
     let chartController = null;
     let chartLoadedKey = "";
     let chartRequestedKey = "";
+    let chartGeometry = null;
+    let chartSvg = null;
+    let chartMarker = null;
+    let chartDot = null;
+    let chartSelectedIndex = 0;
     chartDays.value = "7";
     chartMode.value = "individual";
     chartMetric.value = "seats";
@@ -342,6 +367,7 @@
       chartRequestId += 1;
       chartController?.abort();
       chartController = null;
+      hideChartTooltip();
     }
 
     function chartKey() {
@@ -404,29 +430,72 @@
       timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
     }).format(new Date(at * 1000));
 
-    function inspectChart(index) {
-      if (!chartData?.points.length) return;
+    function chartValueLabel(value) {
+      if (value === null) return "Нет данных";
+      const forms = chartMetric.value === "seats" ? ["место", "места", "мест"] : ["сеанс", "сеанса", "сеансов"];
+      const ending = value % 100 >= 11 && value % 100 <= 14 ? forms[2]
+        : value % 10 === 1 ? forms[0] : value % 10 >= 2 && value % 10 <= 4 ? forms[1] : forms[2];
+      return `${new Intl.NumberFormat("ru-RU").format(value)} ${ending}`;
+    }
+
+    function hideChartTooltip() {
+      chartTooltip.hidden = true;
+      chartMarker?.setAttribute("visibility", "hidden");
+      chartDot?.setAttribute("visibility", "hidden");
+    }
+
+    function inspectChart(index, at = null) {
+      if (!chartData?.points.length || !chartGeometry) return;
       index = Math.max(0, Math.min(chartData.points.length - 1, index));
+      chartSelectedIndex = index;
       const point = chartData.points[index];
       const value = point[chartMetric.value];
-      const metric = chartMetric.value === "seats" ? "свободных мест" : "доступных сеансов";
-      chartSelection.textContent = `${chartDate(point.at)} МСК · ${value === null ? "нет данных" : `${metric}: ${value}`} · учтено страниц записи: ${point.known_routes} из ${chartData.total_routes}`;
-      chartRange.value = String(index);
-      chartRange.setAttribute("aria-valuetext", chartSelection.textContent);
-      const marker = document.getElementById("chart-marker");
-      const width = Math.max(320, chartPlot.clientWidth || 960);
-      const x = 42 + (point.at - chartData.start) / (chartData.end - chartData.start) * (width - 56);
-      marker?.setAttribute("x1", x);
-      marker?.setAttribute("x2", x);
+      const {x, y, width, top, bottom} = chartGeometry;
+      const px = x(at ?? point.at);
+      const py = value === null ? top + 50 : y(value);
+      chartTooltipDate.textContent = `${chartDate(at ?? point.at)} МСК`;
+      chartTooltipValue.textContent = chartValueLabel(value);
+      chartTooltipCoverage.hidden = point.known_routes === chartData.total_routes;
+      chartTooltipCoverage.textContent = point.known_routes
+        ? `Неполные данные · учтено ${point.known_routes} из ${chartData.total_routes} страниц записи`
+        : "На этот момент наблюдений нет";
+      chartSelection.textContent = `${chartTooltipDate.textContent} · ${chartMetric.value === "seats" ? "Свободные места" : "Доступные сеансы"}: ${chartTooltipValue.textContent}${chartTooltipCoverage.hidden ? "" : `. ${chartTooltipCoverage.textContent}`}`;
+      chartTooltip.hidden = false;
+      const tooltipWidth = chartTooltip.offsetWidth || 220;
+      const tooltipHeight = chartTooltip.offsetHeight || 86;
+      const tooltipLeft = px + tooltipWidth + 18 > width ? px - tooltipWidth - 14 : px + 14;
+      chartTooltip.style.left = `${Math.max(10, Math.min(width - tooltipWidth - 10, tooltipLeft))}px`;
+      chartTooltip.style.top = `${Math.max(6, Math.min(bottom - tooltipHeight, py - tooltipHeight - 14 < 6 ? py + 16 : py - tooltipHeight - 14))}px`;
+      chartMarker.setAttribute("x1", px);
+      chartMarker.setAttribute("x2", px);
+      chartMarker.setAttribute("visibility", "visible");
+      chartDot.setAttribute("cx", px);
+      chartDot.setAttribute("cy", py);
+      chartDot.setAttribute("visibility", value === null ? "hidden" : "visible");
+    }
+
+    function inspectChartPointer(event) {
+      if (!chartData || !chartSvg || !chartGeometry) return;
+      const rect = chartSvg.getBoundingClientRect();
+      const {width, left, right} = chartGeometry;
+      const position = (event.clientX - rect.left) / rect.width * width;
+      const at = Math.max(chartData.start, Math.min(chartData.end,
+        chartData.start + (position - left) / (right - left) * (chartData.end - chartData.start)));
+      let index = 0;
+      while (index + 1 < chartData.points.length && chartData.points[index + 1].at <= at) index += 1;
+      inspectChart(index, at);
     }
 
     function drawChart() {
-      chartPlot.replaceChildren();
+      hideChartTooltip();
+      chartCanvas.replaceChildren();
+      chartGeometry = null;
+      chartSvg = null;
       chartPlot.hidden = true;
-      chartInspector.hidden = true;
+      chartLatest.hidden = true;
       if (!chartData) return;
       const title = chartExcursion.selectedOptions[0]?.textContent || "Все экскурсии города";
-      chartDescription.textContent = `${title} · ${chartMode.value === "group" ? "групповая запись" : "индивидуальная запись"}. Общие страницы записи учитываются один раз.`;
+      chartDescription.textContent = `${title} · ${chartMode.value === "group" ? "групповая запись" : "индивидуальная запись"}`;
       const { points, total_routes: total } = chartData;
       if (!total) {
         chartStatus.textContent = "Для выбранного типа записи нет отслеживаемых страниц.";
@@ -437,31 +506,35 @@
         return;
       }
       const partial = points.some((point) => point.known_routes < total);
-      chartStatus.textContent = `${chartMetric.value === "seats" ? "Свободные места" : "Доступные сеансы"} · ${chartDays.value === "1" ? "24 часа" : `${chartDays.value} дней`}${partial ? " · история неполная" : ""}. Хранение истории: ${chartData.retention_days} дней.${chartData.compressed ? " Частые изменения сокращены с сохранением минимумов и максимумов." : ""}`;
+      chartStatus.textContent = `${chartDays.value === "1" ? "24 часа" : `${chartDays.value} дней`} · МСК${partial ? " · история неполная" : ""}${chartData.compressed ? " · сокращённый ряд" : ""}`;
+      chartLatestValue.textContent = chartValueLabel(points[points.length - 1][chartMetric.value]);
+      chartLatest.hidden = false;
       chartPlot.hidden = false;
-      const width = Math.max(320, chartPlot.clientWidth || 960);
-      const left = 42, right = width - 14, top = 14, bottom = 202;
+      const width = Math.max(280, chartPlot.clientWidth || 960);
+      const left = 42, right = width - 18, top = 20, bottom = 222;
       const metric = chartMetric.value;
       const maximum = Math.max(1, ...points.map((point) => point[metric] || 0));
       const scale = Math.max(1, Math.ceil(maximum / 4));
       const ceiling = scale * 4;
       const x = (at) => left + (at - chartData.start) / (chartData.end - chartData.start) * (right - left);
       const y = (value) => bottom - value / ceiling * (bottom - top);
+      chartGeometry = {width, left, right, top, bottom, x, y};
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", `0 0 ${width} 240`);
+      chartSvg = svg;
+      svg.setAttribute("viewBox", `0 0 ${width} 260`);
       svg.setAttribute("role", "img");
-      svg.setAttribute("aria-label", `${chartDescription.textContent} ${chartStatus.textContent} Значения доступны под графиком с помощью ползунка.`);
-      function node(tag, attributes, text) {
+      svg.setAttribute("aria-label", `${chartDescription.textContent}. ${chartMetric.value === "seats" ? "Свободные места" : "Доступные сеансы"}. ${chartStatus.textContent}`);
+      function node(tag, attributes, text, parent = svg) {
         const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
         for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
         if (text !== undefined) element.textContent = text;
-        svg.append(element);
+        parent.append(element);
         return element;
       }
       for (let tick = 0; tick <= 4; tick += 1) {
         const value = tick * scale;
-        node("line", {x1: left, x2: right, y1: y(value), y2: y(value), stroke: "#e3e3e3"});
-        node("text", {x: left - 8, y: y(value) + 4, "text-anchor": "end", fill: "#767980", "font-size": 11}, String(value));
+        node("line", {x1: left, x2: right, y1: y(value), y2: y(value), stroke: tick ? "#eaf0ec" : "#d8e3dc", "stroke-dasharray": tick ? "3 5" : "none"});
+        node("text", {x: left - 10, y: y(value) + 4, "text-anchor": "end", fill: "#87928b", "font-size": 11}, new Intl.NumberFormat("ru-RU").format(value));
       }
       const ticks = width < 500 ? 2 : 4;
       for (let tick = 0; tick <= ticks; tick += 1) {
@@ -469,38 +542,40 @@
         const text = chartDays.value === "1"
           ? new Intl.DateTimeFormat("ru-RU", {timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit"}).format(new Date(at * 1000))
           : new Intl.DateTimeFormat("ru-RU", {timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit"}).format(new Date(at * 1000));
-        node("text", {x: x(at), y: 227, "text-anchor": tick === 0 ? "start" : tick === ticks ? "end" : "middle", fill: "#767980", "font-size": 11}, text);
+        node("text", {x: x(at), y: 248, "text-anchor": tick === 0 ? "start" : tick === ticks ? "end" : "middle", fill: "#87928b", "font-size": 11}, text);
       }
-      let completePath = "", partialPath = "";
+      const defs = node("defs", {});
+      const gradient = node("linearGradient", {id: "chart-area-fill", x1: 0, x2: 0, y1: 0, y2: 1}, undefined, defs);
+      node("stop", {offset: "0%", "stop-color": "#0b6b57", "stop-opacity": .18}, undefined, gradient);
+      node("stop", {offset: "100%", "stop-color": "#0b6b57", "stop-opacity": .015}, undefined, gradient);
+      let completePath = "", partialPath = "", areaPath = "", areaSegment = "";
       for (let index = 0; index < points.length - 1; index += 1) {
         const point = points[index], next = points[index + 1];
         if (point[metric] === null) continue;
+        if (!areaSegment) areaSegment = `M${x(point.at)},${bottom}V${y(point[metric])}`;
+        areaSegment += `H${x(next.at)}`;
+        if (next[metric] === null || index === points.length - 2) {
+          areaPath += `${areaSegment}V${bottom}Z`;
+          areaSegment = "";
+        } else areaSegment += `V${y(next[metric])}`;
         const segment = `M${x(point.at)},${y(point[metric])}H${x(next.at)}${next[metric] === null ? "" : `V${y(next[metric])}`}`;
         if (point.known_routes < total || next.known_routes < total) partialPath += segment;
         else completePath += segment;
       }
-      node("path", {d: completePath, fill: "none", stroke: "#063e32", "stroke-width": 2.5, "stroke-linejoin": "round"});
-      node("path", {d: partialPath, fill: "none", stroke: "#755e08", "stroke-width": 2.5, "stroke-dasharray": "5 4"});
+      node("path", {d: areaPath, fill: "url(#chart-area-fill)"});
+      node("path", {d: completePath, fill: "none", stroke: "#0b6b57", "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round"});
+      node("path", {d: partialPath, fill: "none", stroke: "#9b791d", "stroke-width": 2.5, "stroke-dasharray": "5 4", "stroke-linejoin": "round"});
       for (let index = 0; index < points.length; index += 1) {
         const point = points[index];
         if (point[metric] !== null && (index === points.length - 1 || index === 0 || points[index - 1][metric] === null)) {
-          node("circle", {cx: x(point.at), cy: y(point[metric]), r: 3,
-            fill: point.known_routes < total ? "#755e08" : "#063e32"});
+          node("circle", {cx: x(point.at), cy: y(point[metric]), r: 3.5, stroke: "white", "stroke-width": 2,
+            fill: point.known_routes < total ? "#9b791d" : "#0b6b57"});
         }
       }
-      node("line", {id: "chart-marker", x1: right, x2: right, y1: top, y2: bottom, stroke: "#292929", "stroke-opacity": .3});
-      svg.addEventListener("pointermove", (event) => {
-        const rect = svg.getBoundingClientRect();
-        const at = chartData.start + ((event.clientX - rect.left) / rect.width * width - left) / (right - left) * (chartData.end - chartData.start);
-        let index = 0;
-        while (index + 1 < points.length && points[index + 1].at <= at) index += 1;
-        inspectChart(index);
-      });
-      chartPlot.append(svg);
-      chartPlot.hidden = false;
-      chartInspector.hidden = false;
-      chartRange.max = String(points.length - 1);
-      inspectChart(points.length - 1);
+      chartMarker = node("line", {x1: right, x2: right, y1: top, y2: bottom, stroke: "#0b6b57", "stroke-opacity": .35, "stroke-dasharray": "4 4", visibility: "hidden"});
+      chartDot = node("circle", {r: 5.5, fill: "#0b6b57", stroke: "white", "stroke-width": 3, visibility: "hidden"});
+      chartCanvas.append(svg);
+      chartSelectedIndex = points.length - 1;
     }
 
     async function loadChart() {
@@ -512,8 +587,10 @@
       chartController = controller;
       chartRequestedKey = key;
       chartData = null;
+      hideChartTooltip();
+      chartGeometry = null;
       chartPlot.hidden = true;
-      chartInspector.hidden = true;
+      chartLatest.hidden = true;
       chartRetry.hidden = true;
       chartStatus.textContent = "Загружаем график…";
       chartDescription.textContent = "";
@@ -558,7 +635,19 @@
     chartDays.addEventListener("change", loadChart);
     chartMode.addEventListener("change", loadChart);
     chartMetric.addEventListener("change", drawChart);
-    chartRange.addEventListener("input", () => inspectChart(Number(chartRange.value)));
+    chartPlot.addEventListener("pointermove", inspectChartPointer);
+    chartPlot.addEventListener("pointerdown", inspectChartPointer);
+    chartPlot.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") hideChartTooltip(); });
+    chartPlot.addEventListener("focus", () => inspectChart(chartSelectedIndex));
+    chartPlot.addEventListener("blur", hideChartTooltip);
+    chartPlot.addEventListener("keydown", (event) => {
+      if (!chartData) return;
+      if (event.key === "Escape") { hideChartTooltip(); return; }
+      const index = event.key === "ArrowLeft" ? chartSelectedIndex - 1
+        : event.key === "ArrowRight" ? chartSelectedIndex + 1
+        : event.key === "Home" ? 0 : event.key === "End" ? chartData.points.length - 1 : null;
+      if (index !== null) { event.preventDefault(); inspectChart(index); }
+    });
     chartRetry.addEventListener("click", loadChart);
     window.addEventListener("resize", () => { if (!chartPanel.hidden && chartData) drawChart(); });
 
