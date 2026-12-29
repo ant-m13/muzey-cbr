@@ -248,7 +248,7 @@
         </div>
         <a class="view-link" id="available-link" href="/?view=available">Все города · есть места</a>
         <a class="view-link" id="city-view-link" href="/" hidden>Выбрать город</a>
-        <button class="refresh" id="refresh" type="button">Обновить таблицу</button>
+        <button class="refresh" id="refresh" type="button">Обновить данные</button>
       </div>
     </section>
     <div class="error-banner" id="error" role="status">
@@ -357,6 +357,7 @@
     let chartMarker = null;
     let chartDot = null;
     let chartSelectedIndex = 0;
+    let chartInspectedAt = null;
     chartDays.value = "7";
     chartMode.value = "individual";
     chartMetric.value = "seats";
@@ -370,6 +371,7 @@
       chartRequestId += 1;
       chartController?.abort();
       chartController = null;
+      chartInspectedAt = null;
       hideChartTooltip();
     }
 
@@ -452,6 +454,7 @@
       index = Math.max(0, Math.min(chartData.points.length - 1, index));
       chartSelectedIndex = index;
       const point = chartData.points[index];
+      chartInspectedAt = at ?? point.at;
       const value = point[chartMetric.value];
       const {x, y, width, top, bottom} = chartGeometry;
       const px = x(at ?? point.at);
@@ -489,27 +492,38 @@
       inspectChart(index, at);
     }
 
-    function drawChart() {
-      hideChartTooltip();
-      chartCanvas.replaceChildren();
+    function chartStatusLabel(data) {
+      if (!data.total_routes) return "Для выбранного типа записи нет отслеживаемых страниц.";
+      if (!data.points.some((point) => point.known_routes)) {
+        return "За выбранный период пока нет данных. График появится после успешных проверок.";
+      }
+      const partial = data.points.some((point) => point.known_routes < data.total_routes);
+      return `${chartDays.value === "1" ? "24 часа" : `${chartDays.value} дней`} · МСК${partial ? " · история неполная" : ""}${data.compressed ? " · сокращённый ряд" : ""}`;
+    }
+
+    function drawChart({reuse = false} = {}) {
+      const previousSvg = reuse ? chartSvg : null;
+      const inspectedAt = previousSvg && !chartTooltip.hidden ? chartInspectedAt : null;
+      if (!previousSvg) {
+        hideChartTooltip();
+        chartCanvas.replaceChildren();
+        chartPlot.hidden = true;
+        chartLatest.hidden = true;
+      }
       chartGeometry = null;
       chartSvg = null;
-      chartPlot.hidden = true;
-      chartLatest.hidden = true;
       if (!chartData) return;
       const title = chartExcursion.selectedOptions[0]?.textContent || "Все экскурсии города";
       chartDescription.textContent = `${title} · ${chartMode.value === "group" ? "групповая запись" : "индивидуальная запись"}`;
       const { points, total_routes: total } = chartData;
-      if (!total) {
-        chartStatus.textContent = "Для выбранного типа записи нет отслеживаемых страниц.";
+      chartStatus.textContent = chartStatusLabel(chartData);
+      if (!total || !points.some((point) => point.known_routes)) {
+        hideChartTooltip();
+        chartCanvas.replaceChildren();
+        chartPlot.hidden = true;
+        chartLatest.hidden = true;
         return;
       }
-      if (!points.some((point) => point.known_routes)) {
-        chartStatus.textContent = "За выбранный период пока нет данных. График появится после успешных проверок.";
-        return;
-      }
-      const partial = points.some((point) => point.known_routes < total);
-      chartStatus.textContent = `${chartDays.value === "1" ? "24 часа" : `${chartDays.value} дней`} · МСК${partial ? " · история неполная" : ""}${chartData.compressed ? " · сокращённый ряд" : ""}`;
       chartLatestValue.textContent = chartValueLabel(points[points.length - 1][chartMetric.value]);
       chartLatest.hidden = false;
       chartPlot.hidden = false;
@@ -522,16 +536,29 @@
       const x = (at) => left + (at - chartData.start) / (chartData.end - chartData.start) * (right - left);
       const y = (value) => bottom - value / ceiling * (bottom - top);
       chartGeometry = {width, left, right, top, bottom, x, y};
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const svg = previousSvg || document.createElementNS("http://www.w3.org/2000/svg", "svg");
       chartSvg = svg;
       svg.setAttribute("viewBox", `0 0 ${width} 260`);
       svg.setAttribute("role", "img");
       svg.setAttribute("aria-label", `${chartDescription.textContent}. ${chartMetric.value === "seats" ? "Свободные места" : "Доступные сеансы"}. ${chartStatus.textContent}`);
+      const childOffsets = new Map();
       function node(tag, attributes, text, parent = svg) {
-        const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
-        for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
-        if (text !== undefined) element.textContent = text;
-        parent.append(element);
+        const offset = childOffsets.get(parent) || 0;
+        let element = parent.children[offset];
+        if (!element || element.tagName.toLowerCase() !== tag.toLowerCase()) {
+          const replacement = document.createElementNS("http://www.w3.org/2000/svg", tag);
+          if (element) parent.insertBefore(replacement, element);
+          else parent.append(replacement);
+          element = replacement;
+        }
+        childOffsets.set(parent, offset + 1);
+        for (const name of element.getAttributeNames()) {
+          if (!(name in attributes)) element.removeAttribute(name);
+        }
+        for (const [name, value] of Object.entries(attributes)) {
+          if (element.getAttribute(name) !== String(value)) element.setAttribute(name, value);
+        }
+        if (text !== undefined && element.textContent !== text) element.textContent = text;
         return element;
       }
       for (let tick = 0; tick <= 4; tick += 1) {
@@ -577,26 +604,40 @@
       }
       chartMarker = node("line", {x1: right, x2: right, y1: top, y2: bottom, stroke: "#0b6b57", "stroke-opacity": .35, "stroke-dasharray": "4 4", visibility: "hidden"});
       chartDot = node("circle", {r: 5.5, fill: "#0b6b57", stroke: "white", "stroke-width": 3, visibility: "hidden"});
-      chartCanvas.append(svg);
+      for (const [parent, count] of childOffsets) {
+        while (parent.children.length > count) parent.removeChild(parent.children[parent.children.length - 1]);
+      }
+      if (!previousSvg) chartCanvas.append(svg);
       chartSelectedIndex = points.length - 1;
+      if (inspectedAt !== null) {
+        const at = Math.max(chartData.start, Math.min(chartData.end, inspectedAt));
+        let index = 0;
+        while (index + 1 < points.length && points[index + 1].at <= at) index += 1;
+        inspectChart(index, at);
+      }
     }
 
     async function loadChart() {
       if (!chartCity || chartPanel.hidden || !chartPanel.open) return;
-      const requestId = ++chartRequestId;
       const key = chartKey();
+      if (chartRequestedKey === key) return;
+      const keepChart = Boolean(chartData && chartLoadedKey === key);
+      const requestId = ++chartRequestId;
       chartController?.abort();
       const controller = new AbortController();
       chartController = controller;
       chartRequestedKey = key;
-      chartData = null;
-      hideChartTooltip();
-      chartGeometry = null;
-      chartPlot.hidden = true;
-      chartLatest.hidden = true;
+      if (!keepChart) {
+        chartData = null;
+        chartInspectedAt = null;
+        hideChartTooltip();
+        chartGeometry = null;
+        chartPlot.hidden = true;
+        chartLatest.hidden = true;
+        chartStatus.textContent = "Загружаем график…";
+        chartDescription.textContent = "";
+      }
       chartRetry.hidden = true;
-      chartStatus.textContent = "Загружаем график…";
-      chartDescription.textContent = "";
       chartPanel.setAttribute("aria-busy", "true");
       const timeout = window.setTimeout(() => controller.abort(), 15000);
       try {
@@ -606,14 +647,20 @@
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (requestId !== chartRequestId || key !== chartKey()) return;
+        const changed = !keepChart || JSON.stringify(chartData) !== JSON.stringify(data);
         chartData = data;
         chartLoadedKey = key;
-        drawChart();
+        if (changed) drawChart({reuse: keepChart});
+        else chartStatus.textContent = chartStatusLabel(data);
       } catch (error) {
         if (requestId === chartRequestId) {
-          chartData = null;
-          chartLoadedKey = "";
-          chartStatus.textContent = "Не удалось загрузить график. Попробуйте ещё раз.";
+          if (!keepChart) {
+            chartData = null;
+            chartLoadedKey = "";
+          }
+          chartStatus.textContent = keepChart
+            ? "Не удалось обновить график. Показаны последние полученные данные."
+            : "Не удалось загрузить график. Попробуйте ещё раз.";
           chartRetry.hidden = false;
         }
       } finally {
@@ -1173,7 +1220,8 @@
           timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "medium",
         }).format(new Date());
         render(data);
-        if (!availableView && chartPanel.open && chartLoadedKey === chartKey()) loadChart();
+        if (!availableView && chartPanel.open && chartLoadedKey === chartKey()) await loadChart();
+        if (requestId !== statusRequestId) return;
         errorBanner.classList.remove("show");
       } catch (error) {
         if (requestId === statusRequestId && (timedOut || error.name !== "AbortError")) {

@@ -15,6 +15,11 @@ function element(tag = 'div') {
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
     setAttribute(name, value) { this.attributes[name] = String(value); }, focus() {}, scrollIntoView() {},
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    getAttributeNames() { return Object.keys(this.attributes); },
+    removeAttribute(name) { delete this.attributes[name]; },
+    insertBefore(item, before) { this.children.splice(this.children.indexOf(before), 0, item); },
+    removeChild(item) { this.children.splice(this.children.indexOf(item), 1); },
     getBoundingClientRect() { return {left: 0, top: 0, width: 960, height: 260}; },
     addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); },
   };
@@ -446,7 +451,7 @@ const data = (
       return new Promise((resolve) => { resolveSlowChart = resolve; });
     }
     if (chartFailure) { chartFailure = false; return response({}, 503); }
-    return response(seriesPayload);
+    return response(JSON.parse(JSON.stringify(seriesPayload)));
   }, '?branch=city-a');
   await settle();
   const panel = chartPage.elements.get('availability-chart');
@@ -476,6 +481,56 @@ const data = (
   assert.equal(chartPage.elements.get('chart-tooltip-coverage').hidden, false);
   assert.match(chartPage.elements.get('chart-tooltip-coverage').textContent, /1 из 2/);
   assert.equal(chartPage.run('chartDot.attributes.visibility'), 'visible');
+  const originalSvg = chartPage.elements.get('chart-canvas').children[0];
+  const originalPaths = originalSvg.children.filter((node) => node.tagName === 'path');
+  const originalPath = originalPaths[0].attributes.d;
+  const originalDate = chartPage.elements.get('chart-tooltip-date').textContent;
+  chartSlow = true;
+  const slowRefresh = chartPage.elements.get('refresh').listeners.click[0]();
+  await settle();
+  assert.equal(plot.hidden, false, 'the graph stays visible while refreshed data is pending');
+  assert.equal(tooltip.hidden, false, 'refresh keeps the inspected value visible');
+  assert.equal(chartPage.elements.get('chart-latest').hidden, false);
+  assert.equal(chartPage.elements.get('chart-canvas').children[0], originalSvg);
+  resolveSlowChart(response(JSON.parse(JSON.stringify(seriesPayload))));
+  await slowRefresh;
+  assert.equal(chartPage.elements.get('chart-canvas').children[0], originalSvg);
+  assert.deepEqual(originalSvg.children.filter((node) => node.tagName === 'path'), originalPaths);
+  assert.equal(chartPage.elements.get('chart-tooltip-date').textContent, originalDate);
+  const shiftedSeries = {...seriesPayload, start: seriesPayload.start + 30, end: seriesPayload.end + 30,
+    points: seriesPayload.points.map((point, index) => ({...point,
+      at: point.at + (index === 0 || index === seriesPayload.points.length - 1 ? 30 : 0)}))};
+  chartSlow = true;
+  const shiftedRefresh = chartPage.elements.get('refresh').listeners.click[0]();
+  await settle();
+  resolveSlowChart(response(shiftedSeries));
+  await shiftedRefresh;
+  assert.equal(chartPage.elements.get('chart-canvas').children[0], originalSvg, 'rolling time bounds update the existing SVG');
+  assert.equal(originalSvg.children.filter((node) => node.tagName === 'path')[0], originalPaths[0]);
+  assert.notEqual(originalPaths[0].attributes.d, originalPath, 'time coordinates still advance');
+  assert.equal(chartPage.elements.get('chart-tooltip-date').textContent, originalDate);
+  const changedSeries = {...shiftedSeries, points: shiftedSeries.points.map((point, index) =>
+    index === shiftedSeries.points.length - 1 ? {...point, seats: 6} : point)};
+  chartSlow = true;
+  const changedRefresh = chartPage.elements.get('refresh').listeners.click[0]();
+  await settle();
+  resolveSlowChart(response(changedSeries));
+  await changedRefresh;
+  assert.equal(chartPage.elements.get('chart-canvas').children[0], originalSvg, 'new seat counts update in place');
+  assert.equal(chartPage.elements.get('chart-latest-value').textContent, '6 мест');
+  assert.equal(tooltip.hidden, false);
+  assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, '8 мест');
+  chartFailure = true;
+  await chartPage.elements.get('refresh').listeners.click[0]();
+  assert.equal(plot.hidden, false, 'a failed refresh preserves the displayed graph');
+  assert.equal(chartPage.elements.get('chart-canvas').children[0], originalSvg);
+  assert.equal(chartPage.elements.get('chart-latest-value').textContent, '6 мест');
+  assert.match(chartPage.elements.get('chart-status').textContent, /Показаны последние полученные данные/);
+  await chartPage.elements.get('chart-retry').listeners.click[0]();
+  assert.equal(chartPage.elements.get('chart-retry').hidden, true);
+  assert.doesNotMatch(chartPage.elements.get('chart-status').textContent, /Не удалось/);
+  assert.equal(chartPage.elements.get('chart-canvas').children[0], originalSvg);
+  console.log('PASS chart refresh: pending, unchanged, rolling bounds, changed counts and errors preserve the graph and tooltip');
   plot.listeners.pointerleave[0]({pointerType: 'mouse'});
   assert.equal(tooltip.hidden, true);
   plot.listeners.focus[0]();
@@ -491,9 +546,10 @@ const data = (
   plot.listeners.pointerleave[0]({pointerType: 'touch'});
   assert.equal(tooltip.hidden, false, 'a tap leaves the value readable on touchscreens');
   assert.ok(parseFloat(tooltip.style.left) >= 10);
+  const requestsBeforeMetric = chartRequests.length;
   chartPage.elements.get('chart-metric').value = 'sessions';
   chartPage.elements.get('chart-metric').listeners.change[0]();
-  assert.equal(chartRequests.length, 1, 'metric changes reuse the existing series');
+  assert.equal(chartRequests.length, requestsBeforeMetric, 'metric changes reuse the existing series');
   assert.equal(tooltip.hidden, true, 'changing the metric clears the previous tooltip');
   plot.listeners.pointermove[0]({clientX: hoverX, pointerType: 'mouse'});
   assert.equal(chartPage.elements.get('chart-tooltip-value').textContent, '2 сеанса');
